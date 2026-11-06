@@ -4,6 +4,8 @@ import type {
   SegmentationDiscoveryResponse,
   SegmentationOptionsResponse,
   SegmentationPlanResponse,
+  SegmentationRunResults,
+  SegmentationRunStatus,
   SegmentationSubmitResponse,
 } from '@/types'
 
@@ -80,4 +82,26 @@ export async function submitSegmentation(payload: {
   max_parallel?: number
 }): Promise<SegmentationSubmitResponse> {
   return callSegmentationTool<SegmentationSubmitResponse>('submit_batch', payload)
+}
+
+/** Poll one submitted run. */
+export async function fetchSegmentationRunStatus(
+  runId: string,
+  projectDir?: string,
+): Promise<SegmentationRunStatus> {
+  return callSegmentationTool<SegmentationRunStatus>('run_status', {
+    run_id: runId,
+    ...(projectDir ? { project_dir: projectDir } : {}),
+  })
+}
+
+/** Read back per-class volumes and masks once a run finishes. */
+export async function fetchSegmentationRunResults(
+  runId: string,
+  projectDir?: string,
+): Promise<SegmentationRunResults> {
+  return callSegmentationTool<SegmentationRunResults>('run_results', {
+    run_id: runId,
+    ...(projectDir ? { project_dir: projectDir } : {}),
+  })
 }

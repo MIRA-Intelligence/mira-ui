@@ -954,6 +954,8 @@ export interface SegmentationWizardRequest {
   locale?: 'zh' | 'en'
   /** The plan_batch payload, when the agent already previewed one. */
   plan?: SegmentationPlanResponse
+  /** A run submitted from the full wizard; the inline card resumes its progress. */
+  submitted?: SegmentationSubmitResponse
   /** Set by the store so a repeated request re-applies even with equal values. */
   requestedAt: number
 }
@@ -967,6 +969,56 @@ export interface SegmentationSubmitResponse {
   runner_pid?: number | null
   estimate?: SegmentationPlanResponse['estimate']
   warnings?: string[]
+}
+
+export interface SegmentationRunJob {
+  subject: string
+  status: string
+  pid?: number | null
+  exit_code?: number | null
+  error?: string | null
+  seconds?: number | null
+  output_dir?: string | null
+}
+
+export interface SegmentationRunStatus {
+  run_id: string
+  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | string
+  backend?: string | null
+  input?: string | null
+  output_root?: string | null
+  experiment?: string | null
+  options?: Record<string, unknown> | null
+  max_parallel?: number | null
+  created_at?: number | null
+  finished_at?: number | null
+  runner_pid?: number | null
+  counts?: Record<string, number>
+  seconds_per_subject_median?: number | null
+  eta_seconds?: number | null
+  jobs?: SegmentationRunJob[]
+  jobs_truncated?: boolean
+}
+
+export interface SegmentationRunVolume {
+  class: string
+  volume_mm3?: number | null
+  intensity_mean?: number | null
+}
+
+export interface SegmentationRunSubjectResult {
+  subject: string
+  report?: Record<string, unknown> | null
+  volumes?: SegmentationRunVolume[]
+  masks?: string[]
+}
+
+export interface SegmentationRunResults {
+  run_id: string
+  output_root: string
+  finished: number
+  truncated?: boolean
+  subjects: SegmentationRunSubjectResult[]
 }
 
 /** One tool as the engine sees it, straight from the MCP `inputSchema`. */

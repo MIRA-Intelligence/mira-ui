@@ -967,6 +967,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
           onOpenFull={(next) => {
             openSegmentationWizard(next)
           }}
+          onAskAgent={(prompt) => handleSend(prompt)}
         />
       )}
 

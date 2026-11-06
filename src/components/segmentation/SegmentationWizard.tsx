@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { PathInput } from '@/components/common/PathPicker'
+import { SegmentationRunProgress } from './SegmentationRunProgress'
 import { cn } from '@/lib/utils'
 import {
   discoverSegmentationData,
@@ -184,10 +185,12 @@ export function SegmentationWizard({
   open,
   onClose,
   request,
+  onSubmitted,
 }: {
   open: boolean
   onClose: (options?: Record<string, unknown>) => void
   request?: SegmentationWizardRequest | null
+  onSubmitted?: (submitted: SegmentationSubmitResponse) => void
 }) {
   const lang = useSettingsStore((state) => state.language)
   const workspacePath = useSettingsStore((state) => state.workspacePath)
@@ -383,6 +386,7 @@ export function SegmentationWizard({
         max_parallel: Number(maxParallel) || undefined,
       })
       setSubmitted(result)
+      onSubmitted?.(result)
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -854,10 +858,11 @@ export function SegmentationWizard({
                 </div>
               )}
               {submitted && (
-                <div className="rounded-lg border border-[var(--color-success)]/40 bg-[var(--color-success)]/10 px-3 py-2 text-xs text-[var(--color-success)]">
-                  <p className="font-medium">{L('已提交分割任务', 'Segmentation run submitted')} · {submitted.run_id}</p>
-                  <p className="mt-1 font-mono break-all">{submitted.output_root}</p>
-                </div>
+                <SegmentationRunProgress
+                  submitted={submitted}
+                  projectDir={projectDir.trim() || undefined}
+                  zh={zh}
+                />
               )}
 
               <div className="flex flex-wrap items-center gap-2">

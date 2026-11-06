@@ -301,6 +301,20 @@ export function AppLayout() {
           closeSegmentationWizard()
           if (options) useUiStore.getState().setSegmentationCardOptions(options)
         }}
+        onSubmitted={(submitted) => {
+          const current = segmentationWizardRequest
+          closeSegmentationWizard()
+          useUiStore.getState().openSegmentationCard({
+            input: current?.input,
+            project_dir: submitted.project_dir,
+            experiment: current?.experiment ?? null,
+            options: current?.options,
+            max_parallel: current?.max_parallel,
+            locale: current?.locale,
+            plan: current?.plan,
+            submitted,
+          })
+        }}
       />
       <ProvidersPage />
       <TeamUsagePage />

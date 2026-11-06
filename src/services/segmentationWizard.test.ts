@@ -4,6 +4,8 @@ import * as mcp from '@/services/mcp'
 import {
   discoverSegmentationData,
   fetchSegmentationOptions,
+  fetchSegmentationRunResults,
+  fetchSegmentationRunStatus,
   fetchSegmentationTaskClasses,
   planSegmentation,
   submitSegmentation,
@@ -70,6 +72,26 @@ describe('segmentation wizard service', () => {
       'segmentation',
       'submit_batch',
       { input: '/data', options: { task: 'total' } },
+      3600,
+    )
+  })
+
+  it('polls run status and reads results through the same channel', async () => {
+    ok({ run_id: 'seg-1', status: 'running', counts: { running: 1 } })
+    await fetchSegmentationRunStatus('seg-1', '/p')
+    expect(mcp.callMcpTool).toHaveBeenLastCalledWith(
+      'segmentation',
+      'run_status',
+      { run_id: 'seg-1', project_dir: '/p' },
+      3600,
+    )
+
+    ok({ run_id: 'seg-1', output_root: '/out', finished: 1, subjects: [] })
+    await fetchSegmentationRunResults('seg-1', '/p')
+    expect(mcp.callMcpTool).toHaveBeenLastCalledWith(
+      'segmentation',
+      'run_results',
+      { run_id: 'seg-1', project_dir: '/p' },
       3600,
     )
   })

@@ -12,6 +12,7 @@ import {
   saveSegmentationAdvanced,
 } from '@/services/segmentationPrefs'
 import { fetchMcpManifest } from '@/services/mcp'
+import { SegmentationRunProgress } from './SegmentationRunProgress'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type {
   McpUiManifest,
@@ -195,10 +196,12 @@ export function SegmentationInlineCard({
   request,
   onClose,
   onOpenFull,
+  onAskAgent,
 }: {
   request: SegmentationWizardRequest
   onClose: () => void
   onOpenFull: (request: SegmentationWizardRequest) => void
+  onAskAgent?: (prompt: string) => void
 }) {
   const lang = useSettingsStore((state) => state.language)
   const zh = request.locale ? request.locale === 'zh' : lang === 'zh'
@@ -232,7 +235,7 @@ export function SegmentationInlineCard({
   const [planning, setPlanning] = useState(false)
   const [planError, setPlanError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
-  const [submitted, setSubmitted] = useState<SegmentationSubmitResponse | null>(null)
+  const [submitted, setSubmitted] = useState<SegmentationSubmitResponse | null>(request.submitted ?? null)
   const [submitError, setSubmitError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -747,15 +750,13 @@ export function SegmentationInlineCard({
         </p>
       ))}
       {submitted && (
-        <p className="mt-1 text-[11px] text-emerald-600 dark:text-emerald-400">
-          {L(
-            `已提交：${submitted.run_id}（${submitted.subject_count} 个受试者）`,
-            `Submitted: ${submitted.run_id} (${submitted.subject_count} subjects)`,
-          )}{' '}
-          <button type="button" onClick={onClose} className="underline">
-            {L('收起', 'Dismiss')}
-          </button>
-        </p>
+        <SegmentationRunProgress
+          submitted={submitted}
+          projectDir={projectDir}
+          zh={zh}
+          onAskAgent={onAskAgent}
+          onDismiss={onClose}
+        />
       )}
     </aside>
   )

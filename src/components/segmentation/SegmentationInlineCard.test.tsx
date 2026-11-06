@@ -17,6 +17,8 @@ vi.mock('@/services/segmentationWizard', () => ({
   discoverSegmentationData: vi.fn(),
   planSegmentation: vi.fn(),
   submitSegmentation: vi.fn(),
+  fetchSegmentationRunStatus: vi.fn(),
+  fetchSegmentationRunResults: vi.fn(),
 }))
 
 const request: SegmentationWizardRequest = {
@@ -37,10 +39,17 @@ const CLASSES = {
   '8': 'lung_right',
 }
 
-async function mount(onOpenFull = vi.fn()) {
-  render(<SegmentationInlineCard request={request} onClose={vi.fn()} onOpenFull={onOpenFull} />)
+async function mount(onOpenFull = vi.fn(), onAskAgent = vi.fn()) {
+  render(
+    <SegmentationInlineCard
+      request={request}
+      onClose={vi.fn()}
+      onOpenFull={onOpenFull}
+      onAskAgent={onAskAgent}
+    />,
+  )
   await waitFor(() => expect(screen.getByText(/2 subjects found/)).toBeInTheDocument())
-  return onOpenFull
+  return { onOpenFull, onAskAgent }
 }
 
 describe('SegmentationInlineCard', () => {
@@ -51,6 +60,32 @@ describe('SegmentationInlineCard', () => {
       ok: true,
       server: 'segmentation',
       manifest: null,
+    })
+    vi.mocked(service.fetchSegmentationRunStatus).mockResolvedValue({
+      run_id: 'seg-1',
+      status: 'running',
+      output_root: '/data/PRJ-0001/outputs/segmentation/seg-1',
+      counts: { queued: 1, running: 1, done: 0, failed: 0, cancelled: 0, interrupted: 0, total: 2 },
+      jobs: [
+        { subject: 'a', status: 'running' },
+        { subject: 'b', status: 'queued' },
+      ],
+    })
+    vi.mocked(service.fetchSegmentationRunResults).mockResolvedValue({
+      run_id: 'seg-1',
+      output_root: '/data/PRJ-0001/outputs/segmentation/seg-1',
+      finished: 2,
+      subjects: [
+        {
+          subject: 'a',
+          masks: ['liver.nii.gz', 'spleen.nii.gz'],
+          volumes: [
+            { class: 'liver', volume_mm3: 1_140_144 },
+            { class: 'spleen', volume_mm3: 236_480 },
+            { class: 'kidney_left', volume_mm3: 0 },
+          ],
+        },
+      ],
     })
     vi.mocked(service.fetchSegmentationOptions).mockResolvedValue({
       available: true,
@@ -114,7 +149,7 @@ describe('SegmentationInlineCard', () => {
   })
 
   it('expands the full task list inline instead of opening the modal', async () => {
-    const onOpenFull = await mount()
+    const { onOpenFull } = await mount()
     fireEvent.click(screen.getByRole('button', { name: 'More tasks' }))
     expect(onOpenFull).not.toHaveBeenCalled()
 
@@ -220,8 +255,69 @@ describe('SegmentationInlineCard', () => {
     ])
   })
 
+  it('shows a live progress bar after starting a run', async () => {
+    await mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+
+    const bar = await screen.findByRole('progressbar', { name: 'Segmentation progress' })
+    expect(bar).toHaveAttribute('aria-valuenow', '0')
+    expect(await screen.findByText(/0\/2 subjects finished/)).toBeInTheDocument()
+    expect(screen.getByText('Running')).toBeInTheDocument()
+    expect(service.fetchSegmentationRunStatus).toHaveBeenCalledWith(
+      'seg-1',
+      '/data/PRJ-0001',
+    )
+  })
+
+  it('resumes the progress card when the full wizard hands off a submitted run', async () => {
+    render(
+      <SegmentationInlineCard
+        request={{
+          ...request,
+          submitted: {
+            run_id: 'seg-1',
+            project_dir: '/data/PRJ-0001',
+            output_root: '/data/PRJ-0001/outputs/segmentation/seg-1',
+            subject_count: 2,
+          },
+        }}
+        onClose={vi.fn()}
+        onOpenFull={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByTestId('segmentation-run-progress')).toBeInTheDocument()
+    expect(await screen.findByText('Running')).toBeInTheDocument()
+    expect(service.fetchSegmentationRunStatus).toHaveBeenCalledWith('seg-1', '/data/PRJ-0001')
+  })
+
+  it('shows a completion summary and can ask the agent to explain it', async () => {
+    const { onAskAgent } = await mount()
+    vi.mocked(service.fetchSegmentationRunStatus).mockResolvedValue({
+      run_id: 'seg-1',
+      status: 'done',
+      counts: { queued: 0, running: 0, done: 2, failed: 0, cancelled: 0, interrupted: 0, total: 2 },
+      created_at: 100,
+      finished_at: 142,
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+
+    expect(await screen.findByText(/Segmentation complete/)).toBeInTheDocument()
+    expect(screen.getByText(/2 mask files/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText(/Show main organ volumes/))
+    expect(screen.getByText('1.14 L')).toBeInTheDocument()
+    expect(screen.getByText('236 mL')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Mira to summarise' }))
+    expect(onAskAgent).toHaveBeenCalledWith(expect.stringContaining('mcp_segmentation_run_results'))
+  })
+
   it('hands the current draft to the full wizard', async () => {
-    const onOpenFull = await mount()
+    const { onOpenFull } = await mount()
     fireEvent.click(screen.getByRole('button', { name: 'All options' }))
     expect(onOpenFull).toHaveBeenCalledWith(
       expect.objectContaining({
