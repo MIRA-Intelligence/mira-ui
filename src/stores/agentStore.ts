@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ActiveTurn, LogEntry, SegmentationWizardRequest, TurnEnd, TurnStopReason, WsResponse } from '@/types'
+import type { ActiveTurn, LogEntry, SegmentationWizardRequest, TurnEnd, TurnStopReason, UserInteractionRequest, WsResponse } from '@/types'
 import { isChatSessionId, isProjectSessionId } from '@/lib/sessions'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSkillHistoryStore } from '@/stores/skillHistoryStore'
@@ -31,6 +31,8 @@ interface AgentState {
   // Cumulative token usage broadcast by the engine via message metadata.
   // Indexed by session id (which the renderer treats as the project id).
   usageBySession: Record<string, SessionUsage>
+  /** Inline questions/forms the current turn is blocked on, keyed by session. */
+  userInteractionsBySession: Record<string, UserInteractionRequest[]>
 
   addLog: (projectId: string, entry: LogEntry) => void
   hydrateLogs: (projectId: string, entries: LogEntry[]) => void
@@ -48,6 +50,9 @@ interface AgentState {
   getProjectLogs: (projectId: string | null) => LogEntry[]
   getSessionUsage: (sessionId: string | null) => SessionUsage | null
   resetSessionUsage: (sessionId: string) => void
+  addUserInteraction: (sessionId: string, request: UserInteractionRequest) => void
+  resolveUserInteraction: (sessionId: string, interactionId: string) => void
+  clearUserInteractions: (sessionId: string) => void
 }
 
 function readUsageFromMetadata(meta: Record<string, unknown> | undefined):
@@ -253,6 +258,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   lastTurnEndBySession: {},
   connected: false,
   usageBySession: {},
+  userInteractionsBySession: {},
 
   addLog: (projectId, entry) =>
     set((state) => ({
@@ -329,6 +335,13 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       if (msg.session_id) useSkillHistoryStore.getState().ingest(msg.session_id, msg.metadata?.skill_event)
       return
     }
+    if (msg.type === 'user_interaction') {
+      const request = msg.metadata?.user_interaction
+      if (msg.session_id && request && typeof request === 'object') {
+        get().addUserInteraction(msg.session_id, request as UserInteractionRequest)
+      }
+      return
+    }
     if (msg.type === 'segmentation_wizard') {
       const request = msg.metadata?.segmentation_wizard
       if (request && typeof request === 'object') {
@@ -341,6 +354,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     noteActivity(logSessionId)
 
     if (msg.type === 'turn_started') {
+      get().clearUserInteractions(logSessionId)
       set((state) => {
         const lastTurnEnd = { ...state.lastTurnEndBySession }
         delete lastTurnEnd[logSessionId]
@@ -354,6 +368,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     }
 
     if (msg.type === 'turn_finished') {
+      get().clearUserInteractions(logSessionId)
       const rawReason = readMetadataString(msg.metadata, 'stop_reason')
       const stopReason = (rawReason && TURN_STOP_REASONS.has(rawReason) ? rawReason : 'completed') as TurnStopReason
       const turnId = readMetadataString(msg.metadata, 'turn_id') ?? ''
@@ -628,6 +643,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       delete updated[projectId]
       const usage = { ...state.usageBySession }
       delete usage[projectId]
+      const interactions = { ...state.userInteractionsBySession }
+      delete interactions[projectId]
       const stopping = { ...state.stoppingBySession }
       delete stopping[projectId]
       return {
@@ -635,6 +652,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         streamingBySession: setSessionStreaming(state.streamingBySession, projectId, false),
         stoppingBySession: stopping,
         usageBySession: usage,
+        userInteractionsBySession: interactions,
       }
     }),
 
@@ -654,8 +672,40 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       stoppingBySession: {},
       lastTurnEndBySession: {},
       usageBySession: {},
+      userInteractionsBySession: {},
     })
   },
+
+  addUserInteraction: (sessionId, request) =>
+    set((state) => {
+      const current = state.userInteractionsBySession[sessionId] ?? []
+      if (current.some((item) => item.interaction_id === request.interaction_id)) return state
+      return {
+        userInteractionsBySession: {
+          ...state.userInteractionsBySession,
+          [sessionId]: [...current, request],
+        },
+      }
+    }),
+
+  resolveUserInteraction: (sessionId, interactionId) =>
+    set((state) => {
+      const current = state.userInteractionsBySession[sessionId] ?? []
+      const next = current.filter((item) => item.interaction_id !== interactionId)
+      if (next.length === current.length) return state
+      const interactions = { ...state.userInteractionsBySession }
+      if (next.length) interactions[sessionId] = next
+      else delete interactions[sessionId]
+      return { userInteractionsBySession: interactions }
+    }),
+
+  clearUserInteractions: (sessionId) =>
+    set((state) => {
+      if (!(sessionId in state.userInteractionsBySession)) return state
+      const interactions = { ...state.userInteractionsBySession }
+      delete interactions[sessionId]
+      return { userInteractionsBySession: interactions }
+    }),
 
   getProjectLogs: (projectId) => {
     if (!projectId) return []

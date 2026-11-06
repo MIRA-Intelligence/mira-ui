@@ -1,5 +1,5 @@
 import { useSettingsStore } from '@/stores/settingsStore'
-import type { McpCallResult, McpServerEntry, McpServerTestResult, McpToolsResponse } from '@/types'
+import type { McpCallResult, McpManifestResponse, McpServerEntry, McpServerTestResult, McpToolsResponse } from '@/types'
 
 function baseUrl(): string {
   return useSettingsStore.getState().apiUrl
@@ -84,6 +84,11 @@ export async function fetchMcpTools(name: string): Promise<McpToolsResponse> {
   return request(`${baseUrl()}/mcp/servers/${encodeURIComponent(name)}/tools`)
 }
 
+/** Optional mira.ui.json: roles, primary fields and bilingual labels. */
+export async function fetchMcpManifest(name: string): Promise<McpManifestResponse> {
+  return request(`${baseUrl()}/mcp/servers/${encodeURIComponent(name)}/manifest`)
+}
+
 /**
  * Call one tool. Tool-level failures come back as a normal payload with
  * ``ok: false`` rather than an HTTP error, so the result is always parsed.
@@ -105,4 +110,29 @@ export async function callMcpTool(
   const data = (await resp.json().catch(() => null)) as McpCallResult | { error?: string } | null
   if (data && typeof data === 'object' && 'ok' in data) return data as McpCallResult
   throw new Error((data as { error?: string } | null)?.error ?? `HTTP ${resp.status}`)
+}
+
+/** Answer a blocking ask_user / MCP form / confirmation. */
+export async function answerInteraction(
+  interactionId: string,
+  response: unknown,
+): Promise<void> {
+  const resp = await fetch(
+    `${baseUrl()}/interactions/${encodeURIComponent(interactionId)}/answer`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ response }),
+    },
+  )
+  if (!resp.ok) {
+    let message = `HTTP ${resp.status}`
+    try {
+      const data = await resp.json()
+      if (typeof data?.error === 'string' && data.error) message = data.error
+    } catch {
+      // keep the status-based message
+    }
+    throw new Error(message)
+  }
 }

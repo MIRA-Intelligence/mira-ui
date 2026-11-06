@@ -1,154 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { callMcpTool, fetchMcpTools } from '@/services/mcp'
+import { callMcpTool, fetchMcpManifest, fetchMcpTools } from '@/services/mcp'
 import { useSettingsStore } from '@/stores/settingsStore'
-import type { McpCallResult, McpToolDefinition } from '@/types'
+import type { McpCallResult, McpToolDefinition, McpUiManifest } from '@/types'
 
-type JsonSchema = Record<string, unknown>
-
-function schemaProps(schema: JsonSchema | undefined): Array<[string, JsonSchema]> {
-  const properties = schema?.properties
-  if (!properties || typeof properties !== 'object') return []
-  return Object.entries(properties as Record<string, JsonSchema>).filter(
-    (entry): entry is [string, JsonSchema] => Boolean(entry[1]) && typeof entry[1] === 'object',
-  )
-}
-
-function requiredKeys(schema: JsonSchema | undefined): Set<string> {
-  const required = schema?.required
-  return new Set(Array.isArray(required) ? required.filter((item): item is string => typeof item === 'string') : [])
-}
-
-function enumValues(field: JsonSchema): string[] {
-  const values = (field.enum ?? field.oneOf) as unknown
-  if (!Array.isArray(values)) return []
-  return values
-    .map((item) => (typeof item === 'string' ? item : (item as { const?: string })?.const))
-    .filter((item): item is string => typeof item === 'string')
-}
-
-function defaultValue(field: JsonSchema): unknown {
-  if (field.default !== undefined) return field.default
-  const type = field.type
-  if (type === 'boolean') return false
-  if (type === 'array') return []
-  const choices = enumValues(field)
-  if (choices.length > 0) return choices[0]
-  return ''
-}
-
-function parseValue(field: JsonSchema, raw: string, asJson: boolean): unknown {
-  if (asJson) return JSON.parse(raw)
-  const type = field.type
-  if (type === 'integer' || type === 'number') {
-    if (raw.trim() === '') return undefined
-    const value = Number(raw)
-    if (Number.isNaN(value)) throw new Error('not a number')
-    return value
-  }
-  if (type === 'array') {
-    return raw
-      .split(',')
-      .map((part) => part.trim())
-      .filter(Boolean)
-  }
-  return raw
-}
-
-function defaultsFor(tool: McpToolDefinition | undefined): Record<string, unknown> {
-  if (!tool) return {}
-  const next: Record<string, unknown> = {}
-  for (const [name, field] of schemaProps(tool.input_schema as JsonSchema)) {
-    next[name] = defaultValue(field)
-  }
-  return next
-}
-
-function Field({
-  name,
-  field,
-  required,
-  value,
-  onChange,
-}: {
-  name: string
-  field: JsonSchema
-  required: boolean
-  value: unknown
-  onChange: (value: unknown) => void
-}) {
-  const choices = enumValues(field)
-  const type = String(field.type ?? '')
-  const isComplex = type === 'object' || (type === 'array' && field.items && (field.items as JsonSchema)?.type === 'object')
-  const label = typeof field.title === 'string' && field.title ? field.title : name
-  const help = typeof field.description === 'string' ? field.description : ''
-
-  return (
-    <label className="block space-y-1">
-      <span className="flex items-baseline gap-1 text-[11px] text-[var(--color-text-secondary)]">
-        <span className="font-mono">{label}</span>
-        {required && <span className="text-[var(--color-error)]">*</span>}
-        <span className="text-[10px] text-[var(--color-text-muted)]">{type}</span>
-      </span>
-      {help && <span className="block text-[10px] leading-relaxed text-[var(--color-text-muted)]">{help}</span>}
-      {choices.length > 0 ? (
-        <select
-          aria-label={name}
-          value={String(value ?? '')}
-          onChange={(event) => onChange(event.target.value)}
-          className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-2 py-1 text-xs"
-        >
-          {choices.map((choice) => (
-            <option key={choice} value={choice}>
-              {choice}
-            </option>
-          ))}
-        </select>
-      ) : type === 'boolean' ? (
-        <input
-          aria-label={name}
-          type="checkbox"
-          checked={value === true}
-          onChange={(event) => onChange(event.target.checked)}
-          className="accent-[var(--color-accent)]"
-        />
-      ) : isComplex ? (
-        <textarea
-          aria-label={name}
-          value={typeof value === 'string' ? value : JSON.stringify(value ?? (type === 'array' ? [] : {}), null, 2)}
-          onChange={(event) => onChange(event.target.value)}
-          rows={3}
-          spellCheck={false}
-          className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-2 py-1 font-mono text-[11px]"
-        />
-      ) : type === 'integer' || type === 'number' ? (
-        <input
-          aria-label={name}
-          type="number"
-          value={value === '' || value == null ? '' : String(value)}
-          onChange={(event) => onChange(event.target.value === '' ? '' : Number(event.target.value))}
-          className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-2 py-1 text-xs"
-        />
-      ) : (
-        <input
-          aria-label={name}
-          type="text"
-          value={
-            Array.isArray(value)
-              ? value.join(', ')
-              : typeof value === 'string'
-                ? value
-                : value == null
-                  ? ''
-                  : JSON.stringify(value)
-          }
-          onChange={(event) => onChange(event.target.value)}
-          className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-2 py-1 text-xs"
-        />
-      )}
-    </label>
-  )
-}
+import {
+  SchemaForm,
+  buildArguments,
+  defaultsFor,
+  type JsonSchema,
+} from './SchemaForm'
 
 export function McpToolRunner({ server, onClose }: { server: string; onClose: () => void }) {
   const lang = useSettingsStore((state) => state.language)
@@ -156,6 +17,7 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
   const L = (cn: string, en: string) => (zh ? cn : en)
 
   const [tools, setTools] = useState<McpToolDefinition[]>([])
+  const [manifest, setManifest] = useState<McpUiManifest | null>(null)
   const [callTimeout, setCallTimeout] = useState(120)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -166,9 +28,10 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<McpCallResult | null>(null)
   const [callError, setCallError] = useState<string | null>(null)
+  const [showAllFields, setShowAllFields] = useState(false)
 
   const applyTool = (item: McpToolDefinition | undefined) => {
-    const next = defaultsFor(item)
+    const next = defaultsFor(item?.input_schema as JsonSchema | undefined)
     setSelected(item?.name ?? '')
     setArgs(next)
     setRawMode(false)
@@ -181,6 +44,13 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
     let cancelled = false
     setLoading(true)
     setLoadError(null)
+    void fetchMcpManifest(server)
+      .then((data) => {
+        if (!cancelled) setManifest(data.manifest ?? null)
+      })
+      .catch(() => {
+        if (!cancelled) setManifest(null)
+      })
     void fetchMcpTools(server)
       .then((data) => {
         if (cancelled) return
@@ -201,8 +71,28 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
 
   const tool = useMemo(() => tools.find((item) => item.name === selected), [tools, selected])
   const schema = (tool?.input_schema ?? {}) as JsonSchema
-  const properties = useMemo(() => schemaProps(schema), [schema])
-  const required = useMemo(() => requiredKeys(schema), [schema])
+  const role = useMemo(() => (
+    Object.entries(manifest?.roles ?? {}).find(([, value]) => value.tool === selected)
+  ), [manifest, selected])
+  const primaryFields = role?.[1].primary_fields ?? []
+  const toolDescription = (lang === 'zh'
+    ? manifest?.tools?.[selected]?.description?.zh
+    : manifest?.tools?.[selected]?.description?.en) || tool?.description || ''
+  const visibleSchema = useMemo(() => {
+    if (showAllFields || primaryFields.length === 0) return schema
+    const properties = schema.properties
+    if (!properties || typeof properties !== 'object') return schema
+    const wanted = new Set(primaryFields)
+    return {
+      ...schema,
+      properties: Object.fromEntries(
+        Object.entries(properties as Record<string, unknown>).filter(([name]) => wanted.has(name)),
+      ),
+      required: Array.isArray(schema.required)
+        ? schema.required.filter((name) => typeof name === 'string' && wanted.has(name))
+        : schema.required,
+    }
+  }, [schema, primaryFields, showAllFields])
 
   useEffect(() => {
     if (!rawMode) setRawText(JSON.stringify(args, null, 2))
@@ -221,23 +111,7 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
         }
         payload = parsed as Record<string, unknown>
       } else {
-        const converted: Record<string, unknown> = {}
-        for (const [name, field] of properties) {
-          const value = args[name]
-          if (value === '' && !required.has(name)) continue
-          const isJsonField =
-            field.type === 'object' ||
-            (field.type === 'array' && (field.items as JsonSchema | undefined)?.type === 'object')
-          if (isJsonField && typeof value === 'string') {
-            if (value.trim() === '' && !required.has(name)) continue
-            converted[name] = parseValue(field, value, true)
-          } else if (field.type === 'array' && typeof value === 'string') {
-            converted[name] = parseValue(field, value, false)
-          } else {
-            converted[name] = value
-          }
-        }
-        payload = converted
+        payload = buildArguments(schema, args)
       }
       setResult(await callMcpTool(server, tool.name, payload, callTimeout))
     } catch (error) {
@@ -282,6 +156,13 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
                     : 'hover:bg-[var(--color-bg-hover)]'
                 }`}
               >
+                {manifest?.tools?.[item.name]?.label && (
+                  <span className="block text-[11px] text-[var(--color-text-primary)]">
+                    {lang === 'zh'
+                      ? manifest.tools[item.name].label?.zh
+                      : manifest.tools[item.name].label?.en}
+                  </span>
+                )}
                 <span className="block font-mono text-[11px]">{item.name}</span>
                 <span className="block truncate text-[10px] text-[var(--color-text-muted)]">{item.description}</span>
               </button>
@@ -297,7 +178,25 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
             )}
             {tool && (
               <>
-                <p className="text-[11px] leading-relaxed text-[var(--color-text-secondary)]">{tool.description}</p>
+                <p className="text-[11px] leading-relaxed text-[var(--color-text-secondary)]">{toolDescription}</p>
+                {role && (
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full border border-[var(--color-accent)]/40 px-2 py-0.5 text-[10px] text-[var(--color-accent)]">
+                      {lang === 'zh' ? '主流程' : 'Primary'}: {role[0]}
+                    </span>
+                    {primaryFields.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllFields((current) => !current)}
+                        className="text-[10px] text-[var(--color-accent)] underline"
+                      >
+                        {showAllFields
+                          ? (lang === 'zh' ? '只看主字段' : 'Primary fields only')
+                          : (lang === 'zh' ? '显示全部字段' : 'Show all fields')}
+                      </button>
+                    )}
+                  </div>
+                )}
                 <div className="flex items-center justify-between">
                   <h3 className="text-[11px] font-medium text-[var(--color-text-secondary)]">{L('参数', 'Arguments')}</h3>
                   <button
@@ -320,21 +219,13 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
                     spellCheck={false}
                     className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-2 font-mono text-[11px]"
                   />
-                ) : properties.length === 0 ? (
-                  <p className="text-[11px] text-[var(--color-text-muted)]">{L('该工具不需要参数', 'This tool takes no arguments')}</p>
                 ) : (
-                  <div className="space-y-2">
-                    {properties.map(([name, field]) => (
-                      <Field
-                        key={name}
-                        name={name}
-                        field={field}
-                        required={required.has(name)}
-                        value={args[name]}
-                        onChange={(value) => setArgs((current) => ({ ...current, [name]: value }))}
-                      />
-                    ))}
-                  </div>
+                  <SchemaForm
+                    schema={visibleSchema}
+                    values={args}
+                    onChange={(name, value) => setArgs((current) => ({ ...current, [name]: value }))}
+                    empty={<p className="text-[11px] text-[var(--color-text-muted)]">{L('该工具不需要参数', 'This tool takes no arguments')}</p>}
+                  />
                 )}
 
                 <div className="flex items-center gap-2">

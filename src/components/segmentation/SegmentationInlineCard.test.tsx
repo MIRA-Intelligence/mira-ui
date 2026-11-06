@@ -2,9 +2,14 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SegmentationInlineCard } from './SegmentationInlineCard'
+import * as mcp from '@/services/mcp'
 import * as service from '@/services/segmentationWizard'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { SegmentationWizardRequest } from '@/types'
+
+vi.mock('@/services/mcp', () => ({
+  fetchMcpManifest: vi.fn(),
+}))
 
 vi.mock('@/services/segmentationWizard', () => ({
   fetchSegmentationOptions: vi.fn(),
@@ -42,6 +47,11 @@ describe('SegmentationInlineCard', () => {
   beforeEach(() => {
     window.localStorage.clear()
     useSettingsStore.setState({ language: 'en' })
+    vi.mocked(mcp.fetchMcpManifest).mockResolvedValue({
+      ok: true,
+      server: 'segmentation',
+      manifest: null,
+    })
     vi.mocked(service.fetchSegmentationOptions).mockResolvedValue({
       available: true,
       schema: [],
@@ -85,6 +95,15 @@ describe('SegmentationInlineCard', () => {
     expect(screen.getByText(/1 skipped/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'total_mr' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText(/Whole-body MR/)).toBeInTheDocument()
+  })
+
+  it('lets the user review every discovered subject and skipped path', async () => {
+    await mount()
+    fireEvent.click(screen.getByText(/Found 2 subjects — review list/))
+
+    expect(screen.getByText('/data/a.nii.gz')).toBeInTheDocument()
+    expect(screen.getByText('/data/b.nii.gz')).toBeInTheDocument()
+    expect(screen.getByText(/Skipped: \/data\/c\.dcm/)).toBeInTheDocument()
   })
 
   it('recommends tasks for the inferred modality', async () => {
@@ -172,6 +191,33 @@ describe('SegmentationInlineCard', () => {
     await waitFor(() => expect(screen.getByText(/2 subjects found/)).toBeInTheDocument())
     expect(screen.getByText(/cpu · fastest · stats off/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'fastest' })).toBeNull()
+  })
+
+  it('overrides explanations, regions and recommendations from the manifest', async () => {
+    vi.mocked(mcp.fetchMcpManifest).mockResolvedValue({
+      ok: true,
+      server: 'segmentation',
+      manifest: {
+        task_explanations: { total_mr: { en: 'Custom MR explanation' } },
+        regions: [
+          { id: 'perfused', label: { en: 'Perfused organs' }, classes: ['liver', 'spleen'] },
+        ],
+        recommendations: [{ pattern: 'inphase', tasks: ['liver_segments'] }],
+      },
+    })
+    await mount()
+
+    await waitFor(() => expect(screen.getByTitle('Custom MR explanation')).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'liver_segments' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Abdominal organs/ })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /Perfused organs/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(service.planSegmentation).toHaveBeenCalled())
+    expect(vi.mocked(service.planSegmentation).mock.calls.at(-1)?.[0].options.roi_subset).toEqual([
+      'liver',
+      'spleen',
+    ])
   })
 
   it('hands the current draft to the full wizard', async () => {

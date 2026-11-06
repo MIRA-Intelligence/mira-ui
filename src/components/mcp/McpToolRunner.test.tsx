@@ -7,12 +7,18 @@ import { useSettingsStore } from '@/stores/settingsStore'
 
 vi.mock('@/services/mcp', () => ({
   fetchMcpTools: vi.fn(),
+  fetchMcpManifest: vi.fn(),
   callMcpTool: vi.fn(),
 }))
 
 describe('McpToolRunner', () => {
   beforeEach(() => {
     useSettingsStore.setState({ language: 'en' })
+    vi.mocked(mcp.fetchMcpManifest).mockResolvedValue({
+      ok: true,
+      server: 'echo',
+      manifest: null,
+    })
     vi.mocked(mcp.fetchMcpTools).mockResolvedValue({
       ok: true,
       server: 'echo',
@@ -168,6 +174,55 @@ describe('McpToolRunner', () => {
     expect(screen.getByText('file:///tmp/report.json')).toBeInTheDocument()
     fireEvent.click(screen.getByText('Structured result'))
     expect(screen.getByText(/"sum": 5/)).toBeInTheDocument()
+  })
+
+  it('uses manifest roles and hides non-primary fields until asked', async () => {
+    vi.mocked(mcp.fetchMcpManifest).mockResolvedValue({
+      ok: true,
+      server: 'echo',
+      manifest: {
+        roles: { execute: { tool: 'add', primary_fields: ['a'] } },
+        tools: {
+          add: {
+            label: { en: 'Add numbers' },
+            description: { en: 'Manifest description.' },
+          },
+        },
+      },
+    })
+    render(<McpToolRunner server="echo" onClose={vi.fn()} />)
+
+    await waitFor(() => expect(screen.getByText('Add numbers')).toBeInTheDocument())
+    expect(screen.getByText('Primary: execute')).toBeInTheDocument()
+    expect(screen.getByText('Manifest description.')).toBeInTheDocument()
+    expect(screen.getByLabelText('a')).toBeInTheDocument()
+    expect(screen.queryByLabelText('b')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all fields' }))
+    expect(screen.getByLabelText('b')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Primary fields only' }))
+    expect(screen.queryByLabelText('b')).toBeNull()
+  })
+
+  it('renders manifest labels in Chinese while keeping the tool name', async () => {
+    useSettingsStore.setState({ language: 'zh' })
+    vi.mocked(mcp.fetchMcpManifest).mockResolvedValue({
+      ok: true,
+      server: 'echo',
+      manifest: {
+        tools: {
+          add: {
+            label: { zh: '加法' },
+            description: { zh: '把两个整数相加。' },
+          },
+        },
+      },
+    })
+    render(<McpToolRunner server="echo" onClose={vi.fn()} />)
+
+    await waitFor(() => expect(screen.getByText('加法')).toBeInTheDocument())
+    expect(screen.getByText('把两个整数相加。')).toBeInTheDocument()
+    expect(screen.getByText('add')).toBeInTheDocument()
   })
 
   it('shows a tool-list failure instead of an empty panel', async () => {

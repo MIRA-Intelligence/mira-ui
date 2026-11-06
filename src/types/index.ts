@@ -552,12 +552,63 @@ export interface WsMessage {
 }
 
 export interface WsResponse {
-  type: 'response' | 'progress' | 'tool_call' | 'error' | 'stream_delta' | 'stream_reset' | 'stream_end' | 'stop_ack' | 'skill_fallback_required' | 'skill_loaded' | 'token_usage' | 'turn_started' | 'turn_finished' | 'segmentation_wizard'
+  type: 'response' | 'progress' | 'tool_call' | 'error' | 'stream_delta' | 'stream_reset' | 'stream_end' | 'stop_ack' | 'skill_fallback_required' | 'skill_loaded' | 'token_usage' | 'turn_started' | 'turn_finished' | 'segmentation_wizard' | 'user_interaction'
   session_id?: string
   content: string
   media?: string[]
   metadata?: Record<string, unknown>
 }
+
+export interface UserQuestionOption {
+  label: string
+  value: string
+  description?: string
+}
+
+export interface UserQuestion {
+  id: string
+  header?: string
+  question: string
+  kind: 'single' | 'multi' | 'text'
+  options: UserQuestionOption[]
+  allow_custom?: boolean
+  default?: string | string[]
+  required?: boolean
+}
+
+interface InteractionBase {
+  interaction_id: string
+  created_at?: number
+  locale?: 'zh' | 'en'
+}
+
+export interface AskUserInteraction extends InteractionBase {
+  kind: 'question'
+  questions: UserQuestion[]
+  context?: string
+}
+
+export interface McpFormInteraction extends InteractionBase {
+  kind: 'mcp_form'
+  server: string
+  tool: string
+  title?: string
+  description?: string
+  schema: Record<string, unknown>
+  prefill?: Record<string, unknown>
+  annotations?: Record<string, unknown>
+}
+
+export interface ConfirmToolInteraction extends InteractionBase {
+  kind: 'confirmation'
+  title: string
+  question: string
+  server?: string
+  tool?: string
+  arguments?: Record<string, unknown>
+}
+
+export type UserInteractionRequest = AskUserInteraction | McpFormInteraction | ConfirmToolInteraction
 
 /** Why the engine ended a turn (turn_finished.metadata.stop_reason). */
 export type TurnStopReason =
@@ -935,6 +986,44 @@ export interface McpToolsResponse {
   tools: McpToolDefinition[]
   error?: string
   elapsed_ms?: number
+}
+
+export type LocalizedText = { zh?: string; en?: string }
+
+export interface McpUiRole {
+  tool: string
+  primary_fields?: string[]
+  label?: LocalizedText
+}
+
+export interface McpUiToolMeta {
+  label?: LocalizedText
+  description?: LocalizedText
+}
+
+export interface McpUiManifest {
+  schema_version?: number
+  name?: string
+  title?: LocalizedText
+  description?: LocalizedText
+  roles?: Record<string, McpUiRole>
+  tools?: Record<string, McpUiToolMeta>
+  task_explanations?: Record<string, LocalizedText>
+  regions?: Array<{
+    id: string
+    label?: LocalizedText
+    classes?: string[]
+    pattern?: string
+  }>
+  recommendations?: Array<{ pattern: string; tasks: string[] }>
+}
+
+export interface McpManifestResponse {
+  ok: boolean
+  server: string
+  manifest: McpUiManifest | null
+  source?: string | null
+  error?: string
 }
 
 /** Normalized MCP content block; the UI never imports the MCP SDK. */

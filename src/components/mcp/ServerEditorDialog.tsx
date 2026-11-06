@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 import { useSettingsStore } from '@/stores/settingsStore'
 
 export type ServerTransport = 'stdio' | 'sse' | 'streamableHttp'
+export type ServerPermission = 'auto' | 'confirm' | 'blocked'
 
 export interface ServerDraft {
   name: string
@@ -18,6 +19,7 @@ export interface ServerDraft {
   timeout: string
   /** One tool name per line; empty means every tool. */
   enabledTools: string
+  permission: ServerPermission
 }
 
 export function emptyServerDraft(): ServerDraft {
@@ -31,6 +33,7 @@ export function emptyServerDraft(): ServerDraft {
     headers: [['', '']],
     timeout: '3600',
     enabledTools: '',
+    permission: 'auto',
   }
 }
 
@@ -52,6 +55,7 @@ export function draftFromEntry(name: string, entry: Record<string, unknown> | nu
       ? data.enabled_tools.map(String)
       : []
   const type = (data.type as ServerTransport | undefined) ?? (data.command ? 'stdio' : 'streamableHttp')
+  const permission = (data.permission as ServerPermission | undefined) ?? 'auto'
   return {
     name,
     type,
@@ -62,6 +66,7 @@ export function draftFromEntry(name: string, entry: Record<string, unknown> | nu
     headers: pairs(data.headers),
     timeout: String(data.toolTimeout ?? data.tool_timeout ?? 3600),
     enabledTools: enabled.filter((tool) => tool !== '*').join('\n'),
+    permission: ['auto', 'confirm', 'blocked'].includes(permission) ? permission : 'auto',
   }
 }
 
@@ -85,6 +90,7 @@ export function draftPayload(draft: ServerDraft): Record<string, unknown> {
     headers: draft.type === 'stdio' ? {} : clean(draft.headers),
     tool_timeout: Number(draft.timeout) || 3600,
     enabled_tools: enabled.length ? enabled : ['*'],
+    permission: draft.permission,
   }
 }
 
@@ -160,6 +166,19 @@ export function ServerEditorDialog({
               <option value="stdio">stdio</option>
               <option value="sse">SSE</option>
               <option value="streamableHttp">streamable HTTP</option>
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className={labelClass}>{lang === 'zh' ? '权限策略' : 'Permission'}</span>
+            <select
+              aria-label={lang === 'zh' ? '权限策略' : 'Permission'}
+              className={inputClass}
+              value={draft.permission}
+              onChange={(event) => patch({ permission: event.target.value as ServerPermission })}
+            >
+              <option value="auto">{lang === 'zh' ? '自动执行（破坏性工具仍需确认）' : 'Auto (destructive tools still confirm)'}</option>
+              <option value="confirm">{lang === 'zh' ? '每次调用都确认' : 'Confirm every call'}</option>
+              <option value="blocked">{lang === 'zh' ? '禁用所有工具' : 'Block all tools'}</option>
             </select>
           </label>
         </div>

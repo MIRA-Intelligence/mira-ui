@@ -1,48 +1,50 @@
-import { useSettingsStore } from '@/stores/settingsStore'
+import { callMcpTool } from '@/services/mcp'
 import type {
+  McpCallResult,
   SegmentationDiscoveryResponse,
   SegmentationOptionsResponse,
   SegmentationPlanResponse,
   SegmentationSubmitResponse,
 } from '@/types'
 
-function baseUrl(): string {
-  return useSettingsStore.getState().apiUrl
+/** The bundled segmentation server owns the TotalSegmentator workflow. */
+const SERVER = 'segmentation'
+/** Batch planning can stat hundreds of files; keep the server's long budget. */
+const TIMEOUT_SECONDS = 3600
+
+function toolError(result: McpCallResult): string {
+  if (result.error) return result.error
+  const text = result.content.find((block) => block.type === 'text' && block.text)?.text
+  return text || 'MCP tool call failed'
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(url, init)
-  if (!resp.ok) {
-    let message = `HTTP ${resp.status}`
-    try {
-      const data = await resp.json()
-      if (typeof data?.error === 'string' && data.error) message = data.error
-    } catch {
-      // keep the status-based message
-    }
-    throw new Error(message)
+/** Unwrap the tool's structured result, falling back to its JSON text block. */
+async function callSegmentationTool<T>(
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<T> {
+  const result = await callMcpTool(SERVER, tool, args, TIMEOUT_SECONDS)
+  if (!result.ok || result.is_error) throw new Error(toolError(result))
+  if (result.structured && typeof result.structured === 'object') {
+    return result.structured as T
   }
-  return (await resp.json()) as T
-}
-
-function jsonPost(payload: Record<string, unknown>): RequestInit {
-  return {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+  const text = result.content.find((block) => block.type === 'text' && block.text)?.text
+  if (!text) throw new Error(`MCP tool ${tool} returned no data`)
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    throw new Error(`MCP tool ${tool} returned invalid JSON`)
   }
 }
 
 /** The TotalSegmentator option surface, task catalogue and host capabilities. */
 export async function fetchSegmentationOptions(): Promise<SegmentationOptionsResponse> {
-  return request<SegmentationOptionsResponse>(`${baseUrl()}/segmentation/options`)
+  return callSegmentationTool<SegmentationOptionsResponse>('workflow_options', {})
 }
 
 /** Class names for one task; ``roi_subset`` accepts exactly these strings. */
 export async function fetchSegmentationTaskClasses(task: string): Promise<Record<string, string>> {
-  const data = await request<{ classes?: Record<string, string> }>(
-    `${baseUrl()}/segmentation/tasks/${encodeURIComponent(task)}/classes`,
-  )
+  const data = await callSegmentationTool<{ classes?: Record<string, string> }>('task_classes', { task })
   return data.classes ?? {}
 }
 
@@ -55,10 +57,7 @@ export async function discoverSegmentationData(payload: {
   include?: string[]
   exclude?: string[]
 }): Promise<SegmentationDiscoveryResponse> {
-  return request<SegmentationDiscoveryResponse>(
-    `${baseUrl()}/segmentation/discover`,
-    jsonPost(payload),
-  )
+  return callSegmentationTool<SegmentationDiscoveryResponse>('discover_inputs', payload)
 }
 
 /** Dry-run a batch: subjects, command preview, estimates and warnings. */
@@ -69,7 +68,7 @@ export async function planSegmentation(payload: {
   options: Record<string, unknown>
   max_parallel?: number
 }): Promise<SegmentationPlanResponse> {
-  return request<SegmentationPlanResponse>(`${baseUrl()}/segmentation/plan`, jsonPost(payload))
+  return callSegmentationTool<SegmentationPlanResponse>('plan_batch', payload)
 }
 
 /** Queue the batch from the wizard. */
@@ -80,5 +79,5 @@ export async function submitSegmentation(payload: {
   options: Record<string, unknown>
   max_parallel?: number
 }): Promise<SegmentationSubmitResponse> {
-  return request<SegmentationSubmitResponse>(`${baseUrl()}/segmentation/submit`, jsonPost(payload))
+  return callSegmentationTool<SegmentationSubmitResponse>('submit_batch', payload)
 }

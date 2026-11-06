@@ -17,7 +17,9 @@ import { KnowledgePicker } from '@/components/knowledge/KnowledgePicker'
 import { PIPELINE_STAGES } from '@/components/workflow/PipelineOverview'
 import { WorkflowInteractionPanel } from '@/components/workflow/WorkflowInteractionPanel'
 import { SegmentationInlineCard } from '@/components/segmentation/SegmentationInlineCard'
+import { UserInteractionPanel } from '@/components/agent/UserInteractionPanel'
 import { buildWorkflowCandidates, resolveWorkflowCandidate } from '@/lib/workflowCandidates'
+import type { UserInteractionRequest } from '@/types'
 
 function createClientId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
@@ -411,6 +413,7 @@ const TURN_END_NOTICES: Partial<Record<TurnStopReason, I18nKey>> = {
 // Endings the user can resume by just asking Mira to carry on.
 const CONTINUABLE: ReadonlySet<TurnStopReason> = new Set(['max_iterations', 'max_tokens'])
 const EMPTY_LOGS: AgentLogEntry[] = []
+const EMPTY_INTERACTIONS: UserInteractionRequest[] = []
 // How close to the bottom (px) the user must be for auto-scroll to keep following.
 const SCROLL_STICK_THRESHOLD_PX = 48
 
@@ -488,6 +491,9 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         : undefined
 
   const logs = useAgentStore((s) => (conversationId ? s.logsByProject[conversationId] : undefined)) ?? EMPTY_LOGS
+  const userInteractions = useAgentStore((s) => (
+    conversationId ? s.userInteractionsBySession[conversationId] : undefined
+  )) ?? EMPTY_INTERACTIONS
   // Streaming is tracked per session so a different session's activity never
   // lights up this panel (e.g. a freshly created chat).
   const isStreaming = useAgentStore((s) => Boolean(conversationId && s.streamingBySession[conversationId]))
@@ -961,6 +967,14 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
           onOpenFull={(next) => {
             openSegmentationWizard(next)
           }}
+        />
+      )}
+
+      {sessionId && conversationId && userInteractions.length > 0 && (
+        <UserInteractionPanel
+          sessionId={sessionId}
+          conversationId={conversationId}
+          interactions={userInteractions}
         />
       )}
 

@@ -707,39 +707,30 @@ export function McpServersPage() {
                 className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-4 space-y-3"
               >
                 <div className="flex items-start gap-3">
-                  <div className="flex-1 min-w-0 space-y-1.5">
+                  <div className="flex-1 min-w-0 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">{server.name}</h3>
                       <span className="text-[10px] font-mono text-[var(--color-text-muted)]">{transport}</span>
                       <StatusChip ok>{t('mcpRegistered', lang)}</StatusChip>
+                      {tested?.ok && (
+                        <span className="text-[10px] text-[var(--color-success)]">
+                          {tested.tools?.length ?? 0} {lang === 'zh' ? '个工具' : 'tools'}
+                        </span>
+                      )}
                     </div>
-                    <p className="text-[11px] font-mono text-[var(--color-text-secondary)] break-all">{command}</p>
-                    {tested && (
-                      <p className={cn('text-[11px]', tested.ok ? 'text-[var(--color-success)]' : 'text-[var(--color-error)]')}>
-                        {tested.ok
-                          ? t('mcpTestOk', lang, { count: String(tested.tools?.length ?? 0), ms: String(tested.elapsed_ms ?? 0) })
-                          : tested.error ?? t('mcpBackendMissing', lang)}
-                      </p>
+                    <p className="truncate font-mono text-[11px] text-[var(--color-text-secondary)]" title={command}>{command}</p>
+                    {tested && !tested.ok && (
+                      <p className="text-[11px] text-[var(--color-error)]">{tested.error ?? t('mcpBackendMissing', lang)}</p>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() =>
-                        void run(
-                          server.name,
-                          async () => {
-                            const result = await testMcpServer(server.name)
-                            setTestResult((current) => ({ ...current, [server.name]: result }))
-                            return result
-                          },
-                          null,
-                        )
-                      }
+                      onClick={() => setToolServer(server.name)}
                       disabled={busy === server.name}
                       className="px-2 py-1 text-[11px] rounded border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
                     >
-                      {t('mcpTestConnection', lang)}
+                      {lang === 'zh' ? '工具' : 'Tools'}
                     </button>
                     <button
                       type="button"
@@ -751,20 +742,45 @@ export function McpServersPage() {
                     >
                       {t('mcpEditServer', lang)}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void copyConfig(server.name, entry)}
-                      className="px-2 py-1 text-[11px] rounded border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
-                    >
-                      {copied === server.name ? t('mcpCopied', lang) : t('mcpCopyConfig', lang)}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void removeServer(server.name)}
-                      className="px-2 py-1 text-[11px] rounded border border-[var(--color-error)]/40 text-[var(--color-error)] hover:bg-[var(--color-error)]/10"
-                    >
-                      {t('mcpDeleteServer', lang)}
-                    </button>
+                    <details className="relative">
+                      <summary className="cursor-pointer list-none rounded border border-[var(--color-border)] px-2 py-1 text-[11px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">
+                        ⋯
+                      </summary>
+                      <div className="mt-1 flex flex-col items-stretch gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] p-1 shadow-lg">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void run(
+                              server.name,
+                              async () => {
+                                const result = await testMcpServer(server.name)
+                                setTestResult((current) => ({ ...current, [server.name]: result }))
+                                return result
+                              },
+                              null,
+                            )
+                          }
+                          disabled={busy === server.name}
+                          className="whitespace-nowrap px-2 py-1 text-left text-[11px] rounded hover:bg-[var(--color-bg-hover)]"
+                        >
+                          {t('mcpTestConnection', lang)}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void copyConfig(server.name, entry)}
+                          className="whitespace-nowrap px-2 py-1 text-left text-[11px] rounded hover:bg-[var(--color-bg-hover)]"
+                        >
+                          {copied === server.name ? t('mcpCopied', lang) : t('mcpCopyConfig', lang)}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void removeServer(server.name)}
+                          className="whitespace-nowrap px-2 py-1 text-left text-[11px] rounded text-[var(--color-error)] hover:bg-[var(--color-error)]/10"
+                        >
+                          {t('mcpDeleteServer', lang)}
+                        </button>
+                      </div>
+                    </details>
                   </div>
                 </div>
               </div>
@@ -788,10 +804,13 @@ export function McpServersPage() {
               className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-4 space-y-3"
             >
               <div className="flex items-start gap-3">
-                <div className="flex-1 min-w-0 space-y-1.5">
+                <div className="flex-1 min-w-0 space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">{server.title}</h3>
                     <span className="text-[10px] font-mono text-[var(--color-text-muted)]">{server.name}</span>
+                    <span className="text-[10px] font-mono text-[var(--color-text-muted)]">
+                      {String((server.entry as Record<string, unknown> | undefined)?.type ?? ((server.entry as Record<string, unknown> | undefined)?.command ? 'stdio' : 'streamableHttp'))}
+                    </span>
                     <StatusChip ok={server.registered}>{server.registered ? t('mcpRegistered', lang) : t('mcpNotRegistered', lang)}</StatusChip>
                     <StatusChip ok={Boolean(server.available)}>
                       {server.available
@@ -800,13 +819,18 @@ export function McpServersPage() {
                           : t('mcpBackendReadyShort', lang)
                         : t('mcpBackendMissing', lang)}
                     </StatusChip>
+                    {result?.ok && (
+                      <span className="text-[10px] text-[var(--color-success)]">
+                        {result.tools?.length ?? 0} {lang === 'zh' ? '个工具' : 'tools'}
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">{server.description}</p>
                   {server.summary && (
                     <p className="text-[11px] text-[var(--color-text-secondary)]">{server.summary}</p>
                   )}
                 </div>
-                <div className="flex flex-col items-end gap-1.5 shrink-0">
+                <div className="flex max-w-[36rem] shrink-0 flex-wrap items-center justify-end gap-1.5">
                   {running ? (
                     <button
                       type="button"
@@ -833,8 +857,6 @@ export function McpServersPage() {
                         void run(
                           server.name,
                           async () => {
-                            // force a reinstall when one is already there; hand the
-                            // pre-MIRA weights and license over when the user left the box ticked
                             const started = await startSetup(installed, reuseExisting && adoptable !== null)
                             return started
                           },
@@ -860,39 +882,6 @@ export function McpServersPage() {
                       {lang === 'zh' ? '分割向导' : 'Segmentation wizard'}
                     </button>
                   )}
-                  {server.managed !== undefined && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUninstallError(null)
-                        setUninstallTarget(server.name)
-                      }}
-                      disabled={!managed || running || busy === server.name || busy === 'uninstall'}
-                      title={running ? t('mcpUninstallRunning', lang) : managed ? undefined : t('mcpUninstallOutside', lang, { source: server.source ?? '—' })}
-                      className="px-3 py-1.5 text-xs rounded-lg border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
-                    >
-                      {t('mcpUninstall', lang)}
-                    </button>
-                  )}
-                  {server.registered ? (
-                    <button
-                      type="button"
-                      onClick={() => void run(server.name, () => unregisterMcpServer(server.name), { text: t('mcpUnregistered', lang), kind: 'success' })}
-                      disabled={busy === server.name}
-                      className="px-3 py-1.5 text-xs rounded-lg border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
-                    >
-                      {t('mcpUnregister', lang)}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => void run(server.name, () => registerMcpServer(server.name), { text: t('mcpRegisteredNote', lang), kind: 'success' })}
-                      disabled={busy === server.name}
-                      className="px-3 py-1.5 text-xs rounded-lg border border-[var(--color-accent)]/40 text-[var(--color-accent)] hover:bg-[var(--color-accent)]/10 disabled:opacity-60"
-                    >
-                      {t('mcpRegister', lang)}
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => setToolServer(server.name)}
@@ -901,65 +890,65 @@ export function McpServersPage() {
                   >
                     {lang === 'zh' ? '工具' : 'Tools'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void run(
-                        server.name,
-                        async () => {
-                          const tested = await testMcpServer(server.name)
-                          setTestResult((current) => ({ ...current, [server.name]: tested }))
-                        },
-                        null,
-                      )
-                    }
-                    disabled={busy === server.name}
-                    className="px-3 py-1.5 text-xs rounded-lg border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
-                  >
-                    {t('mcpTestConnection', lang)}
-                  </button>
-                  {server.managed === false && (
-                    <p className="max-w-[16rem] text-right text-[10px] leading-relaxed text-[var(--color-text-muted)]">
-                      {t('mcpUninstallOutside', lang, { source: server.source ?? '—' })}
-                    </p>
-                  )}
+                  <details className="relative">
+                    <summary className="cursor-pointer list-none rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">
+                      ⋯
+                    </summary>
+                    <div className="absolute right-0 z-10 mt-1 flex min-w-[10rem] flex-col gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] p-1 shadow-lg">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void run(
+                            server.name,
+                            async () => {
+                              const tested = await testMcpServer(server.name)
+                              setTestResult((current) => ({ ...current, [server.name]: tested }))
+                            },
+                            null,
+                          )
+                        }
+                        disabled={busy === server.name}
+                        className="whitespace-nowrap rounded px-2 py-1 text-left text-[11px] hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
+                      >
+                        {t('mcpTestConnection', lang)}
+                      </button>
+                      {server.registered ? (
+                        <button
+                          type="button"
+                          onClick={() => void run(server.name, () => unregisterMcpServer(server.name), { text: t('mcpUnregistered', lang), kind: 'success' })}
+                          disabled={busy === server.name}
+                          className="whitespace-nowrap rounded px-2 py-1 text-left text-[11px] hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
+                        >
+                          {t('mcpUnregister', lang)}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void run(server.name, () => registerMcpServer(server.name), { text: t('mcpRegisteredNote', lang), kind: 'success' })}
+                          disabled={busy === server.name}
+                          className="whitespace-nowrap rounded px-2 py-1 text-left text-[11px] text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
+                        >
+                          {t('mcpRegister', lang)}
+                        </button>
+                      )}
+                      {server.managed !== undefined && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUninstallError(null)
+                            setUninstallTarget(server.name)
+                          }}
+                          disabled={!managed || running || busy === server.name || busy === 'uninstall'}
+                          title={running ? t('mcpUninstallRunning', lang) : managed ? undefined : t('mcpUninstallOutside', lang, { source: server.source ?? '—' })}
+                          className="whitespace-nowrap rounded px-2 py-1 text-left text-[11px] hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
+                        >
+                          {t('mcpUninstall', lang)}
+                        </button>
+                      )}
+                    </div>
+                  </details>
                 </div>
               </div>
-
-              <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-[11px] text-[var(--color-text-secondary)] sm:grid-cols-3">
-                <p>{t('mcpDevice', lang)}: <b>{server.device?.preferred ?? '—'}</b>{server.device?.gpu_name ? ` · ${server.device.gpu_name} ${gb(server.device.gpu_vram_bytes)}` : ''}</p>
-                <p>{t('mcpCpuRam', lang)}: {server.hardware?.cpu_count ?? '—'} cores · {gb(server.hardware?.ram_bytes ?? (server.hardware?.ram_gb ?? 0) * 2 ** 30)}</p>
-                <p>{t('mcpWeights', lang)}: {server.weights?.tasks_cached ?? 0} · {gb(server.weights?.bytes)}</p>
-                <p>{t('mcpLicense', lang)}: {server.license?.set ? t('mcpLicenseSet', lang, { masked: server.license?.masked ?? '' }) : t('mcpLicenseMissing', lang)}</p>
-                <p>{t('mcpDiskFree', lang)}: {gb(server.disk?.free_bytes)}</p>
-                <p className="truncate" title={server.python ?? ''}>{t('mcpBackendPython', lang)}: {server.python ?? '—'}</p>
-              </div>
-
-              {!running && (plan || adoptable) && (
-                <div className="space-y-2">
-                  {plan && <InstallPlanSummary plan={plan} lang={lang} />}
-                  {adoptable && (
-                    <label className="flex items-start gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={reuseExisting}
-                        onChange={(event) => setReuseExisting(event.target.checked)}
-                        className="mt-0.5 accent-[var(--color-accent)]"
-                      />
-                      <span className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
-                        {t('mcpAdoptReuse', lang, {
-                          path: adoptable.home,
-                          size: gb(adoptable.bytes),
-                          datasets: t('mcpAdoptDatasets', lang, { count: (adoptable.datasets ?? []).length }),
-                        })}
-                        {adoptable.has_license && (
-                          <span className="block text-[10px] text-[var(--color-text-muted)]">{t('mcpAdoptLicense', lang)}</span>
-                        )}
-                      </span>
-                    </label>
-                  )}
-                </div>
-              )}
 
               {setup && (
                 <div className="space-y-2">
@@ -1010,104 +999,150 @@ export function McpServersPage() {
               )}
 
               <details className="rounded border border-[var(--color-border)] p-2">
-                <summary className="text-[11px] cursor-pointer text-[var(--color-text-secondary)]">{t('mcpAdvanced', lang)}</summary>
-                <div className="pt-2 space-y-2">
-                  <p className="text-[10px] text-[var(--color-text-muted)]">{t('mcpEnvHint', lang)}</p>
-                  {draft.env.map(([key, value], index) => (
-                    <div key={`${server.name}-env-${index}`} className="flex items-center gap-1.5">
-                      <input
-                        value={key}
-                        placeholder="TOTALSEG_HOME_DIR"
-                        onChange={(event) =>
-                          setEditing((current) => {
-                            const next = { ...current }
-                            const rows = [...draft.env]
-                            rows[index] = [event.target.value, value]
-                            next[server.name] = { ...draft, env: rows }
-                            return next
-                          })
-                        }
-                        className="w-52 rounded border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-2 py-1 text-[11px] font-mono"
-                      />
-                      <input
-                        value={value}
-                        placeholder="/path"
-                        onChange={(event) =>
-                          setEditing((current) => {
-                            const next = { ...current }
-                            const rows = [...draft.env]
-                            rows[index] = [key, event.target.value]
-                            next[server.name] = { ...draft, env: rows }
-                            return next
-                          })
-                        }
-                        className="flex-1 min-w-0 rounded border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-2 py-1 text-[11px] font-mono"
-                      />
-                      {PATH_ENV_KEY.test(key) && (
+                <summary className="text-[11px] cursor-pointer text-[var(--color-text-secondary)]">{t('mcpDetails', lang)}</summary>
+                <div className="pt-2 space-y-3">
+                  <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-[11px] text-[var(--color-text-secondary)] sm:grid-cols-3">
+                    <p>{t('mcpDevice', lang)}: <b>{server.device?.preferred ?? '—'}</b>{server.device?.gpu_name ? ` · ${server.device.gpu_name} ${gb(server.device.gpu_vram_bytes)}` : ''}</p>
+                    <p>{t('mcpCpuRam', lang)}: {server.hardware?.cpu_count ?? '—'} cores · {gb(server.hardware?.ram_bytes ?? (server.hardware?.ram_gb ?? 0) * 2 ** 30)}</p>
+                    <p>{t('mcpWeights', lang)}: {server.weights?.tasks_cached ?? 0} · {gb(server.weights?.bytes)}</p>
+                    <p>{t('mcpLicense', lang)}: {server.license?.set ? t('mcpLicenseSet', lang, { masked: server.license?.masked ?? '' }) : t('mcpLicenseMissing', lang)}</p>
+                    <p>{t('mcpDiskFree', lang)}: {gb(server.disk?.free_bytes)}</p>
+                    <p className="truncate" title={server.python ?? ''}>{t('mcpBackendPython', lang)}: {server.python ?? '—'}</p>
+                  </div>
+
+                  {!running && (plan || adoptable) && (
+                    <div className="space-y-2">
+                      {plan && <InstallPlanSummary plan={plan} lang={lang} />}
+                      {adoptable && (
+                        <label className="flex items-start gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={reuseExisting}
+                            onChange={(event) => setReuseExisting(event.target.checked)}
+                            className="mt-0.5 accent-[var(--color-accent)]"
+                          />
+                          <span className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
+                            {t('mcpAdoptReuse', lang, {
+                              path: adoptable.home,
+                              size: gb(adoptable.bytes),
+                              datasets: t('mcpAdoptDatasets', lang, { count: (adoptable.datasets ?? []).length }),
+                            })}
+                            {adoptable.has_license && (
+                              <span className="block text-[10px] text-[var(--color-text-muted)]">{t('mcpAdoptLicense', lang)}</span>
+                            )}
+                          </span>
+                        </label>
+                      )}
+                    </div>
+                  )}
+
+                  {server.managed === false && (
+                    <p className="text-[10px] leading-relaxed text-[var(--color-text-muted)]">
+                      {t('mcpUninstallOutside', lang, { source: server.source ?? '—' })}
+                    </p>
+                  )}
+
+                  <details className="rounded border border-[var(--color-border)] p-2">
+                    <summary className="text-[11px] cursor-pointer text-[var(--color-text-secondary)]">{t('mcpAdvanced', lang)}</summary>
+                    <div className="pt-2 space-y-2">
+                      <p className="text-[10px] text-[var(--color-text-muted)]">{t('mcpEnvHint', lang)}</p>
+                      {draft.env.map(([key, value], index) => (
+                        <div key={`${server.name}-env-${index}`} className="flex items-center gap-1.5">
+                          <input
+                            value={key}
+                            placeholder="TOTALSEG_HOME_DIR"
+                            onChange={(event) =>
+                              setEditing((current) => {
+                                const next = { ...current }
+                                const rows = [...draft.env]
+                                rows[index] = [event.target.value, value]
+                                next[server.name] = { ...draft, env: rows }
+                                return next
+                              })
+                            }
+                            className="w-52 rounded border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-2 py-1 text-[11px] font-mono"
+                          />
+                          <input
+                            value={value}
+                            placeholder="/path"
+                            onChange={(event) =>
+                              setEditing((current) => {
+                                const next = { ...current }
+                                const rows = [...draft.env]
+                                rows[index] = [key, event.target.value]
+                                next[server.name] = { ...draft, env: rows }
+                                return next
+                              })
+                            }
+                            className="flex-1 min-w-0 rounded border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-2 py-1 text-[11px] font-mono"
+                          />
+                          {PATH_ENV_KEY.test(key) && (
+                            <button
+                              type="button"
+                              onClick={() => setPathPicker({ server: server.name, index, initialPath: value })}
+                              className="shrink-0 px-2 py-1 text-[11px] rounded border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
+                            >
+                              {t('browse', lang)}…
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditing((current) => ({
+                                ...current,
+                                [server.name]: { ...draft, env: draft.env.filter((_, position) => position !== index) },
+                              }))
+                            }
+                            className="px-2 py-1 text-[11px] rounded border border-[var(--color-border)] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setPathPicker({ server: server.name, index, initialPath: value })}
-                          className="shrink-0 px-2 py-1 text-[11px] rounded border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
+                          onClick={() =>
+                            setEditing((current) => ({ ...current, [server.name]: { ...draft, env: [...draft.env, ['', '']] } }))
+                          }
+                          className="px-2 py-1 text-[11px] rounded border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
                         >
-                          {t('browse', lang)}…
+                          {t('mcpAddEnv', lang)}
                         </button>
+                        <label className="flex items-center gap-1.5 text-[11px] text-[var(--color-text-secondary)]">
+                          {t('mcpToolTimeout', lang)}
+                          <input
+                            value={draft.timeout}
+                            onChange={(event) =>
+                              setEditing((current) => ({ ...current, [server.name]: { ...draft, timeout: event.target.value.replace(/[^0-9]/g, '') } }))
+                            }
+                            className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-2 py-1 font-mono"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void run(
+                              server.name,
+                              () =>
+                                updateMcpServer(server.name, {
+                                  env: Object.fromEntries(draft.env.filter(([key]) => key.trim())),
+                                  tool_timeout: Number(draft.timeout) || undefined,
+                                }),
+                              { text: t('mcpSaved', lang), kind: 'success' },
+                            )
+                          }
+                          disabled={busy === server.name}
+                          className="ml-auto px-3 py-1 text-[11px] rounded-lg bg-[var(--color-accent)] text-white font-medium hover:bg-[var(--color-accent)]/80 disabled:opacity-60"
+                        >
+                          {t('mcpSaveConfig', lang)}
+                        </button>
+                      </div>
+                      {typeof server.install === 'string' && server.install && (
+                        <p className="text-[10px] font-mono break-all text-[var(--color-text-muted)]">{server.install}</p>
                       )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditing((current) => ({
-                            ...current,
-                            [server.name]: { ...draft, env: draft.env.filter((_, position) => position !== index) },
-                          }))
-                        }
-                        className="px-2 py-1 text-[11px] rounded border border-[var(--color-border)] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]"
-                      >
-                        ✕
-                      </button>
                     </div>
-                  ))}
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEditing((current) => ({ ...current, [server.name]: { ...draft, env: [...draft.env, ['', '']] } }))
-                      }
-                      className="px-2 py-1 text-[11px] rounded border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
-                    >
-                      {t('mcpAddEnv', lang)}
-                    </button>
-                    <label className="flex items-center gap-1.5 text-[11px] text-[var(--color-text-secondary)]">
-                      {t('mcpToolTimeout', lang)}
-                      <input
-                        value={draft.timeout}
-                        onChange={(event) =>
-                          setEditing((current) => ({ ...current, [server.name]: { ...draft, timeout: event.target.value.replace(/[^0-9]/g, '') } }))
-                        }
-                        className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-2 py-1 font-mono"
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void run(
-                          server.name,
-                          () =>
-                            updateMcpServer(server.name, {
-                              env: Object.fromEntries(draft.env.filter(([key]) => key.trim())),
-                              tool_timeout: Number(draft.timeout) || undefined,
-                            }),
-                          { text: t('mcpSaved', lang), kind: 'success' },
-                        )
-                      }
-                      disabled={busy === server.name}
-                      className="ml-auto px-3 py-1 text-[11px] rounded-lg bg-[var(--color-accent)] text-white font-medium hover:bg-[var(--color-accent)]/80 disabled:opacity-60"
-                    >
-                      {t('mcpSaveConfig', lang)}
-                    </button>
-                  </div>
-                  {typeof server.install === 'string' && server.install && (
-                    <p className="text-[10px] font-mono break-all text-[var(--color-text-muted)]">{server.install}</p>
-                  )}
+                  </details>
                 </div>
               </details>
             </div>

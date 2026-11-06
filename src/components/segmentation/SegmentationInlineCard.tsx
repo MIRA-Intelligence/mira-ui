@@ -11,8 +11,10 @@ import {
   loadSegmentationAdvanced,
   saveSegmentationAdvanced,
 } from '@/services/segmentationPrefs'
+import { fetchMcpManifest } from '@/services/mcp'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type {
+  McpUiManifest,
   SegmentationDiscoveryResponse,
   SegmentationOptionsResponse,
   SegmentationPlanResponse,
@@ -219,6 +221,7 @@ export function SegmentationInlineCard({
   const [options, setOptions] = useState<Record<string, unknown>>(initialOptions)
   const [showAdvanced, setShowAdvanced] = useState(savedAdvanced === null)
   const [showAllTasks, setShowAllTasks] = useState(false)
+  const [manifest, setManifest] = useState<McpUiManifest | null>(null)
   const [meta, setMeta] = useState<SegmentationOptionsResponse | null>(null)
   const [classesByTask, setClassesByTask] = useState<Record<string, Record<string, string>>>({})
   const [discovery, setDiscovery] = useState<SegmentationDiscoveryResponse | null>(null)
@@ -231,6 +234,20 @@ export function SegmentationInlineCard({
   const [submitting, setSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState<SegmentationSubmitResponse | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void fetchMcpManifest('segmentation')
+      .then((data) => {
+        if (!cancelled) setManifest(data.manifest ?? null)
+      })
+      .catch(() => {
+        if (!cancelled) setManifest(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -299,12 +316,45 @@ export function SegmentationInlineCard({
   const classes = classesByTask[task] ?? {}
   const classNames = useMemo(() => Object.values(classes), [classes])
 
+  const explainFor = (name: string): [string, string] | undefined => {
+    const localized = manifest?.task_explanations?.[name]
+    if (localized) {
+      const fallback = localized.en ?? localized.zh ?? name
+      return [localized.zh ?? fallback, localized.en ?? fallback]
+    }
+    return TASK_EXPLAIN[name]
+  }
+
+  const regionPresets = useMemo(() => {
+    if (!manifest?.regions?.length) return REGION_PRESETS
+    return manifest.regions.map((item) => {
+      const classes = item.classes ? new Set(item.classes) : null
+      const pattern = item.pattern ? new RegExp(item.pattern) : null
+      return {
+        id: item.id,
+        zh: item.label?.zh ?? item.id,
+        en: item.label?.en ?? item.id,
+        match: classes
+          ? (name: string) => classes.has(name)
+          : pattern
+            ? (name: string) => pattern.test(name)
+            : undefined,
+      }
+    })
+  }, [manifest])
+
+  const pathKeywords = useMemo(() => (
+    manifest?.recommendations?.length
+      ? manifest.recommendations.map((item) => [new RegExp(item.pattern, 'i'), item.tasks] as [RegExp, string[]])
+      : PATH_KEYWORDS
+  ), [manifest])
+
   const taskChoices = useMemo(() => {
     const known = meta?.tasks ?? []
     const family = modality === 'mr' ? 'total_mr' : modality === 'ct' ? 'total' : ''
     const fallbackFamily = modality === '' ? ['total', 'total_mr'] : []
     const keywords: string[] = []
-    for (const [pattern, names] of PATH_KEYWORDS) {
+    for (const [pattern, names] of pathKeywords) {
       if (pattern.test(input.toLowerCase())) keywords.push(...names)
     }
     const sameModality = known.filter(
@@ -313,7 +363,7 @@ export function SegmentationInlineCard({
     const picks = [task, family, ...fallbackFamily, ...keywords, ...sameModality.map((item) => item.task)]
     const deduped = Array.from(new Set(picks.filter(Boolean)))
     return deduped.filter((name) => !known.length || known.some((item) => item.task === name)).slice(0, 4)
-  }, [meta, task, modality, input])
+  }, [meta, task, modality, input, pathKeywords])
 
   const allTasks = useMemo(() => {
     const known = meta?.tasks ?? []
@@ -325,11 +375,11 @@ export function SegmentationInlineCard({
 
   const regions = useMemo(
     () =>
-      REGION_PRESETS.map((preset) => ({
+      regionPresets.map((preset) => ({
         ...preset,
         matched: preset.match ? classNames.filter(preset.match) : [],
       })).filter((preset) => preset.id === 'all' || preset.matched.length > 0),
-    [classNames],
+    [classNames, regionPresets],
   )
 
   const activeRegion =
@@ -404,7 +454,7 @@ export function SegmentationInlineCard({
   const skippedCount = discovery?.skipped.length ?? plan?.skipped?.length ?? 0
   const warnings = [...(discovery?.warnings ?? []), ...(plan?.warnings ?? [])]
   const estimate = formatEstimate(plan)
-  const explain = TASK_EXPLAIN[task]
+  const explain = explainFor(task)
   const taskCount = meta?.tasks.find((item) => item.task === task)?.class_count
   const advancedSummary = [
     device,
@@ -476,6 +526,30 @@ export function SegmentationInlineCard({
         </button>
       </p>
 
+      {discovery && (discovery.subjects.length > 0 || discovery.skipped.length > 0) && (
+        <details className="mt-1 rounded-md border border-[var(--color-border)] px-2 py-1">
+          <summary className="cursor-pointer text-[11px] text-[var(--color-text-secondary)]">
+            {L(
+              `已找到 ${discovery.subjects.length} 个受试者，查看清单`,
+              `Found ${discovery.subjects.length} subjects — review list`,
+            )}
+          </summary>
+          <ul className="mt-1 max-h-28 space-y-0.5 overflow-y-auto">
+            {discovery.subjects.map((subject) => (
+              <li key={subject.key} className="flex min-w-0 gap-2 text-[10px]" title={subject.path}>
+                <span className="shrink-0 font-mono text-[var(--color-text-secondary)]">{subject.key}</span>
+                <span className="truncate text-[var(--color-text-muted)]">{subject.path}</span>
+              </li>
+            ))}
+            {discovery.skipped.map((path) => (
+              <li key={path} className="truncate text-[10px] text-[var(--color-text-muted)]" title={path}>
+                {L('跳过：', 'Skipped: ')}{path}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
       <div className="mt-2 space-y-1.5">
         <Row label={L('任务', 'Task')}>
           {taskChoices.map((value) => (
@@ -483,7 +557,7 @@ export function SegmentationInlineCard({
               key={value}
               active={value === task}
               onClick={() => chooseTask(value)}
-              title={TASK_EXPLAIN[value]?.[zh ? 0 : 1] ?? value}
+              title={explainFor(value)?.[zh ? 0 : 1] ?? value}
             >
               <span className="font-mono">{value}</span>
             </Chip>
@@ -509,7 +583,7 @@ export function SegmentationInlineCard({
                   key={item.task}
                   active={item.task === task}
                   onClick={() => chooseTask(item.task)}
-                  title={TASK_EXPLAIN[item.task]?.[zh ? 0 : 1] ?? item.task}
+                  title={explainFor(item.task)?.[zh ? 0 : 1] ?? item.task}
                 >
                   <span className="font-mono">{item.task}</span>
                   {item.class_count != null && <span className="ml-1 opacity-60">{item.class_count}</span>}
