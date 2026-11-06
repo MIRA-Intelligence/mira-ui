@@ -930,6 +930,8 @@ export interface McpToolsResponse {
   ok: boolean
   server: string
   transport?: string
+  /** The server's configured tool timeout, in seconds. */
+  timeout?: number
   tools: McpToolDefinition[]
   error?: string
   elapsed_ms?: number

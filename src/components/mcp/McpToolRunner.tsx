@@ -55,6 +55,15 @@ function parseValue(field: JsonSchema, raw: string, asJson: boolean): unknown {
   return raw
 }
 
+function defaultsFor(tool: McpToolDefinition | undefined): Record<string, unknown> {
+  if (!tool) return {}
+  const next: Record<string, unknown> = {}
+  for (const [name, field] of schemaProps(tool.input_schema as JsonSchema)) {
+    next[name] = defaultValue(field)
+  }
+  return next
+}
+
 function Field({
   name,
   field,
@@ -147,6 +156,7 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
   const L = (cn: string, en: string) => (zh ? cn : en)
 
   const [tools, setTools] = useState<McpToolDefinition[]>([])
+  const [callTimeout, setCallTimeout] = useState(120)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string>('')
@@ -157,6 +167,16 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
   const [result, setResult] = useState<McpCallResult | null>(null)
   const [callError, setCallError] = useState<string | null>(null)
 
+  const applyTool = (item: McpToolDefinition | undefined) => {
+    const next = defaultsFor(item)
+    setSelected(item?.name ?? '')
+    setArgs(next)
+    setRawMode(false)
+    setRawText(JSON.stringify(next, null, 2))
+    setResult(null)
+    setCallError(null)
+  }
+
   useEffect(() => {
     let cancelled = false
     setLoading(true)
@@ -165,7 +185,8 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
       .then((data) => {
         if (cancelled) return
         setTools(data.tools ?? [])
-        setSelected((current) => current || data.tools?.[0]?.name || '')
+        setCallTimeout(data.timeout ?? 120)
+        applyTool(data.tools?.[0])
       })
       .catch((error: unknown) => {
         if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error))
@@ -182,19 +203,6 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
   const schema = (tool?.input_schema ?? {}) as JsonSchema
   const properties = useMemo(() => schemaProps(schema), [schema])
   const required = useMemo(() => requiredKeys(schema), [schema])
-
-  useEffect(() => {
-    if (!tool) return
-    const next: Record<string, unknown> = {}
-    for (const [name, field] of schemaProps(tool.input_schema as JsonSchema)) {
-      next[name] = defaultValue(field)
-    }
-    setArgs(next)
-    setRawMode(false)
-    setRawText(JSON.stringify(next, null, 2))
-    setResult(null)
-    setCallError(null)
-  }, [tool])
 
   useEffect(() => {
     if (!rawMode) setRawText(JSON.stringify(args, null, 2))
@@ -231,7 +239,7 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
         }
         payload = converted
       }
-      setResult(await callMcpTool(server, tool.name, payload))
+      setResult(await callMcpTool(server, tool.name, payload, callTimeout))
     } catch (error) {
       setCallError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -267,7 +275,7 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
               <button
                 key={item.name}
                 type="button"
-                onClick={() => setSelected(item.name)}
+                onClick={() => applyTool(item)}
                 className={`mb-1 block w-full rounded-lg px-2 py-1.5 text-left ${
                   item.name === selected
                     ? 'bg-[var(--color-accent)]/15 text-[var(--color-accent)]'
