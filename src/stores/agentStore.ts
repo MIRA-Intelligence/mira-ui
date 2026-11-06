@@ -1,10 +1,11 @@
 import { create } from 'zustand'
-import type { ActiveTurn, LogEntry, TurnEnd, TurnStopReason, WsResponse } from '@/types'
+import type { ActiveTurn, LogEntry, SegmentationWizardRequest, TurnEnd, TurnStopReason, WsResponse } from '@/types'
 import { isChatSessionId, isProjectSessionId } from '@/lib/sessions'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSkillHistoryStore } from '@/stores/skillHistoryStore'
 import { GLOBAL_SKILLS_SESSION_ID, useSkillPluginsStore } from '@/stores/skillPluginsStore'
 import { useTokenUsageStore } from '@/stores/tokenUsageStore'
+import { useUiStore } from '@/stores/uiStore'
 
 export interface SessionUsage {
   tokensUsed: number
@@ -326,6 +327,13 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     }
     if (msg.type === 'skill_loaded') {
       if (msg.session_id) useSkillHistoryStore.getState().ingest(msg.session_id, msg.metadata?.skill_event)
+      return
+    }
+    if (msg.type === 'segmentation_wizard') {
+      const request = msg.metadata?.segmentation_wizard
+      if (request && typeof request === 'object') {
+        useUiStore.getState().openSegmentationCard(request as Omit<SegmentationWizardRequest, 'requestedAt'>)
+      }
       return
     }
     const workflowRunId = readMetadataString(msg.metadata, 'workflow_run_id')

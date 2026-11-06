@@ -16,6 +16,7 @@ import { useKnowledgeStore } from '@/stores/knowledgeStore'
 import { KnowledgePicker } from '@/components/knowledge/KnowledgePicker'
 import { PIPELINE_STAGES } from '@/components/workflow/PipelineOverview'
 import { WorkflowInteractionPanel } from '@/components/workflow/WorkflowInteractionPanel'
+import { SegmentationInlineCard } from '@/components/segmentation/SegmentationInlineCard'
 import { buildWorkflowCandidates, resolveWorkflowCandidate } from '@/lib/workflowCandidates'
 
 function createClientId(prefix: string): string {
@@ -478,6 +479,9 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     !selectedWorkflowRun || selectedWorkflowRun.status === 'cancelled'
   )
   const composerSessionId = moduleConversationBlocked ? null : sessionId
+  const segmentationCardRequest = useUiStore((s) => s.segmentationCardRequest)
+  const closeSegmentationCard = useUiStore((s) => s.closeSegmentationCard)
+  const openSegmentationWizard = useUiStore((s) => s.openSegmentationWizard)
   const composerPlaceholder = isChat ? undefined
     : selectedWorkflowRun?.status === 'completed' ? t('composerRevisePlaceholder', lang)
       : selectedWorkflowRun?.status === 'waiting_input' ? t('composerAnswerPlaceholder', lang)
@@ -948,6 +952,17 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
           </div>
         )}
       </div>
+
+      {segmentationCardRequest && (
+        <SegmentationInlineCard
+          key={segmentationCardRequest.requestedAt}
+          request={segmentationCardRequest}
+          onClose={closeSegmentationCard}
+          onOpenFull={(next) => {
+            openSegmentationWizard(next)
+          }}
+        />
+      )}
 
       <ChatComposer
         sessionId={composerSessionId}

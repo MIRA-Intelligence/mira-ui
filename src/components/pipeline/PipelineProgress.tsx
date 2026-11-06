@@ -74,6 +74,7 @@ export function PipelineProgress() {
   const openSkillsPlugins = useUiStore((s) => s.openSkillsPlugins)
   const openProviders = useUiStore((s) => s.openProviders)
   const openKnowledge = useUiStore((s) => s.openKnowledge)
+  const openMcpServers = useUiStore((s) => s.openMcpServers)
   const task = tasks.find((t) => t.id === selectedTaskId)
   const hasRunningExperiment = !!task?.experiments.some((e) => e.status === 'running')
   const canSwitchAgentProfile = !isStreaming && !hasRunningExperiment
@@ -165,6 +166,18 @@ export function PipelineProgress() {
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
           <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+        </svg>
+      </button>
+      <button
+        onClick={openMcpServers}
+        className="p-1.5 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] transition-colors"
+        aria-label={t('mcpServersTitle', lang)}
+        title={t('mcpServersTitle', lang)}
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="3" width="18" height="7" rx="2" />
+          <rect x="3" y="14" width="18" height="7" rx="2" />
+          <path d="M7 6.5h.01M7 17.5h.01" />
         </svg>
       </button>
     </div>

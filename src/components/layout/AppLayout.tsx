@@ -10,6 +10,8 @@ import { AgentWorkspacePanel } from '@/components/agent/AgentWorkspacePanel'
 import { ChatMainPlaceholder } from './ChatMainPlaceholder'
 import { SettingsModal } from '@/components/settings/SettingsModal'
 import { SkillsPluginsModal } from '@/components/settings/SkillsPluginsModal'
+import { McpServersPage } from '@/components/mcp/McpServersPage'
+import { SegmentationWizard } from '@/components/segmentation/SegmentationWizard'
 import { ProvidersPage } from '@/components/providers/ProvidersPage'
 import { TeamUsagePage } from '@/components/team/TeamUsagePage'
 import { KnowledgePage } from '@/components/knowledge/KnowledgePage'
@@ -129,6 +131,9 @@ function SplitterToggle({
 }
 
 export function AppLayout() {
+  const segmentationWizardRequest = useUiStore((state) => state.segmentationWizardRequest)
+  const closeSegmentationWizard = useUiStore((state) => state.closeSegmentationWizard)
+
   // Per-field selectors: AppLayout is the root of the whole tree, and a bare
   // useUiStore() re-rendered everything on every toast, splitter drag tick and
   // draft-prompt update.
@@ -288,6 +293,15 @@ export function AppLayout() {
       <SshPromptDialog />
       <TeamServerLoginDialog />
       <SkillsPluginsModal />
+      <McpServersPage />
+      <SegmentationWizard
+        open={Boolean(segmentationWizardRequest)}
+        request={segmentationWizardRequest}
+        onClose={(options) => {
+          closeSegmentationWizard()
+          if (options) useUiStore.getState().setSegmentationCardOptions(options)
+        }}
+      />
       <ProvidersPage />
       <TeamUsagePage />
       <KnowledgePage />

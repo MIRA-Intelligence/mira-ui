@@ -552,7 +552,7 @@ export interface WsMessage {
 }
 
 export interface WsResponse {
-  type: 'response' | 'progress' | 'tool_call' | 'error' | 'stream_delta' | 'stream_reset' | 'stream_end' | 'stop_ack' | 'skill_fallback_required' | 'skill_loaded' | 'token_usage' | 'turn_started' | 'turn_finished'
+  type: 'response' | 'progress' | 'tool_call' | 'error' | 'stream_delta' | 'stream_reset' | 'stream_end' | 'stop_ack' | 'skill_fallback_required' | 'skill_loaded' | 'token_usage' | 'turn_started' | 'turn_finished' | 'segmentation_wizard'
   session_id?: string
   content: string
   media?: string[]
@@ -653,4 +653,351 @@ export interface ProjectFileEntry extends ProjectFileInfo {
   relativePath: string
   /** Set for files outside a project (Quick Chat folders); served by the engine's fs endpoint. */
   absolutePath?: string
+}
+
+export type FileExplorerScope = 'all' | 'project'
+
+// --- filesystem browsing (workspace / MIRA home) ---
+
+/** The two roots the engine exposes; both are fixed and enforced server-side. */
+export type FsRoot = 'workspace' | 'mira'
+
+export interface FsEntry {
+  name: string
+  path: string
+  kind: 'dir' | 'file'
+  size: number | null
+  /** Cheap "what is this" guess so a data folder is recognisable at a glance. */
+  hint: 'dicom' | 'nifti' | 'project' | null
+}
+
+export interface FsListing {
+  root: FsRoot
+  root_path: string
+  path: string
+  /** Null at the root. */
+  parent: string | null
+  entries: FsEntry[]
+  truncated: boolean
+}
+
+// --- segmentation MCP: the tool environment and the server card ---
+
+export interface SegmentationDeviceInfo {
+  cuda: boolean
+  mps: boolean
+  preferred: 'gpu' | 'mps' | 'cpu'
+  gpu_name?: string | null
+  gpu_vram_bytes?: number | null
+  gpu_count?: number
+}
+
+export type SegmentationSetupStatus =
+  | 'idle'
+  | 'pending'
+  | 'creating-venv'
+  | 'downloading'
+  | 'installing'
+  | 'verifying'
+  | 'done'
+  | 'failed'
+  | 'cancelled'
+
+/** Live installer counters. Every field may be null when the engine cannot know it. */
+export interface SegmentationSetupProgress {
+  /** Same token as ``status`` while the run is live. */
+  phase?: string | null
+  /** 0..100, monotonic within a run. Null when it cannot be estimated. */
+  percent?: number | null
+  packages_total?: number | null
+  packages_done?: number | null
+  bytes_total?: number | null
+  bytes_done?: number | null
+  elapsed_seconds?: number | null
+  eta_seconds?: number | null
+}
+
+/** One directory MIRA's own install keeps its files in, with the bytes a removal frees. */
+export interface SegmentationUsagePart {
+  path?: string | null
+  bytes?: number | null
+}
+
+/** Sizes inside MIRA's own tool directory — what the uninstall dialog offers. */
+export interface SegmentationUsage {
+  tool_dir?: string | null
+  parts?: Record<string, SegmentationUsagePart | undefined> | null
+  /** Freed by default: the tool environment, its commands and the cache. */
+  env_bytes?: number | null
+  /** Freed only when the user ticks the boxes: weights and the license config. */
+  optional_bytes?: number | null
+  total_bytes?: number | null
+}
+
+/** How the engine would install TotalSegmentator, and where everything lands. */
+export interface SegmentationInstallPlan {
+  /** null = the host has neither uv nor pip, so the engine cannot install at all. */
+  provider: 'uv' | 'pip' | null
+  commands?: string[]
+  /** The redirect variables that keep the install out of the user's home root. */
+  env?: Record<string, string> | null
+  note?: string | null
+  ready?: boolean
+  target?: string | null
+  bin_dir?: string | null
+  python?: string | null
+}
+
+/** Weights and license a fresh install could reuse from a pre-MIRA install. */
+export interface SegmentationAdoptable {
+  home: string
+  weights_dir?: string | null
+  datasets?: string[]
+  bytes?: number | null
+  has_license?: boolean
+}
+
+export interface SegmentationSetupState {
+  status: SegmentationSetupStatus
+  installed: boolean
+  /** True when the install lives in MIRA's own tool directory and can be removed again. */
+  managed?: boolean
+  /** Where the install in use comes from, e.g. "PATH (totalseg_mcp)". */
+  source?: string | null
+  /** Detected TotalSegmentator version, when the installer reported one. */
+  version?: string | null
+  venv?: string | null
+  /** The directory the installer writes into (MIRA-managed installs). */
+  tool_dir?: string | null
+  /** Sizes for the uninstall dialog. */
+  usage?: SegmentationUsage | null
+  /** Repeats the plan's provider/note/env so the page can render without the list. */
+  provider?: 'uv' | 'pip' | null
+  note?: string | null
+  env?: Record<string, string> | null
+  /** The commands the installer runs, shown to the user before/while it runs. */
+  commands: string[]
+  log: string
+  pid?: number | null
+  started_at?: number | null
+  finished_at?: number | null
+  error?: string | null
+  /** Absent on older engines — the UI falls back to an indeterminate bar. */
+  progress?: SegmentationSetupProgress | null
+  /** Set on the idle record an uninstall leaves behind. */
+  removed?: string[] | null
+  removed_weights?: boolean | null
+  removed_license?: boolean | null
+  seconds?: number | null
+}
+
+export interface SegmentationSetupResult {
+  started: boolean
+  reason?: string
+  state: SegmentationSetupState
+}
+
+export interface SegmentationUninstallOptions {
+  remove_weights?: boolean
+  remove_license?: boolean
+}
+
+export interface SegmentationUninstallResult {
+  ok: boolean
+  /** Why nothing was removed, on a refusal (HTTP 409). */
+  reason?: string
+  removed?: string[]
+  warnings?: string[]
+  installed?: boolean
+  state?: SegmentationSetupState
+}
+
+/** One TotalSegmentator option, as returned by ``option_schema()``. */
+export interface SegmentationOptionField {
+  key: string
+  kind: 'task' | 'choice' | 'flag' | 'bool' | 'int' | 'optional-int' | 'class-list' | 'path' | 'string-list'
+  group: string
+  help: string
+  flag?: string
+  default?: unknown
+  values?: string[]
+  min?: number
+  max?: number
+  freeform?: string
+}
+
+export interface SegmentationTaskInfo {
+  task: string
+  modality?: string | null
+  license_required?: boolean
+  class_count?: number | null
+}
+
+export interface SegmentationOptionsResponse {
+  available: boolean
+  version?: string | null
+  summary?: string
+  schema: SegmentationOptionField[]
+  defaults: Record<string, unknown>
+  tasks: SegmentationTaskInfo[]
+  device?: SegmentationDeviceInfo | null
+  hardware?: Record<string, unknown> | null
+  weights?: Record<string, unknown> | null
+  license?: Record<string, unknown> | null
+  disk?: Record<string, unknown> | null
+  install?: Record<string, unknown> | null
+}
+
+export interface SegmentationDiscoveredSubject {
+  key: string
+  path: string
+  kind: 'nifti' | 'dicom-dir' | 'dicom-zip' | string
+}
+
+export interface SegmentationDiscoveryResponse {
+  input: string
+  project_dir?: string | null
+  subjects: SegmentationDiscoveredSubject[]
+  skipped: string[]
+  warnings: string[]
+  /** DICOM preparation dry-run, when the input is a directory. */
+  prepare?: Record<string, unknown> | null
+  prepare_error?: string | null
+}
+
+export interface SegmentationPlanResponse {
+  run_id: string
+  backend?: string
+  project_dir: string
+  input: string
+  output_root: string
+  experiment?: string | null
+  options?: Record<string, unknown>
+  max_parallel?: number
+  subject_count: number
+  subjects?: string[]
+  subjects_preview?: Array<{ subject: string; input: string; output_dir: string }>
+  command_preview?: Array<{ subject: string; command: string[] }>
+  estimate?: {
+    seconds_per_subject_min?: number
+    seconds_per_subject_max?: number
+    wall_minutes_min?: number
+    wall_minutes_max?: number
+    disk_bytes?: number
+  }
+  warnings?: string[]
+  task_weights?: Record<string, unknown>
+  skipped?: string[]
+  dicom_units?: string[]
+  [key: string]: unknown
+}
+
+/** A wizard open request: from the MCP page (empty) or the agent tool (prefilled). */
+export interface SegmentationWizardRequest {
+  input?: string
+  project_dir?: string | null
+  experiment?: string | null
+  options?: Record<string, unknown>
+  max_parallel?: number
+  /** The user's message language, so explanations match the question. */
+  locale?: 'zh' | 'en'
+  /** The plan_batch payload, when the agent already previewed one. */
+  plan?: SegmentationPlanResponse
+  /** Set by the store so a repeated request re-applies even with equal values. */
+  requestedAt: number
+}
+
+export interface SegmentationSubmitResponse {
+  run_id: string
+  project_dir: string
+  output_root: string
+  subject_count: number
+  max_parallel?: number
+  runner_pid?: number | null
+  estimate?: SegmentationPlanResponse['estimate']
+  warnings?: string[]
+}
+
+/** One tool as the engine sees it, straight from the MCP `inputSchema`. */
+export interface McpToolDefinition {
+  name: string
+  description: string
+  input_schema: Record<string, unknown>
+  annotations?: Record<string, unknown>
+}
+
+export interface McpToolsResponse {
+  ok: boolean
+  server: string
+  transport?: string
+  tools: McpToolDefinition[]
+  error?: string
+  elapsed_ms?: number
+}
+
+/** Normalized MCP content block; the UI never imports the MCP SDK. */
+export interface McpContentBlock {
+  type: string
+  text?: string
+  mime_type?: string | null
+  data?: string
+  uri?: string
+  name?: string
+  blob?: string
+  raw?: string
+}
+
+export interface McpCallResult {
+  ok: boolean
+  server: string
+  tool: string
+  is_error: boolean
+  content: McpContentBlock[]
+  structured?: unknown
+  elapsed_ms?: number
+  error?: string
+}
+
+export interface McpServerEntry {
+  name: string
+  title: string
+  description: string
+  /** True for a server the engine ships; false for one the user configured. */
+  bundled?: boolean
+  /** The copy-pasteable install command for this server, when it needs one. */
+  install?: string
+  registered: boolean
+  ready: boolean
+  entry: Record<string, unknown> | null
+  /** The capability scan: is this server's backend usable on this machine. */
+  available?: boolean
+  version?: string | null
+  python?: string | null
+  mcp_command?: string | null
+  device?: SegmentationDeviceInfo
+  hardware?: { cpu_count?: number; ram_bytes?: number; ram_gb?: number; torch?: string }
+  weights?: { dir: string; exists?: boolean; tasks_cached: number; bytes: number }
+  license?: { set: boolean; masked?: string | null; config_file?: string }
+  disk?: { path?: string; free_bytes?: number; total_bytes?: number }
+  summary?: string
+  warnings?: string[]
+  /** True when the install lives in MIRA's own tool directory and can be removed again. */
+  managed?: boolean
+  /** Where the install in use comes from, e.g. "PATH (totalseg_mcp)". */
+  source?: string | null
+  /** Sizes inside MIRA's tool directory, for the uninstall dialog. */
+  usage?: SegmentationUsage | null
+  /** How the engine would install this server's backend, and where it lands. */
+  install_plan?: SegmentationInstallPlan | null
+  /** Weights and license a fresh install could reuse from a pre-MIRA install. */
+  adoptable?: SegmentationAdoptable | null
+  install_state?: SegmentationSetupState
+}
+
+export interface McpServerTestResult {
+  name: string
+  ok: boolean
+  tools?: string[]
+  elapsed_ms?: number
+  error?: string
 }

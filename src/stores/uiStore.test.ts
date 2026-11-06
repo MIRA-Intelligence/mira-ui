@@ -171,3 +171,51 @@ describe('uiStore.quickChatLayout', () => {
     expect(useUiStore.getState()).toMatchObject({ chatCenterAuto: false, chatCenterCollapsed: true })
   })
 })
+
+
+describe('uiStore.segmentationWizard', () => {
+  beforeEach(() => {
+    useUiStore.setState(initialState, true)
+  })
+
+  it('opens with an agent request and stamps it for repeated opens', () => {
+    useUiStore.getState().openSegmentationWizard({ input: '/data/x.nii.gz', options: { task: 'total_mr' } })
+    const request = useUiStore.getState().segmentationWizardRequest
+    expect(request?.input).toBe('/data/x.nii.gz')
+    expect(request?.options).toEqual({ task: 'total_mr' })
+    expect(request?.requestedAt).toBeGreaterThan(0)
+  })
+
+  it('opens manually with an empty request and closes back to null', () => {
+    useUiStore.getState().openSegmentationWizard()
+    expect(useUiStore.getState().segmentationWizardRequest).not.toBeNull()
+    useUiStore.getState().closeSegmentationWizard()
+    expect(useUiStore.getState().segmentationWizardRequest).toBeNull()
+  })
+})
+
+
+describe('uiStore.segmentationCard', () => {
+  beforeEach(() => {
+    useUiStore.setState(initialState, true)
+  })
+
+  it('opens and closes the inline card independently of the modal', () => {
+    useUiStore.getState().openSegmentationCard({ input: '/data/x.nii.gz' })
+    expect(useUiStore.getState().segmentationCardRequest?.input).toBe('/data/x.nii.gz')
+    expect(useUiStore.getState().segmentationWizardRequest).toBeNull()
+
+    useUiStore.getState().closeSegmentationCard()
+    expect(useUiStore.getState().segmentationCardRequest).toBeNull()
+  })
+
+  it('merges options edited in the full wizard back into the card', () => {
+    useUiStore.getState().openSegmentationCard({ input: '/data/x.nii.gz', options: { task: 'total_mr' } })
+    useUiStore.getState().setSegmentationCardOptions({ task: 'liver_segments', speed: 'fastest' })
+
+    expect(useUiStore.getState().segmentationCardRequest?.options).toEqual({
+      task: 'liver_segments',
+      speed: 'fastest',
+    })
+  })
+})

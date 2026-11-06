@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAgentStore } from './agentStore'
 import { useProjectStore } from './projectStore'
 import { useSkillPluginsStore } from './skillPluginsStore'
+import { useUiStore } from './uiStore'
 
 const initialAgentState = useAgentStore.getState()
 const initialProjectState = useProjectStore.getState()
@@ -542,5 +543,39 @@ describe('agentStore turn lifecycle', () => {
     useAgentStore.getState().setConnected(true)
     useAgentStore.getState().setConnected(false)
     expect(useAgentStore.getState().turnEventsSupported).toBe(false)
+  })
+})
+
+
+describe('agentStore segmentation wizard events', () => {
+  beforeEach(() => {
+    useAgentStore.setState(initialAgentState, true)
+    useUiStore.setState({ segmentationWizardRequest: null, segmentationCardRequest: null })
+  })
+
+  it('opens the inline card with the payload the agent sent', () => {
+    useAgentStore.getState().handleWsMessage({
+      type: 'segmentation_wizard',
+      session_id: 'PRJ-0001',
+      content: '',
+      metadata: {
+        segmentation_wizard: { input: '/data/x.nii.gz', options: { task: 'total_mr' } },
+      },
+    })
+
+    const request = useUiStore.getState().segmentationCardRequest
+    expect(request?.input).toBe('/data/x.nii.gz')
+    expect(request?.options).toEqual({ task: 'total_mr' })
+    expect(useUiStore.getState().segmentationWizardRequest).toBeNull()
+  })
+
+  it('ignores a malformed payload instead of opening an empty card', () => {
+    useAgentStore.getState().handleWsMessage({
+      type: 'segmentation_wizard',
+      session_id: 'PRJ-0001',
+      content: '',
+      metadata: {},
+    })
+    expect(useUiStore.getState().segmentationCardRequest).toBeNull()
   })
 })

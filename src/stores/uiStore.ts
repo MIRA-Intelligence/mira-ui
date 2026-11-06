@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ProjectFileEntry, StartableModuleType, WorkflowModuleType } from '@/types'
+import type { ProjectFileEntry, SegmentationWizardRequest, StartableModuleType, WorkflowModuleType } from '@/types'
 
 export type SystemMessageSeverity = 'info' | 'success' | 'warning' | 'error'
 
@@ -113,6 +113,12 @@ interface UiState {
   // Team server administrators: everyone's usage and the token quotas.
   teamUsageOpen: boolean
   knowledgeOpen: boolean
+  /** The MCP servers page (bundled servers, install + registration). */
+  mcpServersOpen: boolean
+  /** Open segmentation wizard request; set by the MCP page or the agent tool. */
+  segmentationWizardRequest: SegmentationWizardRequest | null
+  /** Inline segmentation card shown in the chat; set by the agent tool. */
+  segmentationCardRequest: SegmentationWizardRequest | null
   // Set by useUpdateCheck when the main process detects a newer GitHub
   // release. Cleared by "Skip this version" / "Later". Transient — never
   // persisted; main process is the source of truth on every boot.
@@ -143,6 +149,14 @@ interface UiState {
   openSkillsPlugins: () => void
   closeSkillsPlugins: () => void
   openProviders: () => void
+  openMcpServers: () => void
+  closeMcpServers: () => void
+  openSegmentationWizard: (request?: Omit<SegmentationWizardRequest, 'requestedAt'>) => void
+  closeSegmentationWizard: () => void
+  openSegmentationCard: (request?: Omit<SegmentationWizardRequest, 'requestedAt'>) => void
+  closeSegmentationCard: () => void
+  /** Merge options edited in the full wizard back into the open inline card. */
+  setSegmentationCardOptions: (options: Record<string, unknown>) => void
   closeProviders: () => void
   openTeamUsage: () => void
   closeTeamUsage: () => void
@@ -180,6 +194,9 @@ export const useUiStore = create<UiState>((set) => ({
   providersOpen: false,
   teamUsageOpen: false,
   knowledgeOpen: false,
+  mcpServersOpen: false,
+  segmentationWizardRequest: null,
+  segmentationCardRequest: null,
   availableUpdate: null,
   updateBannerDismissed: false,
   systemMessages: [],
@@ -231,6 +248,26 @@ export const useUiStore = create<UiState>((set) => ({
   openSkillsPlugins: () => set({ skillsPluginsOpen: true }),
   closeSkillsPlugins: () => set({ skillsPluginsOpen: false }),
   openProviders: () => set({ providersOpen: true }),
+  openMcpServers: () => set({ mcpServersOpen: true }),
+  closeMcpServers: () => set({ mcpServersOpen: false }),
+  openSegmentationWizard: (request) =>
+    set({ segmentationWizardRequest: { ...(request ?? {}), requestedAt: Date.now() } }),
+  closeSegmentationWizard: () => set({ segmentationWizardRequest: null }),
+  openSegmentationCard: (request) =>
+    set({ segmentationCardRequest: { ...(request ?? {}), requestedAt: Date.now() } }),
+  closeSegmentationCard: () => set({ segmentationCardRequest: null }),
+  setSegmentationCardOptions: (options) =>
+    set((state) =>
+      state.segmentationCardRequest
+        ? {
+            segmentationCardRequest: {
+              ...state.segmentationCardRequest,
+              options,
+              requestedAt: Date.now(),
+            },
+          }
+        : {},
+    ),
   closeProviders: () => set({ providersOpen: false }),
   openTeamUsage: () => set({ teamUsageOpen: true }),
   closeTeamUsage: () => set({ teamUsageOpen: false }),

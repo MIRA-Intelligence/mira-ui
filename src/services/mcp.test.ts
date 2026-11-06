@@ -1,0 +1,45 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { fetchMcpServers, registerMcpServer, unregisterMcpServer } from './mcp'
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+describe('mcp service', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('lists the bundled servers', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ servers: [{ name: 'segmentation', ready: false }] }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const servers = await fetchMcpServers()
+
+    expect(servers).toHaveLength(1)
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/mcp/servers')
+  })
+
+  it('forces an environment rescan when refresh is set', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ servers: [] }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await fetchMcpServers(true)
+
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/mcp/servers?refresh=1')
+  })
+
+  it('posts register and unregister against the server name', async () => {
+    // a fresh Response per call: a body can only be read once
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ changed: true }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await registerMcpServer('segmentation', true)
+    await unregisterMcpServer('segmentation')
+
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/mcp/servers/segmentation/register')
+    expect((fetchMock.mock.calls[0][1] as RequestInit).method).toBe('POST')
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/mcp/servers/segmentation/unregister')
+  })
+})
