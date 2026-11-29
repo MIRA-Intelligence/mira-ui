@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { ActiveTurn, LogEntry, TurnEnd, TurnStopReason, WsResponse } from '@/types'
 import { isChatSessionId, isProjectSessionId } from '@/lib/sessions'
 import { parseOutboundConfirmRequest, useOutboundConfirmStore } from '@/stores/outboundConfirmStore'
-import { usePrivacyStore } from '@/stores/privacyStore'
+import { isPrivateSession, usePrivacyStore } from '@/stores/privacyStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSkillHistoryStore } from '@/stores/skillHistoryStore'
 import { GLOBAL_SKILLS_SESSION_ID, useSkillPluginsStore } from '@/stores/skillPluginsStore'
@@ -353,8 +353,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     }
 
     if (msg.type === 'turn_finished') {
-      if (msg.session_id && readMetadataString(msg.metadata, 'sensitivity') === 'sensitive') {
-        usePrivacyStore.getState().notePrivate(msg.session_id)
+      if (msg.session_id) {
+        if (readMetadataString(msg.metadata, 'sensitivity') === 'sensitive') {
+          usePrivacyStore.getState().notePrivate(msg.session_id)
+        } else if (isPrivateSession(msg.session_id)) {
+          // Marked private here, but the engine ran the turn as normal: it
+          // predates private sessions, so say so instead of showing a lock.
+          usePrivacyStore.getState().noteUnsupported(msg.session_id)
+        }
       }
       const rawReason = readMetadataString(msg.metadata, 'stop_reason')
       const stopReason = (rawReason && TURN_STOP_REASONS.has(rawReason) ? rawReason : 'completed') as TurnStopReason

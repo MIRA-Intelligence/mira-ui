@@ -6,7 +6,7 @@ import { OutboundConfirmDialog } from './OutboundConfirmDialog'
 import { wsClient } from '@/services/websocket'
 import { useAgentStore } from '@/stores/agentStore'
 import { useOutboundConfirmStore } from '@/stores/outboundConfirmStore'
-import { usePrivacyStore } from '@/stores/privacyStore'
+import { isPrivateSession, usePrivacyStore } from '@/stores/privacyStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { installLocalStorage } from '@/test/localStorage'
@@ -35,7 +35,7 @@ beforeEach(() => {
   useProjectStore.setState(initialProjectState, true)
   useSettingsStore.setState({ ...initialSettingsState, language: 'en' }, true)
   useOutboundConfirmStore.setState({ queue: [] })
-  usePrivacyStore.setState({ privateSessions: {} })
+  usePrivacyStore.setState({ privateSessions: {}, unsupported: {} })
 })
 
 afterEach(() => {
@@ -115,7 +115,7 @@ describe('private sessions', () => {
   const sentMessages = (spy: { mock: { calls: unknown[][] } }) =>
     spy.mock.calls.map((call) => call[0] as Record<string, unknown>).filter((p) => p?.type === 'message')
 
-  it('marks a project private after confirming, and every message says so', () => {
+  it('marks a project private after confirming, and every message says so', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'))
     const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
     render(<AgentPanel />)
@@ -124,6 +124,7 @@ describe('private sessions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Private' }))
     expect(screen.getByText(/cannot be made public again/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Make private' }))
+    await screen.findByRole('button', { name: /Private: nothing leaves/ })
     send('after')
 
     const sent = sentMessages(sendSpy)
@@ -143,7 +144,40 @@ describe('private sessions', () => {
       type: 'turn_finished', content: '', session_id: 'CHAT-1',
       metadata: { turn_id: 't', stop_reason: 'completed', sensitivity: 'sensitive' },
     })
-    expect(usePrivacyStore.getState().privateSessions['CHAT-1']).toBe(true)
-    expect(JSON.parse(localStorage.getItem('mira:privacy:sessions') ?? '{}')).toEqual({ 'CHAT-1': true })
+    expect(isPrivateSession('CHAT-1')).toBe(true)
+    const apiUrl = useSettingsStore.getState().apiUrl
+    expect(JSON.parse(localStorage.getItem('mira:privacy:sessions') ?? '{}')).toEqual({ [`${apiUrl}|CHAT-1`]: true })
+  })
+
+  it('keeps privacy per engine: the same id on another engine is not private', () => {
+    usePrivacyStore.getState().notePrivate('PRJ-0001')
+    expect(isPrivateSession('PRJ-0001')).toBe(true)
+    useSettingsStore.setState({ apiUrl: 'https://other-engine.example/api' })
+    expect(isPrivateSession('PRJ-0001')).toBe(false)
+  })
+
+  it('shows no lock when the engine refuses to make the project private', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+      /\/meta$/.test(String(url)) ? new Response('at least one of ... is required', { status: 400 }) : new Response('{}'))
+    const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    render(<AgentPanel />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Private' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Make private' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not make this project private/)
+    expect(isPrivateSession('PRJ-0001')).toBe(false)
+    send('hello')
+    expect(sentMessages(sendSpy)[0].sensitivity).toBeUndefined()
+  })
+
+  it('warns when the engine ran a private session as normal (engine too old)', () => {
+    usePrivacyStore.getState().notePrivate('PRJ-0001')
+    render(<AgentPanel />)
+    act(() => useAgentStore.getState().handleWsMessage({
+      type: 'turn_finished', content: '', session_id: 'PRJ-0001',
+      metadata: { turn_id: 't', stop_reason: 'completed' },
+    }))
+    expect(screen.getByRole('button', { name: /does not support private conversations/ })).toBeInTheDocument()
   })
 })
