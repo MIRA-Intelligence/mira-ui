@@ -14,6 +14,8 @@ import { t, type I18nKey } from '@/i18n'
 import { GLOBAL_SKILLS_SESSION_ID, useSkillPluginsStore } from '@/stores/skillPluginsStore'
 import { useKnowledgeStore } from '@/stores/knowledgeStore'
 import { KnowledgePicker } from '@/components/knowledge/KnowledgePicker'
+import { PrivacyToggle } from '@/components/agent/PrivacyToggle'
+import { isPrivateSession } from '@/stores/privacyStore'
 import { PIPELINE_STAGES } from '@/components/workflow/PipelineOverview'
 import { WorkflowInteractionPanel } from '@/components/workflow/WorkflowInteractionPanel'
 import { buildWorkflowCandidates, resolveWorkflowCandidate } from '@/lib/workflowCandidates'
@@ -70,6 +72,11 @@ function autoDecidedNotice(entry: AgentLogEntry, lang: Language): string | null 
 type RenderItem =
   | { kind: 'entry'; entry: AgentLogEntry }
   | { kind: 'activity_group'; id: string; entries: AgentLogEntry[] }
+
+// Every message of a private session says so; the engine also remembers.
+function privacyField(sessionId: string): { sensitivity?: 'sensitive' } {
+  return isPrivateSession(sessionId) ? { sensitivity: 'sensitive' } : {}
+}
 
 function ChatComposer({
   sessionId,
@@ -236,6 +243,7 @@ function ChatComposer({
           )}
         </div>
         <KnowledgePicker sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping} />
+        <PrivacyToggle sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping} />
         <div className="relative min-w-0 flex-1 self-end">
           <textarea
             ref={textareaRef}
@@ -639,6 +647,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     // Projects keep their knowledge bases server-side; a chat sends its own choice.
     const chatKbIds = isChat ? useKnowledgeStore.getState().chatBases[sessionId] : undefined
     const knowledge = chatKbIds?.length ? { selected_kb_ids: chatKbIds } : {}
+    const privacy = privacyField(sessionId)
     const workflowState = useWorkflowStore.getState()
     const workflowRunId = appMode === 'project'
       ? workflowState.selectedRunByProject[sessionId]
@@ -663,7 +672,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
           type: 'message', content: text, session_id: sessionId, user_id: 'ui_user',
           loop_mode: appMode, stream: useSettingsStore.getState().streamResponses,
           mode: currentMode, agent_profile: currentAgentProfile,
-          turn_id: turnId, selected_skill_ids: selectedSkills, ...knowledge,
+          turn_id: turnId, selected_skill_ids: selectedSkills, ...knowledge, ...privacy,
           workflow_run_id: workflowRun.run_id, workflow_module_type: workflowRun.module_type,
         })
       })
@@ -679,6 +688,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       turn_id: turnId,
       selected_skill_ids: selectedSkills,
       ...knowledge,
+      ...privacy,
       ...(appMode === 'project' && {
         mode: currentMode,
         agent_profile: currentAgentProfile,
@@ -720,6 +730,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       user_id: 'ui_user',
       loop_mode: appMode,
       stream: useSettingsStore.getState().streamResponses,
+      ...privacyField(sessionId),
       ...(appMode === 'project' && {
         mode: currentMode,
         agent_profile: currentAgentProfile,

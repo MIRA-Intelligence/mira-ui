@@ -525,7 +525,7 @@ export interface NewProjectInput {
 /* ── WebSocket protocol ─────────────────────────── */
 
 export interface WsMessage {
-  type: 'message' | 'command' | 'set_mode' | 'bind' | 'plan_answer' | 'plan_decision' | 'stop' | 'skill_fallback_response'
+  type: 'message' | 'command' | 'set_mode' | 'bind' | 'plan_answer' | 'plan_decision' | 'stop' | 'skill_fallback_response' | 'outbound_confirm_response'
   content: string
   session_id: string
   user_id?: string
@@ -545,18 +545,29 @@ export interface WsMessage {
   approved?: boolean
   // Interactive plan-mode payloads.
   answers?: Record<string, string | string[]>
-  decision?: 'approve' | 'revise'
+  decision?: 'approve' | 'revise' | 'allow' | 'deny'
+  // A private session: the engine asks before anything leaves the computer.
+  sensitivity?: 'sensitive'
+  confirmation_id?: string
   feedback?: string
   workflow_run_id?: string
   workflow_module_type?: WorkflowModuleType
 }
 
 export interface WsResponse {
-  type: 'response' | 'progress' | 'tool_call' | 'error' | 'stream_delta' | 'stream_reset' | 'stream_end' | 'stop_ack' | 'skill_fallback_required' | 'skill_loaded' | 'token_usage' | 'turn_started' | 'turn_finished'
+  type: 'response' | 'progress' | 'tool_call' | 'error' | 'stream_delta' | 'stream_reset' | 'stream_end' | 'stop_ack' | 'skill_fallback_required' | 'skill_loaded' | 'token_usage' | 'turn_started' | 'turn_finished' | 'outbound_confirm_request'
   session_id?: string
   content: string
   media?: string[]
   metadata?: Record<string, unknown>
+  // outbound_confirm_request: what a private session wants to send off the computer.
+  confirmation_id?: string
+  tool?: string
+  kind?: 'network' | 'message' | 'mcp' | 'install'
+  target?: string
+  summary?: string
+  attachments?: string[]
+  expires_at?: number
 }
 
 /** Why the engine ended a turn (turn_finished.metadata.stop_reason). */
