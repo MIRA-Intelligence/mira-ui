@@ -1,6 +1,8 @@
 import { create } from 'zustand'
 import type { ActiveTurn, LogEntry, TurnEnd, TurnStopReason, WsResponse } from '@/types'
 import { isChatSessionId, isProjectSessionId } from '@/lib/sessions'
+import { parseOutboundConfirmRequest, useOutboundConfirmStore } from '@/stores/outboundConfirmStore'
+import { usePrivacyStore } from '@/stores/privacyStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSkillHistoryStore } from '@/stores/skillHistoryStore'
 import { GLOBAL_SKILLS_SESSION_ID, useSkillPluginsStore } from '@/stores/skillPluginsStore'
@@ -328,6 +330,11 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       if (msg.session_id) useSkillHistoryStore.getState().ingest(msg.session_id, msg.metadata?.skill_event)
       return
     }
+    if (msg.type === 'outbound_confirm_request') {
+      const request = parseOutboundConfirmRequest(msg)
+      if (request) useOutboundConfirmStore.getState().push(request)
+      return
+    }
     const workflowRunId = readMetadataString(msg.metadata, 'workflow_run_id')
     const logSessionId = workflowRunId ? `${sessionId}:run:${workflowRunId}` : sessionId
     noteActivity(logSessionId)
@@ -346,6 +353,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     }
 
     if (msg.type === 'turn_finished') {
+      if (msg.session_id && readMetadataString(msg.metadata, 'sensitivity') === 'sensitive') {
+        usePrivacyStore.getState().notePrivate(msg.session_id)
+      }
       const rawReason = readMetadataString(msg.metadata, 'stop_reason')
       const stopReason = (rawReason && TURN_STOP_REASONS.has(rawReason) ? rawReason : 'completed') as TurnStopReason
       const turnId = readMetadataString(msg.metadata, 'turn_id') ?? ''

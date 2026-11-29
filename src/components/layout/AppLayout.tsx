@@ -17,6 +17,7 @@ import { CreateProjectDialog } from '@/components/project/CreateProjectDialog'
 import { UpdateBanner } from '@/components/update/UpdateBanner'
 import { LocalEngineUpdateModal } from '@/components/engine/LocalEngineUpdateModal'
 import { SshPromptDialog } from '@/components/settings/SshPromptDialog'
+import { OutboundConfirmDialog } from '@/components/agent/OutboundConfirmDialog'
 import { RemoteInstallDialog } from '@/components/settings/RemoteInstallDialog'
 import { TeamServerLoginDialog } from '@/components/settings/TeamServerLoginDialog'
 import { FeedbackDialog } from '@/components/feedback/FeedbackDialog'
@@ -286,6 +287,7 @@ export function AppLayout() {
       <LocalEngineUpdateModal />
       <RemoteInstallDialog />
       <SshPromptDialog />
+      <OutboundConfirmDialog />
       <TeamServerLoginDialog />
       <SkillsPluginsModal />
       <ProvidersPage />

@@ -300,6 +300,18 @@ export async function updateProjectDisplayName(sessionId: string, displayName: s
   return sessionId
 }
 
+/** Make a project private for all its conversations; the engine refuses to undo it. */
+export async function markProjectPrivate(sessionId: string): Promise<void> {
+  const resp = await fetch(`${getApiUrl()}/projects/${encodeURIComponent(sessionId)}/meta`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sensitivity: 'sensitive' }),
+  })
+  if (!resp.ok) {
+    throw new Error(await resp.text())
+  }
+}
+
 export async function updateProjectRuntimePreferences(
   sessionId: string,
   payload: {

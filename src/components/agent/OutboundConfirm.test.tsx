@@ -1,0 +1,149 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { AgentPanel } from './AgentPanel'
+import { OutboundConfirmDialog } from './OutboundConfirmDialog'
+import { wsClient } from '@/services/websocket'
+import { useAgentStore } from '@/stores/agentStore'
+import { useOutboundConfirmStore } from '@/stores/outboundConfirmStore'
+import { usePrivacyStore } from '@/stores/privacyStore'
+import { useProjectStore } from '@/stores/projectStore'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { installLocalStorage } from '@/test/localStorage'
+
+const initialAgentState = useAgentStore.getState()
+const initialProjectState = useProjectStore.getState()
+const initialSettingsState = useSettingsStore.getState()
+
+const request = {
+  type: 'outbound_confirm_request' as const,
+  content: '',
+  session_id: 'PRJ-0001',
+  confirmation_id: 'c1',
+  tool: 'web_search',
+  kind: 'network' as const,
+  target: 'api.tavily.com',
+  summary: 'BRCA1 variant c.68_69delAG',
+  attachments: [],
+  expires_at: Date.now() + 60_000,
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks()
+  installLocalStorage()
+  useAgentStore.setState(initialAgentState, true)
+  useProjectStore.setState(initialProjectState, true)
+  useSettingsStore.setState({ ...initialSettingsState, language: 'en' }, true)
+  useOutboundConfirmStore.setState({ queue: [] })
+  usePrivacyStore.setState({ privateSessions: {} })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe('outbound confirmation', () => {
+  it('queues the engine request and shows what would be sent', () => {
+    render(<OutboundConfirmDialog />)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+
+    act(() => useAgentStore.getState().handleWsMessage(request))
+
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    expect(screen.getByText('web_search')).toBeInTheDocument()
+    expect(screen.getByText('api.tavily.com')).toBeInTheDocument()
+    expect(screen.getByText('BRCA1 variant c.68_69delAG')).toBeInTheDocument()
+    // Not a chat entry.
+    expect(useAgentStore.getState().logsByProject['PRJ-0001']).toBeUndefined()
+  })
+
+  it.each([
+    ['Allow once', 'allow'],
+    ['Deny', 'deny'],
+  ])('answers %s', (label, decision) => {
+    const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    render(<OutboundConfirmDialog />)
+    act(() => useAgentStore.getState().handleWsMessage(request))
+
+    fireEvent.click(screen.getByRole('button', { name: label }))
+
+    expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'outbound_confirm_response',
+      session_id: 'PRJ-0001',
+      confirmation_id: 'c1',
+      decision,
+    }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('treats Escape as deny', () => {
+    const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    render(<OutboundConfirmDialog />)
+    act(() => useAgentStore.getState().handleWsMessage(request))
+
+    fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' })
+
+    expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ decision: 'deny' }))
+  })
+
+  it('drops an expired request without answering', () => {
+    vi.useFakeTimers()
+    const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    render(<OutboundConfirmDialog />)
+    act(() => useAgentStore.getState().handleWsMessage({ ...request, expires_at: Date.now() + 2_000 }))
+    expect(screen.getByText('Denied automatically in 2s')).toBeInTheDocument()
+
+    act(() => { vi.advanceTimersByTime(3_000) })
+
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(sendSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('private sessions', () => {
+  beforeEach(() => {
+    useProjectStore.setState({ selectedTaskId: 'PRJ-0001', mode: 'manual', agentProfile: 'research' })
+    useAgentStore.setState({ connected: true })
+  })
+
+  const send = (text: string) => {
+    const textarea = screen.getByRole('textbox')
+    fireEvent.change(textarea, { target: { value: text } })
+    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter', shiftKey: false })
+  }
+  const sentMessages = (spy: { mock: { calls: unknown[][] } }) =>
+    spy.mock.calls.map((call) => call[0] as Record<string, unknown>).filter((p) => p?.type === 'message')
+
+  it('marks a project private after confirming, and every message says so', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'))
+    const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    render(<AgentPanel />)
+
+    send('before')
+    fireEvent.click(screen.getByRole('button', { name: 'Private' }))
+    expect(screen.getByText(/cannot be made public again/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Make private' }))
+    send('after')
+
+    const sent = sentMessages(sendSpy)
+    expect(sent[0].sensitivity).toBeUndefined()
+    expect(sent[1].sensitivity).toBe('sensitive')
+    const metaCall = fetchSpy.mock.calls.find(([url]) => /\/projects\/PRJ-0001\/meta$/.test(String(url)))
+    expect(metaCall).toBeDefined()
+    expect(JSON.parse(String((metaCall![1] as RequestInit).body))).toEqual({ sensitivity: 'sensitive' })
+    // Final: the lock shows and offers no way back.
+    const lock = screen.getByRole('button', { name: /Private: nothing leaves/ })
+    fireEvent.click(lock)
+    expect(screen.queryByText('Make private')).toBeNull()
+  })
+
+  it('picks up privacy the engine reports for a session', () => {
+    useAgentStore.getState().handleWsMessage({
+      type: 'turn_finished', content: '', session_id: 'CHAT-1',
+      metadata: { turn_id: 't', stop_reason: 'completed', sensitivity: 'sensitive' },
+    })
+    expect(usePrivacyStore.getState().privateSessions['CHAT-1']).toBe(true)
+    expect(JSON.parse(localStorage.getItem('mira:privacy:sessions') ?? '{}')).toEqual({ 'CHAT-1': true })
+  })
+})
