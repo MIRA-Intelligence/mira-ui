@@ -20,6 +20,8 @@ export interface AppState {
   // Remote-SSH: the remote mira path that last worked, per SSH host. A path,
   // not a credential.
   sshMiraPaths: Record<string, string>
+  // Whether Mira asks GitHub for a newer release on its own (at start-up).
+  autoCheckUpdates: boolean
 }
 
 const MAX_SSH_MIRA_PATHS = 100
@@ -29,7 +31,7 @@ const STATE_FILENAME = 'app-state.json'
 const LEGACY_STATE_FILENAME = 'update-state.json'
 
 function emptyState(): AppState {
-  return { skippedVersions: [], lastDeploymentMode: null, sshMiraPaths: {} }
+  return { skippedVersions: [], lastDeploymentMode: null, sshMiraPaths: {}, autoCheckUpdates: true }
 }
 
 function stateFile(): string {
@@ -53,7 +55,8 @@ function sanitize(parsed: unknown): AppState {
       if (host && host.length <= 255 && isRememberablePath(value)) sshMiraPaths[host] = value
     }
   }
-  return { skippedVersions, lastDeploymentMode, sshMiraPaths }
+  const autoCheckUpdates = obj.autoCheckUpdates !== false
+  return { skippedVersions, lastDeploymentMode, sshMiraPaths, autoCheckUpdates }
 }
 
 async function readFromFile(file: string): Promise<AppState | null> {
@@ -97,6 +100,16 @@ export async function getSkippedVersions(): Promise<string[]> {
 export async function setSkippedVersions(versions: string[]): Promise<void> {
   const state = await readAppState()
   state.skippedVersions = versions.filter((v) => typeof v === 'string')
+  await writeAppState(state)
+}
+
+export async function getAutoCheckUpdates(): Promise<boolean> {
+  return (await readAppState()).autoCheckUpdates
+}
+
+export async function setAutoCheckUpdates(value: boolean): Promise<void> {
+  const state = await readAppState()
+  state.autoCheckUpdates = value
   await writeAppState(state)
 }
 

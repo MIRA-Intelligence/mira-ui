@@ -64,6 +64,15 @@ describe('SendLogChip', () => {
     expect(fetchMock).toHaveBeenLastCalledWith(`${API}/sessions/chat%3Aa%2Fb/send-log/r1`)
   })
 
+  it('links to the data-boundary page in the reader\'s language', async () => {
+    fetchMock.mockResolvedValueOnce(json({ records: [], total: 0, next_offset: null }))
+    useSettingsStore.setState({ language: 'zh' })
+    render(<SendLogChip sessionId="c1" />)
+    fireEvent.click(screen.getByRole('button', { name: '发送记录' }))
+    const link = await screen.findByRole('link', { name: '什么会离开你的电脑、什么不会' })
+    expect(link.getAttribute('href')).toMatch(/docs\/data-boundary\/doctors\.zh\.md$/)
+  })
+
   it('says a normal conversation keeps no content', async () => {
     fetchMock.mockResolvedValueOnce(json({ records: [normal], total: 1, next_offset: null }))
     render(<SendLogChip sessionId="c1" />)

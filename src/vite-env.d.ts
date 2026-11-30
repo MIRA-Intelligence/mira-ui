@@ -142,6 +142,8 @@ interface Window {
     skipUpdateVersion?: (version: string) => Promise<boolean>
     getSkippedUpdateVersions?: () => Promise<string[]>
     resetSkippedUpdateVersions?: () => Promise<boolean>
+    getAutoUpdateCheck?: () => Promise<boolean>
+    setAutoUpdateCheck?: (value: boolean) => Promise<boolean>
     onUpdateAvailable?: (listener: (info: UpdateInfo) => void) => () => void
   }
 }

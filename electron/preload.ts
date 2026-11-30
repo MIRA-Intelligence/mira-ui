@@ -69,6 +69,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   skipUpdateVersion: (version: string) => ipcRenderer.invoke('update:skip-version', version),
   getSkippedUpdateVersions: () => ipcRenderer.invoke('update:get-skipped-versions'),
   resetSkippedUpdateVersions: () => ipcRenderer.invoke('update:reset-skipped-versions'),
+  getAutoUpdateCheck: () => ipcRenderer.invoke('update:get-auto-check'),
+  setAutoUpdateCheck: (value: boolean) => ipcRenderer.invoke('update:set-auto-check', value),
   onUpdateAvailable: (
     listener: (info: {
       version: string

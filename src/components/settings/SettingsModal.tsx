@@ -1170,6 +1170,24 @@ function AppUpdatesSection(
 
   const isDesktop = typeof window !== 'undefined' && !!window.electronAPI
   const setAvailableUpdate = useUiStore((s) => s.setAvailableUpdate)
+  const [autoCheck, setAutoCheck] = useState<boolean | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void window.electronAPI?.getAutoUpdateCheck?.()
+      .then((value) => { if (!cancelled) setAutoCheck(value) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+
+  const toggleAutoCheck = () => {
+    if (autoCheck === null) return
+    const next = !autoCheck
+    setAutoCheck(next)
+    void window.electronAPI?.setAutoUpdateCheck?.(next)
+      .then((ok) => { if (!ok) setAutoCheck(!next) })
+      .catch(() => setAutoCheck(!next))
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -1242,6 +1260,20 @@ function AppUpdatesSection(
         </ActionButton>
       </div>
 
+      {autoCheck !== null && (
+        <>
+          <ToggleRow
+            className="mt-4"
+            label={t('updateAutoCheck', lang)}
+            checked={autoCheck}
+            onToggle={toggleAutoCheck}
+          />
+          <p className="text-[11px] text-[var(--color-text-muted)] mt-1">
+            {t('updateAutoCheckHint', lang)}
+          </p>
+        </>
+      )}
+
       <ToggleRow
         className="mt-4"
         label={t('updateReceivePrereleases', lang)}
@@ -1258,7 +1290,10 @@ function AppUpdatesSection(
 function FeedbackSection({ lang, onClose }: { lang: Language; onClose: () => void }) {
   const openDialog = useFeedbackStore((s) => s.openDialog)
   const pendingCount = useFeedbackStore((s) => s.pendingCount)
-  const [expanded, setExpanded] = useState(false)
+  const flushPending = useFeedbackStore((s) => s.flushPending)
+  const discardPending = useFeedbackStore((s) => s.discardPending)
+  const [expanded, setExpanded] = useState(pendingCount > 0)
+  const [resending, setResending] = useState(false)
 
   const handleOpenForm = () => {
     onClose()
@@ -1298,9 +1333,30 @@ function FeedbackSection({ lang, onClose }: { lang: Language; onClose: () => voi
             </button>
           </div>
           {pendingCount > 0 && (
-            <p className="text-[11px] text-amber-300">
-              {t('feedbackPendingNotice', lang, { count: pendingCount })}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-[11px] text-amber-300 flex-1">
+                {t('feedbackPendingNotice', lang, { count: pendingCount })}
+              </p>
+              <button
+                type="button"
+                disabled={resending}
+                onClick={() => {
+                  setResending(true)
+                  void flushPending().finally(() => setResending(false))
+                }}
+                className="px-2 py-1 text-[11px] rounded-md border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
+              >
+                {t('feedbackResend', lang)}
+              </button>
+              <button
+                type="button"
+                disabled={resending}
+                onClick={discardPending}
+                className="px-2 py-1 text-[11px] rounded-md border border-[var(--color-border)] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
+              >
+                {t('feedbackDiscard', lang)}
+              </button>
+            </div>
           )}
         </div>
       )}
