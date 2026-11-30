@@ -591,6 +591,36 @@ export interface ActiveTurn {
   workflow_run_id: string | null
 }
 
+/** One entry of a conversation's send log (发送记录): an LLM request or an outbound tool decision. */
+export interface SendLogRecord {
+  id: string
+  time: string
+  kind: 'llm' | 'tool'
+  session: string
+  chat_id: string
+  sensitivity: 'normal' | 'sensitive'
+  provider?: string
+  model?: string
+  endpoint?: string
+  messages?: number
+  characters?: number
+  images?: number
+  tools?: number
+  sha256?: string
+  tool?: string
+  target?: string
+  decision?: 'allow' | 'confirm' | 'deny'
+  reason?: string
+  has_payload: boolean
+  payload?: unknown
+}
+
+export interface SendLogPage {
+  records: SendLogRecord[]
+  total: number
+  next_offset: number | null
+}
+
 export interface SkillLoadEvent {
   id: string
   loaded_at: string
