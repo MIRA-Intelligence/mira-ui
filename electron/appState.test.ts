@@ -12,10 +12,12 @@ vi.mock('electron', () => ({
 }))
 
 import {
+  getAutoCheckUpdates,
   getLastDeploymentMode,
   getSkippedVersions,
   getSshMiraPath,
   readAppState,
+  setAutoCheckUpdates,
   setLastDeploymentMode,
   setSkippedVersions,
   setSshMiraPath,
@@ -35,7 +37,7 @@ describe('appState', () => {
 
   it('returns an empty state when nothing is persisted', async () => {
     const state = await readAppState()
-    expect(state).toEqual({ skippedVersions: [], lastDeploymentMode: null, sshMiraPaths: {} })
+    expect(state).toEqual({ skippedVersions: [], lastDeploymentMode: null, sshMiraPaths: {}, autoCheckUpdates: true })
   })
 
   it('round-trips the last deployment mode', async () => {
@@ -88,7 +90,7 @@ describe('appState', () => {
 
   it('ignores malformed persisted content', async () => {
     await writeFile(path.join(dir, 'app-state.json'), 'not json', 'utf8')
-    expect(await readAppState()).toEqual({ skippedVersions: [], lastDeploymentMode: null, sshMiraPaths: {} })
+    expect(await readAppState()).toEqual({ skippedVersions: [], lastDeploymentMode: null, sshMiraPaths: {}, autoCheckUpdates: true })
   })
 
   it('remembers the last working remote mira path per SSH host', async () => {
@@ -110,5 +112,20 @@ describe('appState', () => {
   it('drops malformed remembered paths when reading', async () => {
     await writeFile(path.join(dir, 'app-state.json'), JSON.stringify({ sshMiraPaths: { lab: '/ok/bin/mira', bad: 'relative', worse: 7 } }), 'utf8')
     expect((await readAppState()).sshMiraPaths).toEqual({ lab: '/ok/bin/mira' })
+  })
+
+  it('checks for updates automatically unless the user turned it off', async () => {
+    expect(await getAutoCheckUpdates()).toBe(true)
+    await setAutoCheckUpdates(false)
+    expect(await getAutoCheckUpdates()).toBe(false)
+    expect(JSON.parse(await readFile(path.join(dir, 'app-state.json'), 'utf8')).autoCheckUpdates).toBe(false)
+    await setAutoCheckUpdates(true)
+    expect(await getAutoCheckUpdates()).toBe(true)
+  })
+
+  it('keeps automatic checks on for a state file written before the setting existed', async () => {
+    await writeFile(path.join(dir, 'app-state.json'), JSON.stringify({ skippedVersions: ['1.0.0'] }))
+    expect(await getAutoCheckUpdates()).toBe(true)
+    expect(await getSkippedVersions()).toEqual(['1.0.0'])
   })
 })

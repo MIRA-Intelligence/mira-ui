@@ -6,6 +6,12 @@ import type { SendLogRecord } from '@/types'
 
 type Lang = ReturnType<typeof useSettingsStore.getState>['language']
 
+const BOUNDARY_DOCS = 'https://github.com/MIRA-Intelligence/mira/blob/dev/docs/data-boundary'
+
+export function boundaryDocUrl(lang: Lang): string {
+  return `${BOUNDARY_DOCS}/doctors.${lang === 'zh' ? 'zh' : 'en'}.md`
+}
+
 function recordTitle(record: SendLogRecord): string {
   if (record.kind === 'llm') return [record.provider, record.model].filter(Boolean).join(' · ')
   return [record.tool, record.target].filter(Boolean).join(' → ')
@@ -231,7 +237,12 @@ export function SendLogChip({ sessionId }: { sessionId: string }) {
                 onClick={() => { setOpen(false); button.current?.focus() }}>×</button>
             </div>
           </div>
-          <p className="px-3 py-2 text-xs text-[var(--color-text-muted)]">{t('sendLogNote', lang)}</p>
+          <p className="px-3 py-2 text-xs text-[var(--color-text-muted)]">
+            {t('sendLogNote', lang)}{' '}
+            <a href={boundaryDocUrl(lang)} target="_blank" rel="noreferrer" className="text-[var(--color-accent)] hover:underline">
+              {t('sendLogBoundaryLink', lang)}
+            </a>
+          </p>
           <div className="max-h-[min(440px,60vh)] overflow-y-auto px-3 pb-3">
             {error && (
               <div className="mb-2 text-xs text-amber-500">
