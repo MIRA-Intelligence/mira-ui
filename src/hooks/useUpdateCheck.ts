@@ -47,11 +47,22 @@ export function useUpdateCheck(): { check: (forceRefresh?: boolean) => void } {
   }, [setAvailableUpdate])
 
   // Re-check whenever the prerelease preference flips. Also drives the
-  // initial post-mount check (since `lastCheckedFor` starts as null).
+  // initial post-mount check (since `lastCheckedFor` starts as null). Both are
+  // automatic, so they only run when the user leaves automatic checks on;
+  // "Check now" in Settings always works.
   useEffect(() => {
     if (lastCheckedFor.current === receivePrereleases) return
     lastCheckedFor.current = receivePrereleases
-    triggerCheck()
+    const api = window.electronAPI
+    if (!api?.getAutoUpdateCheck) {
+      triggerCheck()
+      return
+    }
+    let cancelled = false
+    void api.getAutoUpdateCheck()
+      .then((enabled) => { if (enabled && !cancelled) triggerCheck() })
+      .catch(() => {})
+    return () => { cancelled = true }
   }, [receivePrereleases, triggerCheck])
 
   return { check: triggerCheck }

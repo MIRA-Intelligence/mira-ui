@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { request } from 'node:https'
 
 import { compareVersions, isPrerelease, parseVersion } from '../src/lib/version'
-import { getSkippedVersions, setSkippedVersions } from './appState'
+import { getAutoCheckUpdates, getSkippedVersions, setAutoCheckUpdates, setSkippedVersions } from './appState'
 
 // GitHub repo to query for releases. Hard-coded since we own the repo and
 // shipping a setting for "where to check for updates" would invite confusion.
@@ -234,13 +234,22 @@ export function registerUpdateCheck(getWindow: () => BrowserWindow | null): void
     await setSkippedVersions([])
     return true
   })
+
+  ipcMain.handle('update:get-auto-check', async () => getAutoCheckUpdates())
+
+  ipcMain.handle('update:set-auto-check', async (_event, value: unknown) => {
+    if (typeof value !== 'boolean') return false
+    await setAutoCheckUpdates(value)
+    return true
+  })
 }
 
 // Schedule the boot-time check. Wait long enough that we don't compete with
 // the local-engine bootstrap for renderer attention.
 export function scheduleBootCheck(opts: { includePrereleases: boolean }): void {
   setTimeout(() => {
-    void checkForUpdates({ includePrereleases: opts.includePrereleases })
+    void getAutoCheckUpdates()
+      .then((enabled) => (enabled ? checkForUpdates({ includePrereleases: opts.includePrereleases }) : null))
       .then(notifyRendererIfActionable)
       .catch((err) => {
         console.warn('[update] boot check failed:', err instanceof Error ? err.message : err)

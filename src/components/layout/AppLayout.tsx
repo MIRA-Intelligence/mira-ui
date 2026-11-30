@@ -23,7 +23,6 @@ import { TeamServerLoginDialog } from '@/components/settings/TeamServerLoginDial
 import { FeedbackDialog } from '@/components/feedback/FeedbackDialog'
 import { useUiStore } from '@/stores/uiStore'
 import { useProjectStore } from '@/stores/projectStore'
-import { useFeedbackStore } from '@/stores/feedbackStore'
 import { useWebSocket } from '@/hooks/useWebSocket'
 import { useTurnSync } from '@/hooks/useTurnSync'
 import { useUpdateCheck } from '@/hooks/useUpdateCheck'
@@ -163,15 +162,10 @@ export function AppLayout() {
   // Suppress width transitions while actively dragging a splitter so the panel
   // tracks the cursor 1:1 instead of easing behind it.
   const [resizing, setResizing] = useState(false)
-  const flushPendingFeedback = useFeedbackStore((s) => s.flushPending)
   useWebSocket()
   useWorkflowWebSocket()
   useTurnSync()
   useUpdateCheck()
-
-  useEffect(() => {
-    void flushPendingFeedback()
-  }, [flushPendingFeedback])
 
   return (
     <div className="h-screen flex flex-col">

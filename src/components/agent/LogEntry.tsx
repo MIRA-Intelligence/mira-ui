@@ -6,6 +6,7 @@ import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useSettingsStore, type Language } from '@/stores/settingsStore'
 import { t, type I18nKey } from '@/i18n'
+import { MarkdownImage } from '@/components/markdown/MarkdownImage'
 
 interface LogEntryProps {
   entry: LogEntryType
@@ -75,6 +76,7 @@ const MARKDOWN_COMPONENTS: Components = {
     </blockquote>
   ),
   hr: () => <hr className="my-2 border-[var(--color-border)]" />,
+  img: MarkdownImage,
   table: ({ children }) => (
     <div className="mb-2 overflow-x-auto">
       <table className="min-w-full border-collapse text-xs">{children}</table>

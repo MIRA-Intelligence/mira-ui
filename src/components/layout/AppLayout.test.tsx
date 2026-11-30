@@ -28,6 +28,7 @@ import { useUiStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import * as api from '@/services/api'
 import { AppLayout } from './AppLayout'
+import { useFeedbackStore } from '@/stores/feedbackStore'
 
 describe('AppLayout project surfaces', () => {
   beforeEach(() => {
@@ -39,6 +40,13 @@ describe('AppLayout project surfaces', () => {
       selectedTaskId: 'PRJ-1',
       activeStage: 'modules',
     } as never)
+  })
+
+  it('never resends queued feedback on its own', () => {
+    const flushPending = vi.fn().mockResolvedValue(undefined)
+    useFeedbackStore.setState({ flushPending, pendingCount: 2 })
+    render(<AppLayout />)
+    expect(flushPending).not.toHaveBeenCalled()
   })
 
   it('gives the overview all space to the right of the project list', () => {

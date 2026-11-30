@@ -1,6 +1,6 @@
 import { getClientId, getDisplayHandle } from '@/lib/clientId'
 import { scrubEnvelope } from '@/lib/scrubPayload'
-import { enqueue, flushQueue, queueLength } from './queue'
+import { clearQueue, enqueue, flushQueue, queueLength } from './queue'
 import { fetchFeedbackConfig, submitFeedbackReport } from '@/services/api'
 import type {
   FeedbackChannelConfig,
@@ -121,6 +121,10 @@ export async function flushPendingQueue(
   const config = await fetchFeedbackConfig()
   if (!config.configured) return
   await flushQueue((payload) => submitFeedbackReport(payload).then(() => undefined))
+}
+
+export function discardPendingQueue(): void {
+  clearQueue()
 }
 
 export function pendingQueueLength(): number {
