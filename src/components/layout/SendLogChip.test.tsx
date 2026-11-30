@@ -1,0 +1,199 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { SendLogChip, payloadMessages } from './SendLogChip'
+import { StatusBar, dataTermsLabel } from './StatusBar'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { useAgentStore } from '@/stores/agentStore'
+import { useChatStore } from '@/stores/chatStore'
+import { useProjectStore } from '@/stores/projectStore'
+import type { DataTerms, RuntimeConfigPayload } from '@/services/runtimeConfig'
+import type { SendLogRecord } from '@/types'
+
+const API = 'http://agent.local/api'
+const initialSettings = useSettingsStore.getState()
+
+const llm: SendLogRecord = {
+  id: 'r1', time: '2026-11-30T10:00:00+08:00', kind: 'llm', session: 'ui:c1', chat_id: 'c1',
+  sensitivity: 'sensitive', provider: 'anthropic', model: 'claude-sonnet', endpoint: 'api.anthropic.com',
+  messages: 3, characters: 1200, images: 1, tools: 5, sha256: 'abc', has_payload: true,
+}
+const blocked: SendLogRecord = {
+  id: 'r2', time: '2026-11-30T10:01:00+08:00', kind: 'tool', session: 'ui:c1', chat_id: 'c1',
+  sensitivity: 'sensitive', tool: 'web_search', target: 'api.search.example', decision: 'deny',
+  reason: 'the user did not allow it', has_payload: true,
+}
+const normal: SendLogRecord = { ...llm, id: 'r3', sensitivity: 'normal', has_payload: false }
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+describe('SendLogChip', () => {
+  let fetchMock: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    useSettingsStore.setState(initialSettings, true)
+    useSettingsStore.setState({ language: 'en', deploymentMode: 'remoteManual', apiUrl: API })
+    fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('loads the conversation log only when opened, and shows what was sent', async () => {
+    fetchMock.mockResolvedValueOnce(json({ records: [llm, blocked], total: 2, next_offset: null }))
+    render(<SendLogChip sessionId="chat:a/b" />)
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send log' }))
+    expect(await screen.findByText('anthropic · claude-sonnet')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith(`${API}/sessions/chat%3Aa%2Fb/send-log?offset=0`)
+    expect(screen.getByText('web_search → api.search.example')).toBeInTheDocument()
+    expect(screen.getByText('Blocked')).toBeInTheDocument()
+    expect(screen.getByText(/3 messages · 1200 characters · 1 images/)).toBeInTheDocument()
+
+    fetchMock.mockResolvedValueOnce(json({ ...llm, payload: { messages: [{ role: 'user', content: '患者 张三' }] } }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show what was sent' })[0])
+    const view = await screen.findByTestId('send-log-payload')
+    expect(view.textContent).toContain('患者 张三')
+    fireEvent.click(screen.getByRole('button', { name: 'Show raw request' }))
+    expect(screen.getByTestId('send-log-payload').textContent).toContain('"role": "user"')
+    expect(fetchMock).toHaveBeenLastCalledWith(`${API}/sessions/chat%3Aa%2Fb/send-log/r1`)
+  })
+
+  it('says a normal conversation keeps no content', async () => {
+    fetchMock.mockResolvedValueOnce(json({ records: [normal], total: 1, next_offset: null }))
+    render(<SendLogChip sessionId="c1" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Send log' }))
+    expect(await screen.findByText(/only the size and a fingerprint are kept/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show what was sent' })).toBeNull()
+  })
+
+  it('pages, and tells an old engine apart from a failure', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ records: [llm], total: 2, next_offset: 1 }))
+      .mockResolvedValueOnce(json({ records: [blocked], total: 2, next_offset: null }))
+    render(<SendLogChip sessionId="c1" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Send log' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }))
+    expect(await screen.findByText('web_search → api.search.example')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenLastCalledWith(`${API}/sessions/c1/send-log?offset=1`)
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+  })
+
+  it('reports an engine without a send log', async () => {
+    fetchMock.mockResolvedValueOnce(json({ error: 'nope' }, 404))
+    render(<SendLogChip sessionId="c1" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Send log' }))
+    expect(await screen.findByText(/does not keep a send log yet/)).toBeInTheDocument()
+  })
+
+  it('exports this conversation as a file', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ records: [], total: 0, next_offset: null }))
+      .mockResolvedValueOnce(new Response('id,time\n', { status: 200 }))
+    const createObjectURL = vi.fn(() => 'blob:x')
+    Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    render(<SendLogChip sessionId="c1" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Send log' }))
+    await screen.findByText('Nothing sent yet.')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Export CSV' })) })
+    await waitFor(() => expect(click).toHaveBeenCalled())
+    expect(createObjectURL).toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenLastCalledWith(`${API}/send-log/export?format=csv&session=c1`)
+    click.mockRestore()
+  })
+
+  it('closes on Escape', async () => {
+    fetchMock.mockResolvedValueOnce(json({ records: [], total: 0, next_offset: null }))
+    render(<SendLogChip sessionId="c1" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Send log' }))
+    await screen.findByRole('dialog')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
+describe('payloadMessages', () => {
+  it('reads chat completions, with the system prompt first and tool calls spelled out', () => {
+    expect(payloadMessages({
+      messages: [
+        { role: 'system', content: 'You are Mira.' },
+        { role: 'user', content: [{ type: 'text', text: '患者 张三' }, { type: 'image_url', image_url: { url: '[image, 10 bytes]' } }] },
+        { role: 'assistant', content: null, tool_calls: [{ function: { name: 'web_search', arguments: '{"q":"x"}' } }] },
+        { role: 'tool', content: 'result' },
+      ],
+    })).toEqual([
+      { role: 'system', text: 'You are Mira.' },
+      { role: 'user', text: '患者 张三\n[image, 10 bytes]' },
+      { role: 'assistant', text: '→ web_search({"q":"x"})' },
+      { role: 'tool', text: 'result' },
+    ])
+  })
+
+  it('reads Responses / Codex input and Anthropic system blocks', () => {
+    expect(payloadMessages({
+      instructions: 'be brief',
+      input: [
+        { role: 'user', content: [{ type: 'input_text', text: '病历' }] },
+        { type: 'function_call', name: 'read_file', arguments: '{}' },
+        { type: 'function_call_output', output: 'file text' },
+      ],
+    })).toEqual([
+      { role: 'system', text: 'be brief' },
+      { role: 'user', text: '病历' },
+      { role: 'assistant', text: '→ read_file({})' },
+      { role: 'tool', text: 'file text' },
+    ])
+    expect(payloadMessages({ system: [{ type: 'text', text: 'sys' }], messages: [] })).toEqual([{ role: 'system', text: 'sys' }])
+    expect(payloadMessages({ summary: 'a query' })).toEqual([])
+  })
+})
+
+describe('data terms badge', () => {
+  const terms = (overrides: Partial<DataTerms>): DataTerms => ({
+    provider: 'anthropic', training: 'no', retention_days: 30, note: '', source: '', origin: 'builtin', ...overrides,
+  })
+
+  it('labels each kind of terms', () => {
+    expect(dataTermsLabel(terms({}), 'en')).toBe('No training · kept 30 days')
+    expect(dataTermsLabel(terms({ retention_days: 0 }), 'zh')).toBe('不用于训练 · 不保留')
+    expect(dataTermsLabel(terms({ retention_days: null }), 'en')).toBe('No training')
+    expect(dataTermsLabel(terms({ training: 'local' }), 'zh')).toBe('本地 · 不出内网')
+    expect(dataTermsLabel(terms({ training: 'depends' }), 'en')).toBe('Terms depend on your plan')
+    expect(dataTermsLabel(terms({ training: 'unknown' }), 'zh')).toBe('条款未知')
+    expect(dataTermsLabel(terms({ training: 'yes' }), 'en')).toBe('May be used for training')
+  })
+
+  it('shows the badge next to the model in the status bar, amber when unknown', () => {
+    useSettingsStore.setState(initialSettings, true)
+    useSettingsStore.setState({
+      language: 'en', deploymentMode: 'localBundle', engineStatus: 'compatible', localEnginePhase: 'ready',
+      runtimeConfig: {
+        runtime: { provider: 'deepseek', model: 'deepseek-chat', data_terms: terms({ provider: 'deepseek', training: 'unknown', retention_days: null }) },
+      } as unknown as RuntimeConfigPayload,
+    })
+    useAgentStore.setState({ connected: true })
+    useProjectStore.setState({ appMode: 'normal' })
+    useChatStore.setState({ activeChatId: null })
+    render(<StatusBar />)
+    const badge = screen.getByTestId('data-terms-badge')
+    expect(badge).toHaveTextContent('Terms unknown')
+    expect(badge.className).toContain('amber')
+  })
+
+  it('shows no badge for an engine that does not report terms', () => {
+    useSettingsStore.setState(initialSettings, true)
+    useSettingsStore.setState({
+      language: 'en', deploymentMode: 'localBundle', engineStatus: 'compatible', localEnginePhase: 'ready',
+      runtimeConfig: { runtime: { provider: 'openai', model: 'gpt-x' } } as unknown as RuntimeConfigPayload,
+    })
+    render(<StatusBar />)
+    expect(screen.getByText('gpt-x')).toBeInTheDocument()
+    expect(screen.queryByTestId('data-terms-badge')).toBeNull()
+  })
+})
