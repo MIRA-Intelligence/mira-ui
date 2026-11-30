@@ -7,6 +7,8 @@ import type {
   ContractVersion,
   LogEntry,
   SkillPlugin,
+  SendLogPage,
+  SendLogRecord,
   SkillLoadEvent,
   SkillPluginScope,
   SkillPluginTargetType,
@@ -387,6 +389,38 @@ export async function fetchSkillHistory(sessionId: string, cursor?: number): Pro
   const response = await fetch(`${getApiUrl()}/sessions/${encodeURIComponent(sessionId)}/skills${query}`)
   if (!response.ok) throw new Error(response.status === 404 ? 'unsupported' : 'unavailable')
   return response.json()
+}
+
+export async function fetchSendLog(sessionId: string, offset = 0): Promise<SendLogPage> {
+  const response = await fetch(`${getApiUrl()}/sessions/${encodeURIComponent(sessionId)}/send-log?offset=${offset}`)
+  if (!response.ok) throw new Error(response.status === 404 ? 'unsupported' : 'unavailable')
+  return response.json()
+}
+
+export async function fetchSendLogRecord(sessionId: string, recordId: string): Promise<SendLogRecord> {
+  const response = await fetch(
+    `${getApiUrl()}/sessions/${encodeURIComponent(sessionId)}/send-log/${encodeURIComponent(recordId)}`,
+  )
+  if (!response.ok) throw new Error('unavailable')
+  return response.json()
+}
+
+/** Download the send log as a file; ``filters`` may name a session, a project or a day range. */
+export async function exportSendLog(
+  format: 'jsonl' | 'csv',
+  filters: { session?: string; project?: string; from?: string; to?: string } = {},
+): Promise<void> {
+  const query = new URLSearchParams({ format })
+  for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value)
+  const response = await fetch(`${getApiUrl()}/send-log/export?${query}`)
+  if (!response.ok) throw new Error('unavailable')
+  const blob = await response.blob()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `mira-send-log-${filters.session || filters.project || 'all'}.${format}`
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export interface DeleteProjectResult {

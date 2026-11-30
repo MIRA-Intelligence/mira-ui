@@ -80,6 +80,15 @@ export interface ProviderTestResult {
   model_count?: number
 }
 
+export interface DataTerms {
+  provider: string
+  training: 'no' | 'yes' | 'depends' | 'unknown' | 'local'
+  retention_days: number | null
+  note: string
+  source: string
+  origin: 'builtin' | 'config' | 'local' | 'unknown'
+}
+
 export interface RuntimeConfigPayload {
   projects_root: string
   config_path: string
@@ -95,6 +104,8 @@ export interface RuntimeConfigPayload {
     workspace_resolved?: string
     provider: string
     model: string
+    /** What the primary model's provider does with what Mira sends (older engines omit it). */
+    data_terms?: DataTerms | null
     reasoning_effort: ReasoningEffort
     temperature: number | null
     max_tool_iterations: number
