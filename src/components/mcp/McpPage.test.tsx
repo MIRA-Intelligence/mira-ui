@@ -198,6 +198,38 @@ describe('McpPage', () => {
     expect(within(screen.getByRole('dialog', { name: 'arXiv' })).getByRole('button', { name: 'Install' })).toBeDisabled()
   })
 
+  it('shows a loading state instead of empty counts until the overview arrives', async () => {
+    let resolve: (value: McpOverview) => void = () => {}
+    vi.mocked(fetchMcpOverview).mockReturnValue(new Promise((r) => { resolve = r }))
+    render(<McpPage />)
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'All' })).toHaveTextContent(/^All$/)
+    expect(screen.queryByText('No MCP servers match.')).not.toBeInTheDocument()
+
+    resolve(overview())
+    expect(await screen.findByRole('button', { name: 'arXiv' })).toBeInTheDocument()
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
+  })
+
+  it('shows an install error inside the open dialog, not behind it', async () => {
+    vi.mocked(installCustomMcp).mockRejectedValue(new Error("an MCP server named 'time' is already installed"))
+    render(<McpPage />)
+    await screen.findByRole('button', { name: 'arXiv' })
+    fireEvent.click(screen.getByRole('button', { name: '+ Add custom' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'time' } })
+    fireEvent.change(within(dialog).getByLabelText('Command'), { target: { value: 'python' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Install' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('already installed')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+
+    // Closing the dialog and opening another starts clean.
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Cancel' })[0])
+    fireEvent.click(screen.getByRole('button', { name: 'arXiv' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('surfaces load errors', async () => {
     vi.mocked(fetchMcpOverview).mockRejectedValue(new Error('MCP servers are not supported by this engine version.'))
     render(<McpPage />)

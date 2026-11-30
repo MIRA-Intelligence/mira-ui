@@ -109,6 +109,11 @@ export function McpPage() {
   }, [open, apiUrl, load, clearError])
 
   const cards = useMemo(() => buildCards(servers, catalog, lang), [servers, catalog, lang])
+  // Each dialog starts without an error left over from an earlier action.
+  const openDialog = (next: Selection | null) => {
+    clearError()
+    setSelected(next)
+  }
 
   if (!open) return null
 
@@ -141,12 +146,8 @@ export function McpPage() {
         </button>
       </div>
 
-      {error && (
-        <div role="alert" className="mx-6 mt-3 flex items-start justify-between gap-3 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2 text-sm text-red-300">
-          <span>{error}</span>
-          <button type="button" onClick={clearError} aria-label={t('cancel', lang)} className="leading-none">✕</button>
-        </div>
-      )}
+      {/* An open dialog shows the error itself; behind its overlay it would be unreadable. */}
+      {error && !selected && <ErrorBanner error={error} lang={lang} onClose={clearError} className="mx-6 mt-3" />}
       {locked && (
         <div className="mx-6 mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-4 py-2 text-sm text-[var(--color-text-secondary)]">
           {t('mcpLocked', lang)}
@@ -170,7 +171,7 @@ export function McpPage() {
               )}
             >
               {t(key === 'all' ? 'mcpFilterAll' : key === 'installed' ? 'mcpFilterInstalled' : 'mcpFilterAvailable', lang)}
-              <span className="ml-1.5 text-[10px] opacity-70">{counts[key]}</span>
+              {loaded && <span className="ml-1.5 text-[10px] opacity-70">{counts[key]}</span>}
             </button>
           ))}
         </div>
@@ -182,13 +183,15 @@ export function McpPage() {
           className={cn(inputClass, 'max-w-xs')}
         />
         <div className="flex-1" />
-        <button type="button" onClick={() => setSelected({ kind: 'custom' })} disabled={locked} className={secondaryButton}>
+        <button type="button" onClick={() => openDialog({ kind: 'custom' })} disabled={locked} className={secondaryButton}>
           + {t('mcpAddCustom', lang)}
         </button>
       </div>
 
       <div className="flex-1 overflow-y-auto px-6 pb-6">
-        {loaded && visible.length === 0 ? (
+        {!loaded ? (
+          <p className="py-12 text-center text-sm text-[var(--color-text-muted)]">{t('loading', lang)}</p>
+        ) : visible.length === 0 ? (
           <p className="py-12 text-center text-sm text-[var(--color-text-muted)]">
             {filter === 'installed' && !needle ? t('mcpNoneInstalled', lang) : t('mcpNoMatch', lang)}
           </p>
@@ -199,7 +202,7 @@ export function McpPage() {
                 key={card.key}
                 card={card}
                 lang={lang}
-                onOpen={() => setSelected(card.server ? { kind: 'server', name: card.server.name } : { kind: 'catalog', id: card.entry!.id })}
+                onOpen={() => openDialog(card.server ? { kind: 'server', name: card.server.name } : { kind: 'catalog', id: card.entry!.id })}
               />
             ))}
           </div>
@@ -207,7 +210,7 @@ export function McpPage() {
       </div>
 
       {selected && (
-        <McpDialog selection={selected} cards={cards} lang={lang} locked={locked} onClose={() => setSelected(null)} onSelect={setSelected} />
+        <McpDialog selection={selected} cards={cards} lang={lang} locked={locked} onClose={() => openDialog(null)} onSelect={setSelected} />
       )}
     </FullScreenPage>
   )
@@ -294,6 +297,8 @@ function McpDialog({
   onClose: () => void
   onSelect: (selection: Selection) => void
 }) {
+  const error = useMcpStore((s) => s.error)
+  const clearError = useMcpStore((s) => s.clearError)
   let body: ReactNode = null
   let title = t('mcpAddCustom', lang)
   let card: Card | undefined
@@ -336,8 +341,20 @@ function McpDialog({
           </div>
           <button onClick={onClose} aria-label={t('cancel', lang)} className="self-start text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] text-lg leading-none">✕</button>
         </div>
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">{body}</div>
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {error && <ErrorBanner error={error} lang={lang} onClose={clearError} />}
+          {body}
+        </div>
       </div>
+    </div>
+  )
+}
+
+function ErrorBanner({ error, lang, onClose, className }: { error: string; lang: Lang; onClose: () => void; className?: string }) {
+  return (
+    <div role="alert" className={cn('flex items-start justify-between gap-3 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2 text-sm text-red-300', className)}>
+      <span className="break-words min-w-0">{error}</span>
+      <button type="button" onClick={onClose} aria-label={t('cancel', lang)} className="leading-none">✕</button>
     </div>
   )
 }
