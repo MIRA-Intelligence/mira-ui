@@ -770,9 +770,14 @@ function BundleInstallForm({ lang, locked, onInstalled }: { lang: Lang; locked: 
       <p className="text-xs text-[var(--color-text-muted)]">
         {plan.source === 'manifest' ? t('mcpBundleFromManifest', lang) : t('mcpBundleInferred', lang)}
       </p>
-      {plan.warnings.map((warning) => (
-        <p key={warning} className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">{warning}</p>
-      ))}
+      {plan.skipped_entries > 0 && (
+        <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+          {t('mcpBundleSkipped', lang, { count: plan.skipped_entries })}
+        </p>
+      )}
+      {!plan.requirements && (
+        <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">{t('mcpBundleNoRequirements', lang)}</p>
+      )}
       <Field label={t('mcpName', lang)}>
         <input value={name} onChange={(e) => setName(e.target.value)} className={inputClass} />
       </Field>

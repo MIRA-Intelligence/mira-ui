@@ -91,7 +91,8 @@ export interface McpBundlePlan {
   inputs: { key: string; label: string; required: boolean; secret: boolean }[]
   tool_timeout: number
   source: 'manifest' | 'inferred'
-  warnings: string[]
+  /** Bundled environment/cache files left out when staging. */
+  skipped_entries: number
 }
 
 export interface McpBundleJob {

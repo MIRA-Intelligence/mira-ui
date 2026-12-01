@@ -252,7 +252,7 @@ describe('McpPage', () => {
       inputs: [],
       tool_timeout: 600,
       source: 'inferred',
-      warnings: ['Skipped 3 bundled environment or cache entries; MIRA builds its own environment.'],
+      skipped_entries: 3,
       ...over,
     })
     const job = (over: Partial<McpBundleJob> = {}): McpBundleJob => ({
@@ -289,7 +289,8 @@ describe('McpPage', () => {
       fireEvent.change(within(dialog).getByLabelText('ZIP file'), { target: { files: [zip] } })
       fireEvent.click(read)
 
-      expect(await within(dialog).findByText(/Skipped 3 bundled environment/)).toBeInTheDocument()
+      expect(await within(dialog).findByText(/Left out 3 bundled environment/)).toBeInTheDocument()
+      expect(within(dialog).queryByText(/No requirements.txt/)).not.toBeInTheDocument()
       expect(inspectMcpBundle).toHaveBeenCalledWith(zip)
       expect(within(dialog).getByText(/Worked out from the files/)).toBeInTheDocument()
       expect(within(dialog).getByText('3.11')).toBeInTheDocument()
@@ -312,7 +313,7 @@ describe('McpPage', () => {
 
     it('reads an engine-side path and requires declared inputs', async () => {
       vi.mocked(inspectMcpBundle).mockResolvedValue(plan({
-        entry_candidates: ['src/TISSUE_mcp.py'], source: 'manifest', warnings: [], python: '',
+        entry_candidates: ['src/TISSUE_mcp.py'], source: 'manifest', skipped_entries: 0, python: '', requirements: '',
         inputs: [{ key: 'API_KEY', label: 'API key', required: true, secret: true }],
       }))
       const dialog = await openBundleDialog()
@@ -321,6 +322,8 @@ describe('McpPage', () => {
       expect(await within(dialog).findByText(/mira-mcp.json/)).toBeInTheDocument()
       expect(inspectMcpBundle).toHaveBeenCalledWith('~/b')
       expect(within(dialog).getByText('uv default')).toBeInTheDocument()
+      expect(within(dialog).getByText(/No requirements.txt found/)).toBeInTheDocument()
+      expect(within(dialog).queryByText(/Left out/)).not.toBeInTheDocument()
       expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument()
       const install = within(dialog).getByRole('button', { name: 'Install' })
       expect(install).toBeDisabled()
