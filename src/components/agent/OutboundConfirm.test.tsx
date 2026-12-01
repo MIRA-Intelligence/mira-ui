@@ -44,6 +44,15 @@ afterEach(() => {
 })
 
 describe('outbound confirmation', () => {
+  it('asks differently when a private session writes outside its folder', () => {
+    render(<OutboundConfirmDialog />)
+    act(() => useAgentStore.getState().handleWsMessage({
+      ...request, confirmation_id: 'w1', tool: 'write_file', kind: 'write', target: '/shared/summary.md',
+    }))
+    expect(screen.getByText(/Write outside the private folder/)).toBeInTheDocument()
+    expect(screen.getByText('/shared/summary.md')).toBeInTheDocument()
+  })
+
   it('queues the engine request and shows what would be sent', () => {
     render(<OutboundConfirmDialog />)
     expect(screen.queryByRole('alertdialog')).toBeNull()

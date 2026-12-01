@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ProjectDirectoryExistsError } from '@/services/api'
+import { ProjectDirectoryExistsError, VaultConsentRequiredError } from '@/services/api'
+import { usePrivacyStore } from '@/stores/privacyStore'
 import { CreateProjectDialog } from './CreateProjectDialog'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -126,6 +127,26 @@ describe('CreateProjectDialog', () => {
     expect(create).toHaveBeenLastCalledWith('Study', {
       projectId: 'study', projectParentDir: '/projects', allowExistingDir: true,
     })
+  })
+
+  it('asks for consent before opening a vault folder as a project', async () => {
+    const create = vi.fn()
+      .mockRejectedValueOnce(new VaultConsentRequiredError('/vault/zhang', '/vault'))
+      .mockResolvedValueOnce('zhang')
+    const close = vi.fn()
+    const notePrivate = vi.fn()
+    usePrivacyStore.setState({ notePrivate })
+    useProjectStore.setState({ createProjectShell: create })
+    render(<CreateProjectDialog onClose={close} />)
+    fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Zhang' } })
+    fireEvent.change(screen.getByLabelText('Project Location'), { target: { value: '/vault' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create Project' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('/vault/zhang is inside your vault (/vault)')
+    expect(close).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Open as a private project' }))
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    expect(create).toHaveBeenLastCalledWith('Zhang', { projectId: 'zhang', projectParentDir: '/vault', vaultConsent: true })
+    expect(notePrivate).toHaveBeenCalledWith('zhang')
   })
 
   it.each(['Project Name', 'Project Location'])('clears reuse confirmation when %s changes', async (field) => {
