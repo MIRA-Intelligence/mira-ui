@@ -615,6 +615,25 @@ export interface SendLogRecord {
   payload?: unknown
 }
 
+export type VaultWarning = 'missing' | 'macos_privacy' | 'permission' | 'icloud' | 'onedrive' | 'policy'
+
+export interface VaultRoot {
+  path: string
+  default: boolean
+  exists: boolean
+  readable: boolean
+  warnings: VaultWarning[]
+  /** The folder as configured; null for the default vault. */
+  source: string | null
+}
+
+export interface VaultStatus {
+  paths: string[]
+  roots: VaultRoot[]
+  allowed_roots: string[]
+  platform: string
+}
+
 export interface SendLogPage {
   records: SendLogRecord[]
   total: number
