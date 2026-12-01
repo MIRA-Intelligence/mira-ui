@@ -35,6 +35,8 @@ interface McpState {
   update: (name: string, patch: McpServerPatch) => Promise<boolean>
   uninstall: (name: string) => Promise<boolean>
   test: (name: string) => Promise<void>
+  /** Take over the result of a finished bundle install job. */
+  adoptInstalled: (overview: McpOverview, name: string, test: McpTestResult | null) => void
 }
 
 export const useMcpStore = create<McpState>((set) => {
@@ -81,6 +83,9 @@ export const useMcpStore = create<McpState>((set) => {
       })
       return ok
     },
+
+    adoptInstalled: (overview, name, test) =>
+      set((s) => ({ ...overview, loaded: true, error: null, tests: test ? { ...s.tests, [name]: test } : s.tests })),
 
     test: async (name) => {
       set((s) => ({ tests: { ...s.tests, [name]: 'running' } }))
