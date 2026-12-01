@@ -415,6 +415,28 @@ export async function saveVaultPaths(paths: string[]): Promise<VaultStatus> {
   return body as VaultStatus
 }
 
+export interface PrivateMemory {
+  content: string
+  facts: string[]
+}
+
+export async function fetchPrivateMemory(): Promise<PrivateMemory> {
+  const response = await fetch(`${getApiUrl()}/private-memory`)
+  if (!response.ok) throw new Error(response.status === 404 ? 'unsupported' : 'unavailable')
+  return response.json()
+}
+
+export async function promotePrivateFact(text: string): Promise<PrivateMemory> {
+  const response = await fetch(`${getApiUrl()}/private-memory/promote`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : 'unavailable')
+  return body as PrivateMemory
+}
+
 export async function fetchSendLogRecord(sessionId: string, recordId: string): Promise<SendLogRecord> {
   const response = await fetch(
     `${getApiUrl()}/sessions/${encodeURIComponent(sessionId)}/send-log/${encodeURIComponent(recordId)}`,
