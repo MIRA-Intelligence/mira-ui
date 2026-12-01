@@ -27,6 +27,8 @@ export function OutboundConfirmDialog() {
   }, [request, secondsLeft, expire])
 
   if (!request) return null
+  // A private turn writing outside its own folder ("writing down").
+  const writeDown = request.kind === 'write'
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Escape') {
@@ -48,10 +50,10 @@ export function OutboundConfirmDialog() {
       <div className="w-full max-w-[520px] rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] shadow-xl">
         <div className="px-4 py-3 border-b border-[var(--color-border)]">
           <h2 id="outbound-confirm-title" className="text-sm font-semibold text-[var(--color-text-primary)]">
-            🔒 {t('outboundConfirmTitle', lang)}
+            🔒 {t(writeDown ? 'writeDownConfirmTitle' : 'outboundConfirmTitle', lang)}
           </h2>
           <p id="outbound-confirm-hint" className="mt-1 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-            {t('outboundConfirmHint', lang)}
+            {t(writeDown ? 'writeDownConfirmHint' : 'outboundConfirmHint', lang)}
           </p>
         </div>
 

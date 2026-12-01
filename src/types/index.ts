@@ -506,6 +506,7 @@ export interface InitiationResearchResult extends ResearchData {
 
 export interface NewProjectInput {
   allowExistingDir?: boolean
+  vaultConsent?: boolean
   projectId?: string
   displayName?: string
   projectParentDir?: string
@@ -563,7 +564,7 @@ export interface WsResponse {
   // outbound_confirm_request: what a private session wants to send off the computer.
   confirmation_id?: string
   tool?: string
-  kind?: 'network' | 'message' | 'mcp' | 'install'
+  kind?: 'network' | 'message' | 'mcp' | 'install' | 'write'
   target?: string
   summary?: string
   attachments?: string[]
