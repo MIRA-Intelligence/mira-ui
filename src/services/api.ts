@@ -8,6 +8,7 @@ import type {
   LogEntry,
   SkillPlugin,
   SendLogPage,
+  VaultStatus,
   SendLogRecord,
   SkillLoadEvent,
   SkillPluginScope,
@@ -395,6 +396,23 @@ export async function fetchSendLog(sessionId: string, offset = 0): Promise<SendL
   const response = await fetch(`${getApiUrl()}/sessions/${encodeURIComponent(sessionId)}/send-log?offset=${offset}`)
   if (!response.ok) throw new Error(response.status === 404 ? 'unsupported' : 'unavailable')
   return response.json()
+}
+
+export async function fetchVault(): Promise<VaultStatus> {
+  const response = await fetch(`${getApiUrl()}/vault`)
+  if (!response.ok) throw new Error(response.status === 404 ? 'unsupported' : 'unavailable')
+  return response.json()
+}
+
+export async function saveVaultPaths(paths: string[]): Promise<VaultStatus> {
+  const response = await fetch(`${getApiUrl()}/vault`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paths }),
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : 'unavailable')
+  return body as VaultStatus
 }
 
 export async function fetchSendLogRecord(sessionId: string, recordId: string): Promise<SendLogRecord> {

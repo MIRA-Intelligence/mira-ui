@@ -13,6 +13,7 @@ import { useAgentStore } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useUiStore } from '@/stores/uiStore'
 import { EngineLifecycleControls } from './EngineLifecycleControls'
+import { VaultSection } from './VaultSection'
 import { exportDiagnostics, recordDiagnostic } from '@/services/diagnostics'
 import { isUnencryptedRemoteEndpoint, sshTunnelSuggestion } from '@/lib/connectionSecurity'
 import { connectRemoteSsh, disconnectRemoteSsh, hasRemoteSshBridge, listSshHosts } from '@/services/remoteSsh'
@@ -884,6 +885,8 @@ export function SettingsModal() {
               ))}
             </div>
           </Section>
+
+          <VaultSection lang={curLang} />
 
           <AppUpdatesSection
             lang={curLang}
