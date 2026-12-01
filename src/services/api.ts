@@ -9,6 +9,8 @@ import type {
   SkillPlugin,
   SendLogPage,
   VaultStatus,
+  SandboxAllowlist,
+  SandboxNetwork,
   SendLogRecord,
   SkillLoadEvent,
   SkillPluginScope,
@@ -437,6 +439,25 @@ export async function saveVaultPaths(paths: string[]): Promise<VaultStatus> {
   const body = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : 'unavailable')
   return body as VaultStatus
+}
+
+export async function fetchSandboxAllowlist(): Promise<SandboxAllowlist> {
+  const response = await fetch(`${getApiUrl()}/sandbox/allowlist`)
+  if (!response.ok) throw new Error(response.status === 404 ? 'unsupported' : 'unavailable')
+  return response.json()
+}
+
+export async function saveSandboxAllowlist(
+  update: { hosts?: string[]; network?: SandboxNetwork },
+): Promise<SandboxAllowlist> {
+  const response = await fetch(`${getApiUrl()}/sandbox/allowlist`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(update),
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : 'unavailable')
+  return body as SandboxAllowlist
 }
 
 export interface PrivateMemory {

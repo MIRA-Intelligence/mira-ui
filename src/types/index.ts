@@ -635,6 +635,20 @@ export interface VaultStatus {
   platform: string
 }
 
+export type SandboxNetwork = 'full' | 'proxy' | 'none'
+
+/** The hosts commands may reach through the sandbox egress proxy (`sandboxNetwork = "proxy"`). */
+export interface SandboxAllowlist {
+  hosts: string[]
+  admin_hosts: string[]
+  preset: string[]
+  llm_hosts: string[]
+  network: SandboxNetwork
+  /** What the host policy leaves to the user; empty when the policy cannot be read. */
+  network_choices: SandboxNetwork[]
+  sandbox: string | null
+}
+
 export interface SendLogPage {
   records: SendLogRecord[]
   total: number
