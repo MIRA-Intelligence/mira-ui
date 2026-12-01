@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fetchVault, saveVaultPaths } from '@/services/api'
+import { fetchVault, fetchVaultProtection, saveVaultPaths, type VaultProtection } from '@/services/api'
 import { useSettingsStore, type Language } from '@/stores/settingsStore'
 import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -22,6 +22,7 @@ export function VaultSection({ lang }: { lang: Language }) {
   const [newPath, setNewPath] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [protection, setProtection] = useState<VaultProtection | null>(null)
   const remote = deploymentMode !== 'localBundle'
 
   useEffect(() => {
@@ -29,6 +30,7 @@ export function VaultSection({ lang }: { lang: Language }) {
     fetchVault()
       .then((next) => { if (!cancelled) setStatus(next) })
       .catch((err: Error) => { if (!cancelled) setUnsupported(err.message === 'unsupported') })
+    void fetchVaultProtection().then((next) => { if (!cancelled) setProtection(next) })
     return () => { cancelled = true }
   }, [])
 
@@ -67,6 +69,11 @@ export function VaultSection({ lang }: { lang: Language }) {
         {t('vaultTitle', lang)}
       </legend>
       <p className="text-xs text-[var(--color-text-muted)] mb-3 leading-relaxed">{t('vaultHint', lang)}</p>
+      {protection && !protection.complete && (
+        <p role="note" className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
+          {t('vaultProtectionIncomplete', lang)}
+        </p>
+      )}
       {remote && (
         <p className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
           {t('vaultRemoteNote', lang)}

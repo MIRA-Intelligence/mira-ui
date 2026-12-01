@@ -7,7 +7,8 @@ import { useAgentStore } from '@/stores/agentStore'
 import { useChatStore } from '@/stores/chatStore'
 import { joinProjectPath, slugifyProjectId } from '@/lib/projectPaths'
 import { t } from '@/i18n'
-import { attachChatContext, ProjectDirectoryExistsError } from '@/services/api'
+import { attachChatContext, ProjectDirectoryExistsError, VaultConsentRequiredError } from '@/services/api'
+import { usePrivacyStore } from '@/stores/privacyStore'
 import { PIPELINE_STAGES } from '@/components/workflow/PipelineOverview'
 
 function promotedIntent(path: string, lang: Language): string {
@@ -31,6 +32,8 @@ export function CreateProjectDialog({ onClose, promotion }: {
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState('')
   const [existingDir, setExistingDir] = useState<string | null>(null)
+  // The folder is in the vault: creating the project needs the user's consent.
+  const [vaultFolder, setVaultFolder] = useState<{ projectDir: string; vault: string } | null>(null)
   const submitting = useRef(false)
   const promotionStage = promotion && PIPELINE_STAGES.find((stage) => stage.moduleType === promotion.moduleType)
   const formRef = useRef<HTMLFormElement>(null)
@@ -48,6 +51,7 @@ export function CreateProjectDialog({ onClose, promotion }: {
 
   useEffect(() => {
     setExistingDir(null)
+    setVaultFolder(null)
     setError('')
   }, [name, parentDir, customDirAllowed])
 
@@ -70,7 +74,10 @@ export function CreateProjectDialog({ onClose, promotion }: {
         projectId,
         projectParentDir: customDirAllowed ? parentDir.trim() : undefined,
         ...(existingDir ? { allowExistingDir: true } : {}),
+        ...(vaultFolder ? { vaultConsent: true } : {}),
       })
+      // A vault project is private from the start (the engine has recorded it).
+      if (vaultFolder) usePrivacyStore.getState().notePrivate(id)
       if (promotion) {
         try {
           const attached = await attachChatContext(id, promotion.chatId, useAgentStore.getState().getProjectLogs(promotion.chatId))
@@ -100,6 +107,8 @@ export function CreateProjectDialog({ onClose, promotion }: {
     } catch (err) {
       if (err instanceof ProjectDirectoryExistsError) {
         setExistingDir(err.projectDir)
+      } else if (err instanceof VaultConsentRequiredError) {
+        setVaultFolder({ projectDir: err.projectDir, vault: err.vault })
       } else {
         setError(t('projectCreateFailed', lang, { reason: err instanceof Error ? err.message : String(err) }))
       }
@@ -153,10 +162,11 @@ export function CreateProjectDialog({ onClose, promotion }: {
         </div>
         {name.trim() && projectDir && <p aria-live="polite" className="break-all rounded-lg bg-[var(--color-bg-primary)] p-3 text-xs text-[var(--color-text-secondary)]">{t('projectDirectoryPreview', lang, { path: projectDir })}</p>}
         {existingDir && <p role="alert" className="break-words text-xs text-[var(--color-text-secondary)]">{t('projectDirectoryExists', lang, { path: existingDir })}</p>}
+        {vaultFolder && <p role="alert" className="break-words rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300">🔒 {t('vaultProjectConsent', lang, { path: vaultFolder.projectDir, vault: vaultFolder.vault })}</p>}
         {error && <p role="alert" className="break-words text-xs text-red-400">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" disabled={creating} onClick={onClose} className="rounded-lg border border-[var(--color-border)] px-4 py-2 text-xs text-[var(--color-text-secondary)] disabled:opacity-40">{t('cancel', lang)}</button>
-          <button type="submit" disabled={!canCreate} className="rounded-lg bg-[var(--color-accent)] px-4 py-2 text-xs text-white disabled:opacity-40">{t(creating ? 'creating' : existingDir ? 'createInExistingDirectory' : 'createProject', lang)}</button>
+          <button type="submit" disabled={!canCreate} className="rounded-lg bg-[var(--color-accent)] px-4 py-2 text-xs text-white disabled:opacity-40">{t(creating ? 'creating' : vaultFolder ? 'vaultProjectConsentButton' : existingDir ? 'createInExistingDirectory' : 'createProject', lang)}</button>
         </div>
       </form>
     </div>,

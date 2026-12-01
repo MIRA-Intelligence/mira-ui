@@ -237,12 +237,20 @@ export class ProjectDirectoryExistsError extends Error {
   }
 }
 
+export class VaultConsentRequiredError extends Error {
+  constructor(public readonly projectDir: string, public readonly vault: string) {
+    super(`Project folder is in the vault: ${projectDir}`)
+    this.name = 'VaultConsentRequiredError'
+  }
+}
+
 export async function createRemoteProject(payload: {
   projectId?: string
   displayName?: string
   projectParentDir?: string
   projectDir?: string
   allowExistingDir?: boolean
+  vaultConsent?: boolean
   runMode?: 'manual' | 'auto'
   agentProfile?: AgentProfile
   contractVersion?: ContractVersion
@@ -254,6 +262,7 @@ export async function createRemoteProject(payload: {
   if (payload.projectParentDir) body.project_parent_dir = payload.projectParentDir
   if (payload.projectDir) body.project_dir = payload.projectDir
   if (payload.allowExistingDir === true) body.allow_existing_dir = true
+  if (payload.vaultConsent === true) body.vault_consent = true
   if (payload.runMode) body.run_mode = payload.runMode
   if (payload.agentProfile) body.agent_profile = payload.agentProfile
   if (payload.contractVersion) body.contract_version = payload.contractVersion
@@ -266,10 +275,13 @@ export async function createRemoteProject(payload: {
   })
   if (!resp.ok) {
     const message = await resp.text()
-    let details: { code?: string; project_dir?: string } | null = null
+    let details: { code?: string; project_dir?: string; vault?: string } | null = null
     try { details = JSON.parse(message) } catch { /* Older engines may return plain text. */ }
     if (resp.status === 409 && details?.code === 'project_directory_exists' && typeof details.project_dir === 'string') {
       throw new ProjectDirectoryExistsError(details.project_dir)
+    }
+    if (resp.status === 409 && details?.code === 'vault_consent_required' && typeof details.project_dir === 'string') {
+      throw new VaultConsentRequiredError(details.project_dir, details.vault ?? '')
     }
     throw new Error(message)
   }
@@ -396,6 +408,18 @@ export async function fetchSendLog(sessionId: string, offset = 0): Promise<SendL
   const response = await fetch(`${getApiUrl()}/sessions/${encodeURIComponent(sessionId)}/send-log?offset=${offset}`)
   if (!response.ok) throw new Error(response.status === 404 ? 'unsupported' : 'unavailable')
   return response.json()
+}
+
+export interface VaultProtection {
+  complete: boolean
+  reason: string | null
+}
+
+/** Whether private sessions' commands run in a sandbox without network on the engine host. */
+export async function fetchVaultProtection(): Promise<VaultProtection | null> {
+  const status = await fetchStatus()
+  const value = status?.vault_protection
+  return value && typeof value === 'object' ? value as VaultProtection : null
 }
 
 export async function fetchVault(): Promise<VaultStatus> {

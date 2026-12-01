@@ -50,21 +50,38 @@ describe('VaultSection', () => {
   })
 
   it('adds and removes folders', async () => {
-    fetchMock.mockResolvedValueOnce(json(status))
+    const puts: unknown[] = []
+    const replies = [
+      { ...status, paths: [...status.paths, '/data/notes'] },
+      { ...status, paths: [], roots: [status.roots[0]] },
+    ]
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === `${API}/status`) return json({})
+      if (init?.method === 'PUT') {
+        puts.push(JSON.parse(String(init.body)))
+        return json(replies[puts.length - 1])
+      }
+      return json(status)
+    })
     render(<VaultSection lang="en" />)
     await screen.findByText('/home/u/Documents/patients')
 
-    fetchMock.mockResolvedValueOnce(json({ ...status, paths: [...status.paths, '/data/notes'] }))
     fireEvent.change(screen.getByLabelText(/Absolute folder path/), { target: { value: '/data/notes' } })
     fireEvent.click(screen.getByText('Add'))
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
-    expect(fetchMock.mock.calls[1][0]).toBe(`${API}/vault`)
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ paths: ['~/Documents/patients', '/data/notes'] })
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0]).toEqual({ paths: ['~/Documents/patients', '/data/notes'] })
 
-    fetchMock.mockResolvedValueOnce(json({ ...status, paths: [], roots: [status.roots[0]] }))
     fireEvent.click(screen.getByText('Remove'))
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
-    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({ paths: ['/data/notes'] })
+    await waitFor(() => expect(puts).toHaveLength(2))
+    expect(puts[1]).toEqual({ paths: ['/data/notes'] })
+  })
+
+  it('warns when the engine host has no command sandbox', async () => {
+    fetchMock.mockImplementation(async (url: string) => url === `${API}/status`
+      ? json({ vault_protection: { complete: false, reason: 'Windows has no command sandbox' } })
+      : json(status))
+    render(<VaultSection lang="en" />)
+    expect(await screen.findByText(/Vault protection is incomplete on this platform/)).toBeTruthy()
   })
 
   it('shows why a folder was refused', async () => {
