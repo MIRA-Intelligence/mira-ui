@@ -448,7 +448,7 @@ export async function fetchSandboxAllowlist(): Promise<SandboxAllowlist> {
 }
 
 export async function saveSandboxAllowlist(
-  update: { hosts?: string[]; network?: SandboxNetwork },
+  update: { hosts?: string[]; network?: SandboxNetwork; enabled?: boolean; askOutside?: boolean },
 ): Promise<SandboxAllowlist> {
   const response = await fetch(`${getApiUrl()}/sandbox/allowlist`, {
     method: 'PUT',
