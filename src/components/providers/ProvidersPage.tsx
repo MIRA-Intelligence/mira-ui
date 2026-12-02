@@ -259,12 +259,14 @@ export function ProvidersPage() {
         setRuleForms(rulesToForms(data.model_params ?? []))
         setRuntimeForm(buildRuntimeForm(data))
         const teamServer = useSettingsStore.getState().deploymentMode === 'teamServer'
-        const firstEnabled = Object.entries(data.providers)
+        const visible = Object.entries(data.providers)
           .filter(([name]) => name !== 'auto' && !(teamServer && name === MIRA_AI_PROVIDER))
-          .sort((a, b) => Number(b[1].enabled) - Number(a[1].enabled))[0]
+        // Open on the provider in use (e.g. Mira AI after sign-in), else the first enabled one.
+        const primary = visible.find(([name]) => name === data.runtime.provider)
+        const initial = primary ?? [...visible].sort((a, b) => Number(b[1].enabled) - Number(a[1].enabled))[0]
         setSelected((current) => (keepSelection && current && (current in data.providers || current.startsWith('__'))
           ? current
-          : firstEnabled ? firstEnabled[0] : null))
+          : initial ? initial[0] : null))
       } catch (error) {
         if (loadTokenRef.current !== token) return
         setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
@@ -486,6 +488,13 @@ export function ProvidersPage() {
     setFeedback(null)
     try {
       const result = await fetchProviderModels(name, { refresh: true, apiUrl })
+      if (payload?.providers[name]?.is_account) {
+        // Mira AI lists what the gateway allows the account; reload to show it.
+        reloadingRef.current = true
+        setReloadKey((key) => key + 1)
+        setFeedback({ text: t('providersFetchSuccess', lang, { count: result.models.length }), error: false })
+        return
+      }
       // Show the fetched models in the side panel rather than merging them into
       // the curated list directly; the user picks which ones to add.
       setFetchedModels(result.models)
@@ -655,6 +664,8 @@ export function ProvidersPage() {
   const selectedDraft = selected ? drafts[selected] : undefined
   // Team server: administrators manage this provider; the user only picks models.
   const teamManaged = selectedSettings?.managed_by === 'team'
+  // Mira AI: the gateway decides the models (by plan); nothing to add or remove.
+  const accountManaged = selectedSettings?.is_account === true
   const selectedIsCustom = selected ? isCustomProvider(selected, selectedSettings) : false
   // The engine only knows a custom provider once it is saved.
   const selectedUnsaved = selected ? Boolean(newProviders[selected]) : false
@@ -974,7 +985,7 @@ export function ProvidersPage() {
                 </div>
 
                 {selectedDraft.models.length === 0 ? (
-                  <p className="text-[11px] text-[var(--color-text-muted)] mb-2">{t('providersNoModels', lang)}</p>
+                  <p className="text-[11px] text-[var(--color-text-muted)] mb-2">{t(accountManaged ? 'providersMiraNoModels' : 'providersNoModels', lang)}</p>
                 ) : (
                   <ul className="space-y-1 mb-2">
                     {selectedDraft.models.map((model) => (
@@ -1067,7 +1078,7 @@ export function ProvidersPage() {
                             )}
                           </div>
 
-                          {!teamManaged && (
+                          {!teamManaged && !accountManaged && (
                             <button
                               type="button"
                               onClick={() => removeModel(selected, model)}
@@ -1082,7 +1093,7 @@ export function ProvidersPage() {
                   </ul>
                 )}
 
-                {!teamManaged && (
+                {!teamManaged && !accountManaged && (
                 <div className="flex items-center gap-2">
                   <input
                     value={newModel}

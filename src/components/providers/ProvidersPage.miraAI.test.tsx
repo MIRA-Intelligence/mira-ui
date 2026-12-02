@@ -123,6 +123,17 @@ describe('ProvidersPage: Mira AI', () => {
     expect(vi.mocked(saveProvidersConfig).mock.calls.at(-1)![0].runtime).toMatchObject({ provider: 'mira_ai', model: 'mira_ai/qwen3-max' })
   })
 
+  it('opens on Mira AI when it is the primary provider, with a gateway-owned model list', async () => {
+    engine.signedIn = true
+    await useAccountStore.getState().refresh()
+    vi.mocked(fetchRuntimeConfig).mockResolvedValue(payload('mira_ai', 'mira_ai/deepseek-v3.2'))
+    await openPage()
+    expect(await screen.findByText(t('providersMiraSignedInAs', 'en', { name: 'Ada' }))).toBeInTheDocument()
+    const row = screen.getByText('mira_ai/qwen3-max').closest('li')!
+    expect(within(row).queryByText(t('providersRemove', 'en'))).not.toBeInTheDocument()
+    expect(screen.queryByPlaceholderText(t('providersModelPlaceholder', 'en'))).not.toBeInTheDocument()
+  })
+
   it('reads the config again when the engine switches to Mira AI while open', async () => {
     await openPage()
     vi.mocked(fetchRuntimeConfig).mockResolvedValue(payload('mira_ai', 'mira_ai/deepseek-v3.2'))
