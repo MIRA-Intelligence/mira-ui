@@ -43,6 +43,8 @@ export interface McpServer {
   header_keys: string[]
   tool_timeout: number
   enabled_tools: string[]
+  /** Installed from a bundle into the engine's MCP folder; uninstall deletes its files too. */
+  bundle?: boolean
   status: { state: McpServerState; tools: string[]; error: string }
 }
 
@@ -75,6 +77,32 @@ export type McpServerPatch = {
   /** A null value removes the key. */
   env?: Record<string, string | null>
   headers?: Record<string, string | null>
+}
+
+/** How the engine will install a staged bundle (see mira_engine/mcp_hub/bundle.py). */
+export interface McpBundlePlan {
+  token: string
+  name: string
+  entry: string
+  entry_candidates: string[]
+  python: string
+  requirements: string
+  env: Record<string, string>
+  inputs: { key: string; label: string; required: boolean; secret: boolean }[]
+  tool_timeout: number
+  source: 'manifest' | 'inferred'
+  /** Bundled environment/cache files left out when staging. */
+  skipped_entries: number
+}
+
+export interface McpBundleJob {
+  id: string
+  name: string
+  state: 'running' | 'succeeded' | 'failed'
+  log: string[]
+  error: string
+  test: McpTestResult | null
+  overview: McpOverview | null
 }
 
 function base(): string {
@@ -127,4 +155,24 @@ export function uninstallMcpServer(name: string): Promise<McpOverview> {
 
 export function testMcpServer(name: string): Promise<McpTestResult> {
   return request(`${server(name)}/test`, { method: 'POST' })
+}
+
+/** Stage a bundle: an uploaded ZIP, or a folder/.zip path on the engine's machine. */
+export function inspectMcpBundle(source: File | string): Promise<McpBundlePlan> {
+  if (typeof source === 'string') return request(`${base()}/bundles`, json('POST', { path: source }))
+  const form = new FormData()
+  form.append('file', source)
+  return request(`${base()}/bundles`, { method: 'POST', body: form })
+}
+
+export function discardMcpBundle(token: string): Promise<{ ok: boolean }> {
+  return request(`${base()}/bundles/${encodeURIComponent(token)}`, { method: 'DELETE' })
+}
+
+export function installMcpBundle(token: string, body: { name: string; entry: string; env: Record<string, string> }): Promise<McpBundleJob> {
+  return request(`${base()}/bundles/${encodeURIComponent(token)}/install`, json('POST', body))
+}
+
+export function fetchMcpBundleJob(id: string): Promise<McpBundleJob> {
+  return request(`${base()}/bundles/jobs/${encodeURIComponent(id)}`)
 }

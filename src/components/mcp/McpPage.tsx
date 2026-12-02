@@ -1,15 +1,26 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useUiStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useMcpStore } from '@/stores/mcpStore'
-import type { LocalizedText, McpCatalogEntry, McpServer, McpServerState } from '@/services/mcp'
+import {
+  discardMcpBundle,
+  fetchMcpBundleJob,
+  inspectMcpBundle,
+  installMcpBundle,
+  type LocalizedText,
+  type McpBundleJob,
+  type McpBundlePlan,
+  type McpCatalogEntry,
+  type McpServer,
+  type McpServerState,
+} from '@/services/mcp'
 import { t, type I18nKey } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { FullScreenPage } from '@/components/layout/FullScreenPage'
 
 type Lang = ReturnType<typeof useSettingsStore.getState>['language']
 type Filter = 'all' | 'installed' | 'available'
-type Selection = { kind: 'server'; name: string } | { kind: 'catalog'; id: string } | { kind: 'custom' }
+type Selection = { kind: 'server'; name: string } | { kind: 'catalog'; id: string } | { kind: 'custom' } | { kind: 'bundle' }
 
 /** One tile in the grid: an installed server, a catalog entry that is not installed yet, or both. */
 interface Card {
@@ -72,7 +83,8 @@ function buildCards(servers: McpServer[], catalog: McpCatalogEntry[], lang: Lang
       name: entry && server.name === entry.id ? entry.name : server.name,
       icon: server.icon || entry?.icon || '',
       author: entry?.author ?? '',
-      description: localized(server.description, lang) || [server.command, ...server.args].join(' ') || server.url,
+      description: localized(server.description, lang)
+        || (server.bundle ? t('mcpFromBundle', lang) : [server.command, ...server.args].join(' ') || server.url),
       category: entry?.category ?? 'custom',
       server,
       entry,
@@ -183,6 +195,9 @@ export function McpPage() {
           className={cn(inputClass, 'max-w-xs')}
         />
         <div className="flex-1" />
+        <button type="button" onClick={() => openDialog({ kind: 'bundle' })} disabled={locked} className={secondaryButton}>
+          + {t('mcpAddBundle', lang)}
+        </button>
         <button type="button" onClick={() => openDialog({ kind: 'custom' })} disabled={locked} className={secondaryButton}>
           + {t('mcpAddCustom', lang)}
         </button>
@@ -306,6 +321,9 @@ function McpDialog({
   if (selection.kind === 'catalog') card = cards.find((c) => c.entry?.id === selection.id && !c.server)
   if (selection.kind === 'custom') {
     body = <CustomServerForm lang={lang} locked={locked} onInstalled={(name) => onSelect({ kind: 'server', name })} />
+  } else if (selection.kind === 'bundle') {
+    title = t('mcpAddBundle', lang)
+    body = <BundleInstallForm lang={lang} locked={locked} onInstalled={(name) => onSelect({ kind: 'server', name })} />
   } else if (card?.server) {
     title = card.name
     body = <InstalledServerView card={card} server={card.server} lang={lang} locked={locked} onRemoved={onClose} />
@@ -524,6 +542,7 @@ function InstalledServerView({
       <div className="flex justify-end gap-2 pt-2 border-t border-[var(--color-border)]">
         {confirmRemove ? (
           <>
+            {server.bundle && <p className="mr-auto self-center text-[11px] text-[var(--color-text-muted)]">{t('mcpBundleUninstallHint', lang)}</p>}
             <button type="button" onClick={() => setConfirmRemove(false)} className={secondaryButton}>{t('cancel', lang)}</button>
             <button
               type="button"
@@ -619,6 +638,187 @@ function CustomServerForm({ lang, locked, onInstalled }: { lang: Lang; locked: b
       <div className="flex justify-end">
         <button type="button" disabled={locked || busy || !ready} onClick={() => void submit()} className={primaryButton}>
           {busy ? t('mcpInstalling', lang) : t('mcpInstall', lang)}
+        </button>
+      </div>
+    </>
+  )
+}
+
+/** "KEY=value" lines for the env editor. */
+function envLines(env: Record<string, string>): string {
+  return Object.entries(env).map(([key, value]) => `${key}=${value}`).join('\n')
+}
+
+/** Stage a bundle (upload or engine-side path), review the plan, then follow the install job. */
+function BundleInstallForm({ lang, locked, onInstalled }: { lang: Lang; locked: boolean; onInstalled: (name: string) => void }) {
+  const adoptInstalled = useMcpStore((s) => s.adoptInstalled)
+  const setError = (error: string | null) => useMcpStore.setState({ error })
+  const [file, setFile] = useState<File | null>(null)
+  const [path, setPath] = useState('')
+  const [reading, setReading] = useState(false)
+  const [plan, setPlan] = useState<McpBundlePlan | null>(null)
+  const [name, setName] = useState('')
+  const [entry, setEntry] = useState('')
+  const [env, setEnv] = useState('')
+  const [inputs, setInputs] = useState<Record<string, string>>({})
+  const [job, setJob] = useState<McpBundleJob | null>(null)
+  const logRef = useRef<HTMLPreElement>(null)
+
+  // Follow a running job; it keeps going on the engine if this dialog closes.
+  useEffect(() => {
+    if (!job || job.state !== 'running') return
+    const timer = setTimeout(async () => {
+      try {
+        setJob(await fetchMcpBundleJob(job.id))
+      } catch (err) {
+        setJob({ ...job, state: 'failed', error: err instanceof Error ? err.message : String(err) })
+      }
+    }, 1000)
+    return () => clearTimeout(timer)
+  }, [job])
+
+  useEffect(() => {
+    if (job?.state === 'succeeded' && job.overview) {
+      adoptInstalled(job.overview, job.name, job.test)
+      onInstalled(job.name)
+    }
+    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
+  }, [job, adoptInstalled, onInstalled])
+
+  const read = async () => {
+    setReading(true)
+    setError(null)
+    try {
+      const next = await inspectMcpBundle(file ?? path.trim())
+      setPlan(next)
+      setName(next.name)
+      setEntry(next.entry)
+      setEnv(envLines(next.env))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setReading(false)
+    }
+  }
+
+  const back = () => {
+    if (plan && !job) void discardMcpBundle(plan.token).catch(() => {})
+    setPlan(null)
+    setJob(null)
+    setError(null)
+  }
+
+  const install = async () => {
+    if (!plan) return
+    setError(null)
+    try {
+      setJob(await installMcpBundle(plan.token, { name: name.trim(), entry, env: { ...parsePairs(env, '='), ...inputs } }))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  if (job) {
+    return (
+      <>
+        {job.state === 'running' && <p className="text-xs text-[var(--color-text-muted)]">{t('mcpBundleInstallingHint', lang)}</p>}
+        {job.state === 'failed' && (
+          <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+            <div className="font-medium">{t('mcpBundleFailed', lang)}</div>
+            <div className="break-words">{job.error}</div>
+          </div>
+        )}
+        <pre ref={logRef} aria-label="install log" className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-[var(--color-bg-tertiary)] px-3 py-2 text-[11px] font-mono text-[var(--color-text-secondary)]">
+          {job.log.join('\n') || '…'}
+        </pre>
+        {job.state === 'failed' && (
+          <div className="flex justify-end">
+            <button type="button" onClick={back} className={secondaryButton}>{t('mcpBundleBack', lang)}</button>
+          </div>
+        )}
+      </>
+    )
+  }
+
+  if (!plan) {
+    return (
+      <>
+        <p className="text-xs text-[var(--color-text-muted)]">{t('mcpBundleHint', lang)}</p>
+        <Field label={t('mcpBundleFile', lang)}>
+          <input
+            type="file"
+            accept=".zip,application/zip"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            className="block w-full text-xs text-[var(--color-text-secondary)] file:mr-3 file:rounded-lg file:border file:border-[var(--color-border)] file:bg-transparent file:px-3 file:py-1.5 file:text-xs file:text-[var(--color-text-secondary)]"
+          />
+        </Field>
+        <Field label={t('mcpBundlePath', lang)}>
+          <input value={path} onChange={(e) => setPath(e.target.value)} disabled={!!file} placeholder="~/p2a/TISSUE-mcp.zip" className={inputClass} />
+        </Field>
+        <div className="flex justify-end">
+          <button type="button" disabled={locked || reading || (!file && !path.trim())} onClick={() => void read()} className={primaryButton}>
+            {reading ? t('mcpBundleReading', lang) : t('mcpBundleRead', lang)}
+          </button>
+        </div>
+      </>
+    )
+  }
+
+  const ready = name.trim() && plan.inputs.every((item) => !item.required || inputs[item.key]?.trim())
+  return (
+    <>
+      <p className="text-xs text-[var(--color-text-muted)]">
+        {plan.source === 'manifest' ? t('mcpBundleFromManifest', lang) : t('mcpBundleInferred', lang)}
+      </p>
+      {plan.skipped_entries > 0 && (
+        <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+          {t('mcpBundleSkipped', lang, { count: plan.skipped_entries })}
+        </p>
+      )}
+      {!plan.requirements && (
+        <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">{t('mcpBundleNoRequirements', lang)}</p>
+      )}
+      <Field label={t('mcpName', lang)}>
+        <input value={name} onChange={(e) => setName(e.target.value)} className={inputClass} />
+      </Field>
+      <Field label={t('mcpBundleEntry', lang)}>
+        {plan.entry_candidates.length > 1 ? (
+          <select value={entry} onChange={(e) => setEntry(e.target.value)} className={inputClass}>
+            {plan.entry_candidates.map((candidate) => <option key={candidate} value={candidate}>{candidate}</option>)}
+          </select>
+        ) : (
+          <div className="font-mono text-xs text-[var(--color-text-primary)]">{entry}</div>
+        )}
+      </Field>
+      {plan.entry_candidates.length > 1 && <p className="-mt-2 text-[11px] text-amber-300">{t('mcpBundleEntryChoose', lang)}</p>}
+      <dl className="grid grid-cols-2 gap-2 text-xs">
+        <div>
+          <dt className="text-[var(--color-text-muted)]">{t('mcpBundlePython', lang)}</dt>
+          <dd className="mt-0.5 font-mono text-[var(--color-text-primary)]">{plan.python || t('mcpBundlePythonDefault', lang)}</dd>
+        </div>
+        <div>
+          <dt className="text-[var(--color-text-muted)]">{t('mcpBundleRequirements', lang)}</dt>
+          <dd className="mt-0.5 font-mono break-all text-[var(--color-text-primary)]">{plan.requirements || t('mcpBundleNone', lang)}</dd>
+        </div>
+      </dl>
+      <Field label={t('mcpEnv', lang)}>
+        <textarea value={env} onChange={(e) => setEnv(e.target.value)} rows={2} className={textareaClass} />
+      </Field>
+      {plan.inputs.map((item) => (
+        <Field key={item.key} label={`${item.label}${item.required ? ' *' : ''}`}>
+          <input
+            type={item.secret ? 'password' : 'text'}
+            value={inputs[item.key] ?? ''}
+            onChange={(e) => setInputs((prev) => ({ ...prev, [item.key]: e.target.value }))}
+            className={inputClass}
+          />
+        </Field>
+      ))}
+      <p className="text-[11px] text-[var(--color-text-muted)]">{t('mcpBundleTrust', lang)}</p>
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={back} className={secondaryButton}>{t('mcpBundleBack', lang)}</button>
+        <button type="button" disabled={locked || !ready} onClick={() => void install()} className={primaryButton}>
+          {t('mcpInstall', lang)}
         </button>
       </div>
     </>
