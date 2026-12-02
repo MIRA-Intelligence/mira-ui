@@ -996,6 +996,8 @@ const dict = {
     providersMiraManaged: 'Mira AI uses your Mira account; there is no API key to enter. Usage is paid with credits.',
     providersMiraDisabled: 'Mira accounts are turned off for this engine, so Mira AI is not available.',
     statusOpenProviders: 'Open Model Providers',
+    errorCreditsExhausted: 'Out of Mira AI credits. Redeem a code or check your Mira account, then try again.',
+    errorModelNotAllowed: 'Your Mira AI plan does not include this model. Choose another Mira AI model in Model Providers, or upgrade your plan.',
   },
   zh: {
     diagnosticsTitle: '故障诊断',
@@ -1990,6 +1992,8 @@ const dict = {
     providersMiraManaged: 'Mira AI 通过 Mira 账号使用，无需填写 API Key，用量按积分扣除。',
     providersMiraDisabled: '此引擎已关闭 Mira 账号功能，无法使用 Mira AI。',
     statusOpenProviders: '打开模型供应商',
+    errorCreditsExhausted: 'Mira AI 积分不足。请使用兑换码或查看 Mira 账号后重试。',
+    errorModelNotAllowed: '当前 Mira AI 套餐不包含此模型。请在「模型供应商」中选择其他 Mira AI 模型，或升级套餐。',
   },
 } as const
 
