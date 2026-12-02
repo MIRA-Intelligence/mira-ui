@@ -990,6 +990,8 @@ const dict = {
     accountUsageRequests: 'Requests',
     accountUsageTokens: 'Tokens',
     accountUsageCredits: 'Credits',
+    accountSignIn: 'Sign in',
+    accountOpenSettings: 'Account settings',
   },
   zh: {
     diagnosticsTitle: '故障诊断',
@@ -1978,6 +1980,8 @@ const dict = {
     accountUsageRequests: '请求',
     accountUsageTokens: 'Tokens',
     accountUsageCredits: '积分',
+    accountSignIn: '登录',
+    accountOpenSettings: '账号设置',
   },
 } as const
 
