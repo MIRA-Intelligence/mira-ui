@@ -27,8 +27,12 @@ export function OutboundConfirmDialog() {
   }, [request, secondsLeft, expire])
 
   if (!request) return null
-  // A private turn writing outside its own folder ("writing down").
+  // A private turn writing outside its own folder ("writing down"), or a
+  // command the offline sandbox stopped that would run again outside it.
   const writeDown = request.kind === 'write'
+  const unsandboxed = request.kind === 'unsandboxed'
+  const titleKey = unsandboxed ? 'unsandboxedConfirmTitle' : writeDown ? 'writeDownConfirmTitle' : 'outboundConfirmTitle'
+  const hintKey = unsandboxed ? 'unsandboxedConfirmHint' : writeDown ? 'writeDownConfirmHint' : 'outboundConfirmHint'
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Escape') {
@@ -50,10 +54,10 @@ export function OutboundConfirmDialog() {
       <div className="w-full max-w-[520px] rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] shadow-xl">
         <div className="px-4 py-3 border-b border-[var(--color-border)]">
           <h2 id="outbound-confirm-title" className="text-sm font-semibold text-[var(--color-text-primary)]">
-            🔒 {t(writeDown ? 'writeDownConfirmTitle' : 'outboundConfirmTitle', lang)}
+            🔒 {t(titleKey, lang)}
           </h2>
           <p id="outbound-confirm-hint" className="mt-1 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-            {t(writeDown ? 'writeDownConfirmHint' : 'outboundConfirmHint', lang)}
+            {t(hintKey, lang)}
           </p>
         </div>
 
@@ -93,14 +97,14 @@ export function OutboundConfirmDialog() {
               onClick={() => respond(request.id, false)}
               className="h-7 px-3 rounded-md border border-[var(--color-border)] text-xs text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
             >
-              {t('outboundConfirmDeny', lang)}
+              {t(unsandboxed ? 'unsandboxedConfirmDeny' : 'outboundConfirmDeny', lang)}
             </button>
             <button
               type="button"
               onClick={() => respond(request.id, true)}
               className="h-7 px-3 rounded-md bg-[var(--color-accent)] text-xs font-medium text-white hover:opacity-90"
             >
-              {t('outboundConfirmAllow', lang)}
+              {t(unsandboxed ? 'unsandboxedConfirmAllow' : 'outboundConfirmAllow', lang)}
             </button>
           </div>
         </div>
