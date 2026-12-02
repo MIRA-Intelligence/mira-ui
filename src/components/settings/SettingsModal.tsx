@@ -27,6 +27,8 @@ import {
   teamServerFailureMessage,
 } from '@/services/teamServer'
 import { requestTeamServerLogin, useTeamServerStore } from '@/stores/teamServerStore'
+import { useAccountStore } from '@/stores/accountStore'
+import { AccountPanel } from '@/components/account/AccountPanel'
 
 const LOCAL_API_URL = 'http://127.0.0.1:18790/api'
 const LOCAL_WS_URL = 'ws://127.0.0.1:18790/ws'
@@ -152,6 +154,9 @@ export function SettingsModal() {
   const remoteSshStatus = useRemoteSshStore((s) => s.status)
   const [sshHosts, setSshHosts] = useState<string[]>([])
   const openProviders = useUiStore((s) => s.openProviders)
+  // Mira Account belongs to the connected engine; not offered in Team server mode.
+  const accountPhase = useAccountStore((s) => s.phase)
+  const showAccount = store.deploymentMode !== 'teamServer' && (accountPhase === 'signedIn' || accountPhase === 'signedOut')
   const showEngineWarning = store.engineStatus === 'incompatible' || store.engineStatus === 'unreachable' || store.engineStatus === 'setup_required' || store.localEnginePhase === 'error'
 
   const [draft, setDraft] = useState<SettingsDraft>(() => createDraft(store))
@@ -576,6 +581,12 @@ export function SettingsModal() {
           </button>
         </div>
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+          {showAccount && (
+            <Section title={t('accountTitle', curLang)}>
+              <AccountPanel lang={curLang} />
+            </Section>
+          )}
+
           <Section title={t('connection', curLang)}>
             <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] overflow-hidden">
               <DeploymentModeTabs mode={draft.deploymentMode} onChange={handleSwitchMode} lang={curLang} />
