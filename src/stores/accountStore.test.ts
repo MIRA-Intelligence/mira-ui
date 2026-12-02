@@ -153,7 +153,13 @@ describe('accountStore', () => {
     expect(refreshEngineStatus).not.toHaveBeenCalled()
 
     useSettingsStore.setState({ engineStatus: 'compatible' })
+    engine.signedIn = false
+    expect(await useAccountStore.getState().useMiraAI()).toBe(false)
+    expect(useAccountStore.getState().actionError).toBe('Sign in to Mira first.')
+    expect(useAccountStore.getState().error).toBeNull()
+    engine.signedIn = true
     expect(await useAccountStore.getState().useMiraAI()).toBe(true)
+    expect(useAccountStore.getState().actionError).toBeNull()
     expect(useSettingsStore.getState().runtimeConfig?.runtime.model).toBe('mira_ai/deepseek-v3.2')
     expect(useAccountStore.getState().switchOffer).toBe(false)
   })

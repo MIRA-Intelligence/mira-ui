@@ -52,8 +52,11 @@ export type AccountRedeemOutcome =
 interface AccountState {
   phase: AccountPhase
   account: EngineAccount | null
-  // Last failed refresh or action, for display.
+  // Why the last refresh failed (engine unreachable) or the engine's own
+  // account error (cloud unreachable).
   error: string | null
+  // Why the last sign-out or switch to Mira AI failed.
+  actionError: string | null
   // Wall-clock ms of the last successful refresh (0 = never).
   refreshedAt: number
   login: AccountLoginFlow | null
@@ -85,6 +88,7 @@ const initial = {
   phase: 'unknown' as AccountPhase,
   account: null,
   error: null,
+  actionError: null,
   refreshedAt: 0,
   login: null,
   switchOffer: false,
@@ -254,7 +258,7 @@ export const useAccountStore = create<AccountState>((set, get) => {
       stopPolling()
       const token = generation
       set({
-        error: null,
+        actionError: null,
         login: { flow_id: null, user_code: null, verification_uri_complete: null, expires_at: null, interval: SLOW_DOWN_STEP_SECONDS, status: 'starting', error: null },
       })
       try {
@@ -300,9 +304,9 @@ export const useAccountStore = create<AccountState>((set, get) => {
         stopPolling()
         adopt(account)
         // An explicit sign-out does not bring the first-run dialog back.
-        set({ login: null, switchOffer: false, onboardingDismissed: true })
+        set({ login: null, switchOffer: false, onboardingDismissed: true, actionError: null })
       } catch (err) {
-        set({ error: message(err) })
+        set({ actionError: message(err) })
         return false
       }
       // Mira AI is no longer configured: let the engine say so.
@@ -332,9 +336,9 @@ export const useAccountStore = create<AccountState>((set, get) => {
       try {
         const payload = await useMiraAIProvider(model)
         useSettingsStore.getState().setRuntimeConfig(payload)
-        set({ switchOffer: false, error: null })
+        set({ switchOffer: false, actionError: null })
       } catch (err) {
-        set({ error: message(err) })
+        set({ actionError: message(err) })
         return false
       }
       if (useSettingsStore.getState().engineStatus !== 'compatible') await refreshEngineStatus().catch(() => {})

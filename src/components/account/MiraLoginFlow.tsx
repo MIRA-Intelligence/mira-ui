@@ -45,7 +45,7 @@ export function MiraLoginFlow({
   const cancelLogin = useAccountStore((s) => s.cancelLogin)
   const reopenBrowser = useAccountStore((s) => s.reopenBrowser)
   const dismissSwitchOffer = useAccountStore((s) => s.dismissSwitchOffer)
-  const actionError = useAccountStore((s) => s.error)
+  const actionError = useAccountStore((s) => s.actionError)
   const [switching, setSwitching] = useState(false)
   const waiting = login?.status === 'pending' || login?.status === 'slow_down'
   const secondsLeft = useSecondsLeft(waiting ? login.expires_at : null)

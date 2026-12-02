@@ -15,7 +15,7 @@ export function MiraSwitchPrompt() {
   const phase = useAccountStore((s) => s.phase)
   const dialog = useAccountStore((s) => s.dialog)
   const recommended = useAccountStore((s) => s.account?.me?.recommended_model ?? null)
-  const error = useAccountStore((s) => s.error)
+  const error = useAccountStore((s) => s.actionError)
   const dismiss = useAccountStore((s) => s.dismissSwitchOffer)
   const [busy, setBusy] = useState(false)
 

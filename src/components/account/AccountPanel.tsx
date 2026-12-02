@@ -39,7 +39,7 @@ export function AccountPanel({ lang }: { lang: Language }) {
     setSigningOut(true)
     setSignOutError(null)
     try {
-      if (!(await useAccountStore.getState().logout())) setSignOutError(useAccountStore.getState().error)
+      if (!(await useAccountStore.getState().logout())) setSignOutError(useAccountStore.getState().actionError)
     } finally {
       setSigningOut(false)
     }
