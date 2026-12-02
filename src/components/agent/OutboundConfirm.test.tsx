@@ -53,6 +53,19 @@ describe('outbound confirmation', () => {
     expect(screen.getByText('/shared/summary.md')).toBeInTheDocument()
   })
 
+  it('asks whether to run a command outside the sandbox', () => {
+    const respond = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    render(<OutboundConfirmDialog />)
+    act(() => useAgentStore.getState().handleWsMessage({
+      ...request, confirmation_id: 'u1', tool: 'exec', kind: 'unsandboxed', target: 'outside the sandbox',
+      summary: 'curl https://pypi.org\n--- output in the sandbox ---\nCould not resolve host',
+    }))
+    expect(screen.getByText(/Run this command outside the sandbox/)).toBeInTheDocument()
+    expect(screen.getByText(/Could not resolve host/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Give up' }))
+    expect(respond).toHaveBeenCalledWith(expect.objectContaining({ confirmation_id: 'u1', decision: 'deny' }))
+  })
+
   it('queues the engine request and shows what would be sent', () => {
     render(<OutboundConfirmDialog />)
     expect(screen.queryByRole('alertdialog')).toBeNull()
