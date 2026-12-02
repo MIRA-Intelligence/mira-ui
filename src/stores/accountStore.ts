@@ -341,7 +341,8 @@ export const useAccountStore = create<AccountState>((set, get) => {
       return true
     },
 
-    openDialog: (dialog) => set({ dialog }),
+    // A finished sign-in (e.g. from Settings) is not shown again.
+    openDialog: (dialog) => set((state) => ({ dialog, login: state.login?.status === 'authorized' ? null : state.login })),
     openSignIn: () => {
       set({ dialog: 'signIn' })
       void get().startLogin()

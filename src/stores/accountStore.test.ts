@@ -219,6 +219,14 @@ describe('accountStore', () => {
     useAccountStore.getState().closeDialog()
     expect(useAccountStore.getState().onboardingDismissed).toBe(true)
   })
+
+  it('does not show a sign-in finished elsewhere when the dialog opens', async () => {
+    await useAccountStore.getState().startLogin()
+    await advance(5)
+    expect(useAccountStore.getState().login?.status).toBe('authorized')
+    useAccountStore.getState().openDialog('onboarding')
+    expect(useAccountStore.getState().login).toBeNull()
+  })
 })
 
 describe('usesMiraAI', () => {

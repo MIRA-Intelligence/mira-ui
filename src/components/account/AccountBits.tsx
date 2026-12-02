@@ -68,7 +68,7 @@ export function PlanBadge({ plan, lang, withPeriod = false }: { plan: AccountPla
 // "1,234.56 credits", red while the balance is negative.
 export function CreditsAmount({ units, lang, className }: { units: number; lang: Language; className?: string }) {
   return (
-    <span className={cn('tabular-nums', units < 0 && 'text-red-400', className)} title={`${units.toLocaleString('en-US')} units`}>
+    <span className={cn('tabular-nums', units < 0 && 'text-red-400', className)}>
       {t('accountCreditsValue', lang, { amount: formatCredits(units) })}
     </span>
   )
