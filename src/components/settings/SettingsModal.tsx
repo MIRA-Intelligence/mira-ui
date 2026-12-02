@@ -14,6 +14,7 @@ import { useProjectStore } from '@/stores/projectStore'
 import { useUiStore } from '@/stores/uiStore'
 import { EngineLifecycleControls } from './EngineLifecycleControls'
 import { VaultSection } from './VaultSection'
+import { SandboxNetworkSection } from './SandboxNetworkSection'
 import { PrivateMemorySection } from './PrivateMemorySection'
 import { exportDiagnostics, recordDiagnostic } from '@/services/diagnostics'
 import { isUnencryptedRemoteEndpoint, sshTunnelSuggestion } from '@/lib/connectionSecurity'
@@ -890,6 +891,8 @@ export function SettingsModal() {
           <VaultSection lang={curLang} />
 
           <PrivateMemorySection lang={curLang} />
+
+          <SandboxNetworkSection lang={curLang} />
 
           <AppUpdatesSection
             lang={curLang}
