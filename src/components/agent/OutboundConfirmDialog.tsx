@@ -32,7 +32,10 @@ export function OutboundConfirmDialog() {
   const writeDown = request.kind === 'write'
   const unsandboxed = request.kind === 'unsandboxed'
   const titleKey = unsandboxed ? 'unsandboxedConfirmTitle' : writeDown ? 'writeDownConfirmTitle' : 'outboundConfirmTitle'
-  const hintKey = unsandboxed ? 'unsandboxedConfirmHint' : writeDown ? 'writeDownConfirmHint' : 'outboundConfirmHint'
+  // A remote MCP server is named by its URL: a third party on the internet.
+  const remoteMcp = request.kind === 'mcp' && /^https?:\/\//i.test(request.target)
+  const hintKey = unsandboxed ? 'unsandboxedConfirmHint' : writeDown ? 'writeDownConfirmHint'
+    : remoteMcp ? 'outboundConfirmRemoteMcpHint' : 'outboundConfirmHint'
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Escape') {
