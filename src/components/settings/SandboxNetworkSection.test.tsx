@@ -45,7 +45,7 @@ describe('SandboxNetworkSection', () => {
     expect(screen.getByText('api.openai.com')).toBeTruthy()
     expect(screen.getByRole('radio', { name: 'Allowlist only' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.queryByText(/applies only when the sandbox network/)).toBeNull()
-    expect(screen.queryByText(/No command sandbox is on/)).toBeNull()
+    expect(screen.queryByText(/command sandbox is off/)).toBeNull()
   })
 
   it('adds and removes hosts and switches the network', async () => {
@@ -81,10 +81,65 @@ describe('SandboxNetworkSection', () => {
     const full = await screen.findByRole('radio', { name: 'Full network' })
     expect((full as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText(/set by your administrator/)).toBeTruthy()
-    expect(screen.getByText(/No command sandbox is on/)).toBeTruthy()
+    expect(screen.getByText(/command sandbox is off/)).toBeTruthy()
     fireEvent.change(screen.getByLabelText(/Host name/), { target: { value: 'x.org/path' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     expect((await screen.findByRole('alert')).textContent).toMatch(/give a host name/)
+  })
+
+  it('switches the command sandbox and the ask-outside option', async () => {
+    const puts: unknown[] = []
+    let current: SandboxAllowlist = {
+      ...status, sandbox: null, enabled: false, backend: 'seatbelt', available: true, reason: null,
+      locked_by_policy: false, ask_outside: true,
+    }
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body))
+        puts.push(body)
+        if ('enabled' in body) current = { ...current, enabled: body.enabled, sandbox: body.enabled ? 'seatbelt' : null }
+        if ('askOutside' in body) current = { ...current, ask_outside: body.askOutside }
+      }
+      return json(current)
+    })
+    render(<SandboxNetworkSection lang="en" />)
+    const sandbox = await screen.findByRole('switch', { name: 'Command sandbox' })
+    expect(sandbox.getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByText(/in a sandbox \(seatbelt\)/)).toBeTruthy()
+    expect(screen.getByText(/command sandbox is off/)).toBeTruthy()
+    expect(screen.queryByRole('switch', { name: /run it outside the sandbox/ })).toBeNull()
+
+    fireEvent.click(sandbox)
+    await waitFor(() => expect(sandbox.getAttribute('aria-checked')).toBe('true'))
+    expect(screen.queryByText(/command sandbox is off/)).toBeNull()
+    const ask = screen.getByRole('switch', { name: /run it outside the sandbox/ })
+    expect(ask.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(ask)
+    await waitFor(() => expect(ask.getAttribute('aria-checked')).toBe('false'))
+    expect(puts).toEqual([{ enabled: true }, { askOutside: false }])
+  })
+
+  it('cannot switch a sandbox that is unavailable or set by the administrator', async () => {
+    fetchMock.mockResolvedValueOnce(json({
+      ...status, sandbox: null, enabled: false, backend: 'bwrap', available: false,
+      reason: 'bwrap (bubblewrap) is not installed', locked_by_policy: false, ask_outside: true,
+    }))
+    const { unmount } = render(<SandboxNetworkSection lang="zh" />)
+    const sandbox = await screen.findByRole('switch', { name: '命令沙箱' })
+    expect((sandbox as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText('这台电脑上不可用：bwrap (bubblewrap) is not installed')).toBeTruthy()
+    unmount()
+
+    fetchMock.mockResolvedValueOnce(json({
+      ...status, enabled: true, backend: 'bwrap', available: true, reason: null, locked_by_policy: true, ask_outside: true,
+    }))
+    render(<SandboxNetworkSection lang="en" />)
+    const locked = await screen.findByRole('switch', { name: 'Command sandbox' })
+    expect((locked as HTMLButtonElement).disabled).toBe(true)
+    expect(locked.getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByText('Set by your administrator.')).toBeTruthy()
+    // A sandbox the policy requires is never left, so there is nothing to ask.
+    expect(screen.queryByRole('switch', { name: /run it outside the sandbox/ })).toBeNull()
   })
 
   it('renders nothing on an engine without the endpoint', async () => {

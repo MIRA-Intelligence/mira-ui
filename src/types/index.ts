@@ -647,6 +647,16 @@ export interface SandboxAllowlist {
   /** What the host policy leaves to the user; empty when the policy cannot be read. */
   network_choices: SandboxNetwork[]
   sandbox: string | null
+  /** The command sandbox switch for normal chats (missing on older engines). */
+  enabled?: boolean
+  /** The backend the switch uses: seatbelt (macOS) or bwrap (Linux); null where there is none. */
+  backend?: string | null
+  available?: boolean
+  reason?: string | null
+  /** The host policy sets the sandbox, so the switch is fixed. */
+  locked_by_policy?: boolean
+  /** Ask whether to run a command the sandbox stopped outside it. */
+  ask_outside?: boolean
 }
 
 export interface SendLogPage {
