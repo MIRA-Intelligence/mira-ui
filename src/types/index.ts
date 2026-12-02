@@ -564,7 +564,7 @@ export interface WsResponse {
   // outbound_confirm_request: what a private session wants to send off the computer.
   confirmation_id?: string
   tool?: string
-  kind?: 'network' | 'message' | 'mcp' | 'install' | 'write'
+  kind?: 'network' | 'message' | 'mcp' | 'install' | 'write' | 'unsandboxed'
   target?: string
   summary?: string
   attachments?: string[]
