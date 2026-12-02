@@ -1,0 +1,367 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('@/services/mcp', () => ({
+  fetchMcpOverview: vi.fn(),
+  installMcpFromCatalog: vi.fn(),
+  installCustomMcp: vi.fn(),
+  updateMcpServer: vi.fn(),
+  uninstallMcpServer: vi.fn(),
+  testMcpServer: vi.fn(),
+  inspectMcpBundle: vi.fn(),
+  installMcpBundle: vi.fn(),
+  fetchMcpBundleJob: vi.fn(),
+  discardMcpBundle: vi.fn(),
+}))
+
+import { McpPage } from './McpPage'
+import {
+  discardMcpBundle,
+  fetchMcpBundleJob,
+  inspectMcpBundle,
+  installMcpBundle,
+  type McpBundleJob,
+  type McpBundlePlan,
+  fetchMcpOverview,
+  installCustomMcp,
+  installMcpFromCatalog,
+  testMcpServer,
+  uninstallMcpServer,
+  updateMcpServer,
+  type McpCatalogEntry,
+  type McpOverview,
+  type McpServer,
+} from '@/services/mcp'
+import { useMcpStore } from '@/stores/mcpStore'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { useUiStore } from '@/stores/uiStore'
+
+const initialMcp = useMcpStore.getState()
+const initialUi = useUiStore.getState()
+const initialSettings = useSettingsStore.getState()
+
+function entry(over: Partial<McpCatalogEntry> = {}): McpCatalogEntry {
+  return {
+    id: 'arxiv',
+    name: 'arXiv',
+    author: 'blazickjp',
+    category: 'research',
+    icon: '📄',
+    homepage: 'https://github.com/blazickjp/arxiv-mcp-server',
+    description: { en: 'Search arXiv papers.', zh: '检索 arXiv 论文。' },
+    transport: 'stdio',
+    requires: ['uvx'],
+    missing: [],
+    inputs: [],
+    ...over,
+  }
+}
+
+function server(over: Partial<McpServer> = {}): McpServer {
+  return {
+    name: 'time',
+    catalog_id: 'time',
+    icon: '🕒',
+    description: { en: 'Current time.', zh: '当前时间。' },
+    homepage: '',
+    enabled: true,
+    transport: 'stdio',
+    command: 'uvx',
+    args: ['mcp-server-time'],
+    url: '',
+    env_keys: [],
+    header_keys: [],
+    tool_timeout: 30,
+    enabled_tools: ['*'],
+    status: { state: 'idle', tools: [], error: '' },
+    ...over,
+  }
+}
+
+function overview(over: Partial<McpOverview> = {}): McpOverview {
+  return {
+    servers: [server()],
+    catalog: [
+      entry(),
+      entry({ id: 'time', name: 'Time', category: 'utility', icon: '🕒' }),
+      entry({
+        id: 'github', name: 'GitHub', author: 'GitHub', category: 'developer', icon: '🐙', transport: 'http', requires: [],
+        inputs: [{ key: 'GITHUB_TOKEN', label: { en: 'GitHub token', zh: 'GitHub 令牌' }, required: true, secret: true }],
+      }),
+      entry({ id: 'memory', name: 'Memory', category: 'knowledge', requires: ['npx'], missing: ['npx'] }),
+    ],
+    locked: false,
+    ...over,
+  }
+}
+
+describe('McpPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useMcpStore.setState(initialMcp, true)
+    useUiStore.setState({ ...initialUi, mcpOpen: true }, true)
+    useSettingsStore.setState({ ...initialSettings, language: 'en' }, true)
+    vi.mocked(fetchMcpOverview).mockResolvedValue(overview())
+  })
+
+  it('shows installed and installable servers as a grid of cards', async () => {
+    render(<McpPage />)
+    expect(await screen.findByRole('button', { name: 'arXiv' })).toBeInTheDocument()
+    // The installed catalog entry appears once, as installed, not again as installable.
+    const time = screen.getByRole('button', { name: 'Time' })
+    expect(within(time).getByText('Ready')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Time' })).toHaveLength(1)
+    expect(within(screen.getByRole('button', { name: 'Memory' })).getByText('Needs npx')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: /Installed/ }))
+    expect(screen.queryByRole('button', { name: 'arXiv' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Time' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: /All/ }))
+    fireEvent.change(screen.getByLabelText('Search MCP servers'), { target: { value: 'github' } })
+    expect(screen.getByRole('button', { name: 'GitHub' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'arXiv' })).not.toBeInTheDocument()
+  })
+
+  it('installs a catalog entry once its required inputs are filled', async () => {
+    vi.mocked(installMcpFromCatalog).mockResolvedValue(
+      overview({ servers: [server(), server({ name: 'github', catalog_id: 'github', icon: '🐙', transport: 'streamableHttp', header_keys: ['Authorization'] })] }),
+    )
+    render(<McpPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'GitHub' }))
+    const dialog = screen.getByRole('dialog', { name: 'GitHub' })
+    const install = within(dialog).getByRole('button', { name: 'Install' })
+    expect(install).toBeDisabled()
+    fireEvent.change(within(dialog).getByLabelText('GitHub token *'), { target: { value: 'tok' } })
+    fireEvent.click(install)
+
+    await waitFor(() => expect(installMcpFromCatalog).toHaveBeenCalledWith('github', { GITHUB_TOKEN: 'tok' }))
+    // The dialog switches to the installed server.
+    expect(await within(screen.getByRole('dialog', { name: 'GitHub' })).findByText('Authorization')).toBeInTheDocument()
+  })
+
+  it('tests, disables and uninstalls an installed server', async () => {
+    vi.mocked(testMcpServer).mockResolvedValue({ ok: true, tools: [{ name: 'get_current_time', description: 'Now' }], error: '' })
+    vi.mocked(updateMcpServer).mockResolvedValue(
+      overview({ servers: [server({ enabled: false, status: { state: 'disabled', tools: [], error: '' } })] }),
+    )
+    vi.mocked(uninstallMcpServer).mockResolvedValue(overview({ servers: [] }))
+    render(<McpPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Time' }))
+    const dialog = screen.getByRole('dialog', { name: 'Time' })
+    expect(within(dialog).getByText('uvx mcp-server-time')).toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Test connection' }))
+    expect(await within(dialog).findByText('Connected · 1 tools')).toBeInTheDocument()
+    expect(within(dialog).getByText('get_current_time')).toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('switch'))
+    await waitFor(() => expect(updateMcpServer).toHaveBeenCalledWith('time', { enabled: false }))
+    expect(await within(dialog).findByText('Disabled')).toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Uninstall' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm uninstall' }))
+    await waitFor(() => expect(uninstallMcpServer).toHaveBeenCalledWith('time'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('shows a failed test and a failed connection', async () => {
+    vi.mocked(fetchMcpOverview).mockResolvedValue(
+      overview({ servers: [server({ status: { state: 'failed', tools: [], error: 'FileNotFoundError: uvx' } })] }),
+    )
+    vi.mocked(testMcpServer).mockResolvedValue({ ok: false, tools: [], error: 'no answer within 120s' })
+    render(<McpPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Time' }))
+    const dialog = screen.getByRole('dialog', { name: 'Time' })
+    expect(within(dialog).getByText('FileNotFoundError: uvx')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Test connection' }))
+    expect(await within(dialog).findByText('no answer within 120s')).toBeInTheDocument()
+  })
+
+  it('adds a custom stdio server', async () => {
+    vi.mocked(installCustomMcp).mockResolvedValue(
+      overview({ servers: [server(), server({ name: 'paper', catalog_id: '', icon: '', description: null, command: 'python', args: ['-m', 'paper_mcp'], env_keys: ['KEY'] })] }),
+    )
+    render(<McpPage />)
+    await screen.findByRole('button', { name: 'arXiv' })
+    fireEvent.click(screen.getByRole('button', { name: '+ Add custom' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'paper' } })
+    fireEvent.change(within(dialog).getByLabelText('Command'), { target: { value: 'python' } })
+    fireEvent.change(within(dialog).getByLabelText('Arguments (one per line)'), { target: { value: '-m\npaper_mcp\n' } })
+    fireEvent.change(within(dialog).getByLabelText('Environment (KEY=value per line)'), { target: { value: 'KEY=a=b' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Install' }))
+    await waitFor(() => expect(installCustomMcp).toHaveBeenCalledWith('paper', {
+      command: 'python',
+      args: ['-m', 'paper_mcp'],
+      env: { KEY: 'a=b' },
+    }))
+    expect(await screen.findByRole('dialog', { name: 'paper' })).toBeInTheDocument()
+  })
+
+  it('disables changes when the host policy locks MCP', async () => {
+    vi.mocked(fetchMcpOverview).mockResolvedValue(overview({ locked: true }))
+    render(<McpPage />)
+    expect(await screen.findByText(/turned off by your administrator/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '+ Add custom' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'arXiv' }))
+    expect(within(screen.getByRole('dialog', { name: 'arXiv' })).getByRole('button', { name: 'Install' })).toBeDisabled()
+  })
+
+  it('shows a loading state instead of empty counts until the overview arrives', async () => {
+    let resolve: (value: McpOverview) => void = () => {}
+    vi.mocked(fetchMcpOverview).mockReturnValue(new Promise((r) => { resolve = r }))
+    render(<McpPage />)
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'All' })).toHaveTextContent(/^All$/)
+    expect(screen.queryByText('No MCP servers match.')).not.toBeInTheDocument()
+
+    resolve(overview())
+    expect(await screen.findByRole('button', { name: 'arXiv' })).toBeInTheDocument()
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
+  })
+
+  it('shows an install error inside the open dialog, not behind it', async () => {
+    vi.mocked(installCustomMcp).mockRejectedValue(new Error("an MCP server named 'time' is already installed"))
+    render(<McpPage />)
+    await screen.findByRole('button', { name: 'arXiv' })
+    fireEvent.click(screen.getByRole('button', { name: '+ Add custom' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'time' } })
+    fireEvent.change(within(dialog).getByLabelText('Command'), { target: { value: 'python' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Install' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('already installed')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+
+    // Closing the dialog and opening another starts clean.
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Cancel' })[0])
+    fireEvent.click(screen.getByRole('button', { name: 'arXiv' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  describe('bundle install', () => {
+    const plan = (over: Partial<McpBundlePlan> = {}): McpBundlePlan => ({
+      token: 'abcdef0123456789',
+      name: 'tissue',
+      entry: 'src/TISSUE_mcp.py',
+      entry_candidates: ['src/TISSUE_mcp.py', 'src/helper.py'],
+      python: '3.11',
+      requirements: 'src/requirements.txt',
+      env: { PYTHONPATH: 'src:repo/TISSUE' },
+      inputs: [],
+      tool_timeout: 600,
+      source: 'inferred',
+      skipped_entries: 3,
+      ...over,
+    })
+    const job = (over: Partial<McpBundleJob> = {}): McpBundleJob => ({
+      id: 'job1', name: 'paper', state: 'running', log: ['$ uv venv .venv'], error: '', test: null, overview: null, ...over,
+    })
+
+    beforeEach(() => {
+      vi.mocked(discardMcpBundle).mockResolvedValue({ ok: true })
+    })
+
+    async function openBundleDialog() {
+      render(<McpPage />)
+      await screen.findByRole('button', { name: 'arXiv' })
+      fireEvent.click(screen.getByRole('button', { name: '+ Install bundle' }))
+      return screen.getByRole('dialog', { name: 'Install bundle' })
+    }
+
+    it('uploads a ZIP, lets the user pick the entry, installs and opens the new server', async () => {
+      vi.mocked(inspectMcpBundle).mockResolvedValue(plan())
+      vi.mocked(installMcpBundle).mockResolvedValue(job())
+      const installed = server({
+        name: 'paper', catalog_id: '', icon: '', description: null, bundle: true,
+        command: '/home/.mira/mcp/paper/.venv/bin/python', args: ['/home/.mira/mcp/paper/src/helper.py'],
+      })
+      vi.mocked(fetchMcpBundleJob).mockResolvedValue(job({
+        state: 'succeeded',
+        overview: overview({ servers: [server(), installed] }),
+        test: { ok: true, tools: [{ name: 'predict', description: 'Predict genes' }], error: '' },
+      }))
+      const dialog = await openBundleDialog()
+      const read = within(dialog).getByRole('button', { name: 'Read bundle' })
+      expect(read).toBeDisabled()
+      const zip = new File(['zip'], 'TISSUE-mcp.zip', { type: 'application/zip' })
+      fireEvent.change(within(dialog).getByLabelText('ZIP file'), { target: { files: [zip] } })
+      fireEvent.click(read)
+
+      expect(await within(dialog).findByText(/Left out 3 bundled environment/)).toBeInTheDocument()
+      expect(within(dialog).queryByText(/No requirements.txt/)).not.toBeInTheDocument()
+      expect(inspectMcpBundle).toHaveBeenCalledWith(zip)
+      expect(within(dialog).getByText(/Worked out from the files/)).toBeInTheDocument()
+      expect(within(dialog).getByText('3.11')).toBeInTheDocument()
+      expect(within(dialog).getByLabelText('Environment (KEY=value per line)')).toHaveValue('PYTHONPATH=src:repo/TISSUE')
+      fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'paper' } })
+      fireEvent.change(within(dialog).getByLabelText('Entry point'), { target: { value: 'src/helper.py' } })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Install' }))
+
+      await waitFor(() => expect(installMcpBundle).toHaveBeenCalledWith('abcdef0123456789', {
+        name: 'paper', entry: 'src/helper.py', env: { PYTHONPATH: 'src:repo/TISSUE' },
+      }))
+      expect(await within(dialog).findByText(/Creating the Python environment/)).toBeInTheDocument()
+      // The finished job switches the dialog to the installed server, with its tools listed.
+      const serverDialog = await screen.findByRole('dialog', { name: 'paper' }, { timeout: 3000 })
+      expect(within(serverDialog).getByText('predict')).toBeInTheDocument()
+      expect(within(serverDialog).getByText('Connected · 1 tools')).toBeInTheDocument()
+      fireEvent.click(within(serverDialog).getByRole('button', { name: 'Uninstall' }))
+      expect(within(serverDialog).getByText(/also deletes its files/)).toBeInTheDocument()
+    })
+
+    it('reads an engine-side path and requires declared inputs', async () => {
+      vi.mocked(inspectMcpBundle).mockResolvedValue(plan({
+        entry_candidates: ['src/TISSUE_mcp.py'], source: 'manifest', skipped_entries: 0, python: '', requirements: '',
+        inputs: [{ key: 'API_KEY', label: 'API key', required: true, secret: true }],
+      }))
+      const dialog = await openBundleDialog()
+      fireEvent.change(within(dialog).getByLabelText('Or a folder or .zip path on the engine machine'), { target: { value: ' ~/b ' } })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Read bundle' }))
+      expect(await within(dialog).findByText(/mira-mcp.json/)).toBeInTheDocument()
+      expect(inspectMcpBundle).toHaveBeenCalledWith('~/b')
+      expect(within(dialog).getByText('uv default')).toBeInTheDocument()
+      expect(within(dialog).getByText(/No requirements.txt found/)).toBeInTheDocument()
+      expect(within(dialog).queryByText(/Left out/)).not.toBeInTheDocument()
+      expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument()
+      const install = within(dialog).getByRole('button', { name: 'Install' })
+      expect(install).toBeDisabled()
+      fireEvent.change(within(dialog).getByLabelText('API key *'), { target: { value: 'k' } })
+      expect(install).toBeEnabled()
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }))
+      expect(discardMcpBundle).toHaveBeenCalledWith('abcdef0123456789')
+      expect(within(dialog).getByRole('button', { name: 'Read bundle' })).toBeInTheDocument()
+    })
+
+    it('shows a failed install with its log', async () => {
+      vi.mocked(inspectMcpBundle).mockResolvedValue(plan())
+      vi.mocked(installMcpBundle).mockResolvedValue(job())
+      vi.mocked(fetchMcpBundleJob).mockResolvedValue(job({
+        state: 'failed', error: "'uv pip' failed (exit 1): No matching distribution", log: ['$ uv pip install', 'No matching distribution'],
+      }))
+      const dialog = await openBundleDialog()
+      fireEvent.change(within(dialog).getByLabelText('Or a folder or .zip path on the engine machine'), { target: { value: '/x' } })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Read bundle' }))
+      fireEvent.click(await within(dialog).findByRole('button', { name: 'Install' }))
+      expect(await within(dialog).findByText('Install failed', {}, { timeout: 3000 })).toBeInTheDocument()
+      expect(within(dialog).getByLabelText('install log')).toHaveTextContent('No matching distribution')
+      expect(within(dialog).getAllByRole('alert')).toHaveLength(1)
+    })
+
+    it('shows a rejected bundle inside the dialog', async () => {
+      vi.mocked(inspectMcpBundle).mockRejectedValue(new Error('no MCP server entry point found'))
+      const dialog = await openBundleDialog()
+      fireEvent.change(within(dialog).getByLabelText('Or a folder or .zip path on the engine machine'), { target: { value: '/x' } })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Read bundle' }))
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent('no MCP server entry point found')
+    })
+  })
+
+  it('surfaces load errors', async () => {
+    vi.mocked(fetchMcpOverview).mockRejectedValue(new Error('MCP servers are not supported by this engine version.'))
+    render(<McpPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('not supported by this engine version')
+  })
+})

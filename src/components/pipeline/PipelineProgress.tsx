@@ -73,6 +73,7 @@ export function PipelineProgress() {
   const openSettings = useSettingsStore((s) => s.openSettings)
   const openSkillsPlugins = useUiStore((s) => s.openSkillsPlugins)
   const openProviders = useUiStore((s) => s.openProviders)
+  const openMcp = useUiStore((s) => s.openMcp)
   const openKnowledge = useUiStore((s) => s.openKnowledge)
   const task = tasks.find((t) => t.id === selectedTaskId)
   const hasRunningExperiment = !!task?.experiments.some((e) => e.status === 'running')
@@ -154,6 +155,19 @@ export function PipelineProgress() {
           <rect x="14" y="3" width="7" height="7" rx="1" />
           <rect x="3" y="14" width="7" height="7" rx="1" />
           <rect x="14" y="14" width="7" height="7" rx="1" />
+        </svg>
+      </button>
+      <button
+        onClick={openMcp}
+        className="p-1.5 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] transition-colors"
+        aria-label={t('mcpTitle', lang)}
+        title={t('mcpTitle', lang)}
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M9 2v6" />
+          <path d="M15 2v6" />
+          <path d="M6 8h12v4a6 6 0 0 1-12 0z" />
+          <path d="M12 18v4" />
         </svg>
       </button>
       <button

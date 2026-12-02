@@ -1,0 +1,101 @@
+import { create } from 'zustand'
+
+import {
+  fetchMcpOverview,
+  installCustomMcp,
+  installMcpFromCatalog,
+  testMcpServer,
+  uninstallMcpServer,
+  updateMcpServer,
+  type McpCatalogEntry,
+  type McpCustomServer,
+  type McpOverview,
+  type McpServer,
+  type McpServerPatch,
+  type McpTestResult,
+} from '@/services/mcp'
+
+function message(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+interface McpState {
+  servers: McpServer[]
+  catalog: McpCatalogEntry[]
+  locked: boolean
+  loaded: boolean
+  error: string | null
+  /** Server or catalog id with a request in flight. */
+  busy: string | null
+  tests: Record<string, McpTestResult | 'running'>
+  clearError: () => void
+  load: () => Promise<void>
+  install: (catalogId: string, inputs: Record<string, string>) => Promise<boolean>
+  installCustom: (name: string, config: McpCustomServer) => Promise<boolean>
+  update: (name: string, patch: McpServerPatch) => Promise<boolean>
+  uninstall: (name: string) => Promise<boolean>
+  test: (name: string) => Promise<void>
+  /** Take over the result of a finished bundle install job. */
+  adoptInstalled: (overview: McpOverview, name: string, test: McpTestResult | null) => void
+}
+
+export const useMcpStore = create<McpState>((set) => {
+  // Every mutation answers with the full overview, so the page never refetches.
+  const mutate = async (key: string, fn: () => Promise<McpOverview>): Promise<boolean> => {
+    set({ busy: key, error: null })
+    try {
+      const overview = await fn()
+      set({ ...overview, loaded: true, busy: null })
+      return true
+    } catch (err) {
+      set({ busy: null, error: message(err) })
+      return false
+    }
+  }
+
+  return {
+    servers: [],
+    catalog: [],
+    locked: false,
+    loaded: false,
+    error: null,
+    busy: null,
+    tests: {},
+    clearError: () => set({ error: null }),
+
+    load: async () => {
+      try {
+        const overview = await fetchMcpOverview()
+        set({ ...overview, loaded: true })
+      } catch (err) {
+        set({ loaded: true, error: message(err) })
+      }
+    },
+
+    install: (catalogId, inputs) => mutate(catalogId, () => installMcpFromCatalog(catalogId, inputs)),
+    installCustom: (name, config) => mutate(name, () => installCustomMcp(name, config)),
+    update: (name, patch) => mutate(name, () => updateMcpServer(name, patch)),
+    uninstall: async (name) => {
+      const ok = await mutate(name, () => uninstallMcpServer(name))
+      if (ok) set((s) => {
+        const { [name]: _removed, ...tests } = s.tests
+        return { tests }
+      })
+      return ok
+    },
+
+    adoptInstalled: (overview, name, test) =>
+      set((s) => ({ ...overview, loaded: true, error: null, tests: test ? { ...s.tests, [name]: test } : s.tests })),
+
+    test: async (name) => {
+      set((s) => ({ tests: { ...s.tests, [name]: 'running' } }))
+      let result: McpTestResult
+      try {
+        result = await testMcpServer(name)
+      } catch (err) {
+        result = { ok: false, tools: [], error: message(err) }
+      }
+      set((s) => ({ tests: { ...s.tests, [name]: result } }))
+    },
+  }
+})
