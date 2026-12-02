@@ -992,6 +992,9 @@ const dict = {
     accountUsageCredits: 'Credits',
     accountSignIn: 'Sign in',
     accountOpenSettings: 'Account settings',
+    providersMiraSignedInAs: 'Signed in as {name}',
+    providersMiraManaged: 'Mira AI uses your Mira account; there is no API key to enter. Usage is paid with credits.',
+    providersMiraDisabled: 'Mira accounts are turned off for this engine, so Mira AI is not available.',
   },
   zh: {
     diagnosticsTitle: '故障诊断',
@@ -1982,6 +1985,9 @@ const dict = {
     accountUsageCredits: '积分',
     accountSignIn: '登录',
     accountOpenSettings: '账号设置',
+    providersMiraSignedInAs: '已登录：{name}',
+    providersMiraManaged: 'Mira AI 通过 Mira 账号使用，无需填写 API Key，用量按积分扣除。',
+    providersMiraDisabled: '此引擎已关闭 Mira 账号功能，无法使用 Mira AI。',
   },
 } as const
 

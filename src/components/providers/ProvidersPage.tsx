@@ -21,6 +21,10 @@ import { cn } from '@/lib/utils'
 import { FullScreenPage } from '@/components/layout/FullScreenPage'
 import { ProviderIcon } from './ProviderIcon'
 import { providerDescription, providerDocsUrl, providerNotice } from './catalog'
+import { MiraAIProviderCard } from '@/components/account/MiraAIProviderCard'
+import { MIRA_AI_PROVIDER, useAccountStore } from '@/stores/accountStore'
+import { formatCredits } from '@/services/account'
+import { refreshEngineStatus } from '@/services/engine'
 
 interface ProviderDraft {
   apiKey: string
@@ -192,6 +196,11 @@ export function ProvidersPage() {
   const lang = useSettingsStore((s) => s.language)
   const apiUrl = useSettingsStore((s) => s.apiUrl)
   const setRuntimeConfig = useSettingsStore((s) => s.setRuntimeConfig)
+  const deploymentMode = useSettingsStore((s) => s.deploymentMode)
+  // The engine's primary provider as the rest of the app knows it.
+  const storeProvider = useSettingsStore((s) => s.runtimeConfig?.runtime.provider ?? null)
+  const accountPhase = useAccountStore((s) => s.phase)
+  const accountBalance = useAccountStore((s) => s.account?.me?.balance.units ?? null)
 
   const [payload, setPayload] = useState<RuntimeConfigPayload | null>(null)
   const [drafts, setDrafts] = useState<Record<string, ProviderDraft>>({})
@@ -218,18 +227,26 @@ export function ProvidersPage() {
   const [newProviders, setNewProviders] = useState<Record<string, RuntimeProviderSettings>>({})
   const [deletedProviders, setDeletedProviders] = useState<string[]>([])
   const loadTokenRef = useRef(0)
+  // Bumped to read the config again while open, keeping the selection.
+  const [reloadKey, setReloadKey] = useState(0)
+  const reloadingRef = useRef(false)
+  const previousPhaseRef = useRef(accountPhase)
 
   const teamCapable = payload?.runtime.supervisor_provider !== undefined
 
   useEffect(() => {
     if (!providersOpen) return
     const token = ++loadTokenRef.current
+    const keepSelection = reloadingRef.current
+    reloadingRef.current = false
     setLoading(true)
-    setFeedback(null)
-    setSearch('')
-    setNewModel('')
-    setFetchedModels([])
-    setRoleMenu(null)
+    if (!keepSelection) {
+      setFeedback(null)
+      setSearch('')
+      setNewModel('')
+      setFetchedModels([])
+      setRoleMenu(null)
+    }
     void (async () => {
       try {
         const data = await fetchRuntimeConfig(apiUrl)
@@ -241,10 +258,13 @@ export function ProvidersPage() {
         setActive(buildActive(data))
         setRuleForms(rulesToForms(data.model_params ?? []))
         setRuntimeForm(buildRuntimeForm(data))
+        const teamServer = useSettingsStore.getState().deploymentMode === 'teamServer'
         const firstEnabled = Object.entries(data.providers)
-          .filter(([name]) => name !== 'auto')
+          .filter(([name]) => name !== 'auto' && !(teamServer && name === MIRA_AI_PROVIDER))
           .sort((a, b) => Number(b[1].enabled) - Number(a[1].enabled))[0]
-        setSelected(firstEnabled ? firstEnabled[0] : null)
+        setSelected((current) => (keepSelection && current && (current in data.providers || current.startsWith('__'))
+          ? current
+          : firstEnabled ? firstEnabled[0] : null))
       } catch (error) {
         if (loadTokenRef.current !== token) return
         setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
@@ -252,7 +272,33 @@ export function ProvidersPage() {
         if (loadTokenRef.current === token) setLoading(false)
       }
     })()
-  }, [providersOpen, apiUrl])
+  }, [providersOpen, apiUrl, reloadKey])
+
+  useEffect(() => {
+    if (providersOpen) void useAccountStore.getState().refresh()
+  }, [providersOpen])
+
+  // Signing in or out changes what the engine reports for Mira AI, and the
+  // engine may switch the primary provider to it (sign-in during setup,
+  // "Switch to Mira AI"). Read the config again so Save does not write the
+  // old provider back.
+  useEffect(() => {
+    const previous = previousPhaseRef.current
+    previousPhaseRef.current = accountPhase
+    if (!providersOpen) return
+    const signedInOrOut = (previous === 'signedOut' && accountPhase === 'signedIn')
+      || (previous === 'signedIn' && accountPhase === 'signedOut')
+    if (!signedInOrOut) return
+    reloadingRef.current = true
+    setReloadKey((key) => key + 1)
+  }, [accountPhase, providersOpen])
+
+  useEffect(() => {
+    if (!providersOpen || !payload || !storeProvider || storeProvider === payload.runtime.provider) return
+    reloadingRef.current = true
+    setReloadKey((key) => key + 1)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeProvider])
 
   // Auto-dismiss the feedback toast (errors linger a little longer).
   useEffect(() => {
@@ -285,6 +331,8 @@ export function ProvidersPage() {
     if (!payload) return []
     const saved = Object.entries(payload.providers)
       .filter(([name]) => name !== 'auto' && !deletedProviders.includes(name))
+      // Mira AI is not offered through a Team server.
+      .filter(([name]) => !(deploymentMode === 'teamServer' && name === MIRA_AI_PROVIDER))
     const lastCustom = saved.reduce((last, [name, settings], index) => (isCustomProvider(name, settings) ? index : last), -1)
     const entries = [...saved]
     entries.splice(lastCustom + 1, 0, ...Object.entries(newProviders))
@@ -293,7 +341,7 @@ export function ProvidersPage() {
       { ...settings, display_name: labelFor(name) },
     ])
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [payload, newProviders, deletedProviders, drafts, multiCustom])
+  }, [payload, newProviders, deletedProviders, drafts, multiCustom, deploymentMode])
 
   const isEnabled = (name: string): boolean => {
     const draft = drafts[name]
@@ -313,11 +361,11 @@ export function ProvidersPage() {
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase()
-    const list = providerEntries.filter(([name, settings]) =>
+    // Mira AI is pinned at the top of the rail instead.
+    const list = providerEntries.filter(([name, settings]) => name !== MIRA_AI_PROVIDER && (
       !query ||
       name.toLowerCase().includes(query) ||
-      (settings.display_name ?? '').toLowerCase().includes(query),
-    )
+      (settings.display_name ?? '').toLowerCase().includes(query)))
     const enabled = list.filter(([name]) => isEnabled(name))
     const disabled = list.filter(([name]) => !isEnabled(name))
     // Providers that are not enabled yet are split by billing model, so
@@ -593,6 +641,9 @@ export function ProvidersPage() {
         setRuleForms(rulesToForms(result.model_params))
       }
       setFeedback({ text: t('providersSaved', lang), error: false })
+      // The engine waited for a provider (first run): probe it again so the
+      // app connects now that one is set up.
+      if (useSettingsStore.getState().engineStatus === 'setup_required') void refreshEngineStatus().catch(() => {})
     } catch (error) {
       setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
     } finally {
@@ -613,6 +664,7 @@ export function ProvidersPage() {
   const selectedNameError = selected ? nameErrorFor(selected) : null
   const modelOptionsFor = (provider: string): string[] =>
     drafts[provider]?.models ?? payload?.providers[provider]?.models ?? []
+  const miraEntry = providerEntries.find(([name]) => name === MIRA_AI_PROVIDER)
 
   return (
     <FullScreenPage className="z-[100] bg-[var(--color-bg-primary)]">
@@ -680,6 +732,26 @@ export function ProvidersPage() {
             />
           </div>
           <div className="flex-1 overflow-y-auto p-2 space-y-3">
+            {miraEntry && (
+              <button
+                type="button"
+                onClick={() => selectProvider(MIRA_AI_PROVIDER)}
+                className={cn(
+                  'w-full flex items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors border border-[var(--color-border)]',
+                  selected === MIRA_AI_PROVIDER ? 'bg-[var(--color-bg-hover)]' : 'hover:bg-[var(--color-bg-hover)]/60',
+                )}
+              >
+                <ProviderIcon provider={MIRA_AI_PROVIDER} displayName={miraEntry[1].display_name} size={22} />
+                <span className="text-sm text-[var(--color-text-primary)] truncate flex-1">{miraEntry[1].display_name}</span>
+                {accountPhase === 'signedIn' && accountBalance !== null ? (
+                  <span className={cn('text-[10px] tabular-nums shrink-0', accountBalance < 0 ? 'text-red-400' : 'text-[var(--color-text-muted)]')}>
+                    {t('accountCreditsValue', lang, { amount: formatCredits(accountBalance) })}
+                  </span>
+                ) : accountPhase === 'signedOut' ? (
+                  <span className="text-[10px] text-[var(--color-accent)] shrink-0">{t('accountSignIn', lang)}</span>
+                ) : null}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => selectProvider(MODEL_PARAMS_VIEW)}
@@ -839,6 +911,8 @@ export function ProvidersPage() {
                 <p className="rounded-lg border border-[var(--color-notice-border)] bg-[var(--color-notice-bg)] px-3 py-2 text-[11px] text-[var(--color-notice-text)]">
                   {t('providersTeamManaged', lang, { provider: selectedSettings.display_name })}
                 </p>
+              ) : selectedSettings.is_account ? (
+                <MiraAIProviderCard lang={lang} />
               ) : selectedSettings.is_oauth ? (
                 <p className="text-[11px] text-[var(--color-text-muted)]">
                   {t('providersOauthNote', lang, { provider: selectedSettings.display_name })}
