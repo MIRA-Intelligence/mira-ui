@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import { describe, expect, it, beforeEach } from 'vitest'
+import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest'
 
 import { StatusBar } from './StatusBar'
 import { useProjectStore } from '@/stores/projectStore'
@@ -11,6 +11,7 @@ import { useChatStore } from '@/stores/chatStore'
 import { useSkillHistoryStore } from '@/stores/skillHistoryStore'
 import { useTokenUsageStore } from '@/stores/tokenUsageStore'
 import { useTeamServerStore } from '@/stores/teamServerStore'
+import { useAccountStore } from '@/stores/accountStore'
 
 function pushUsage(sessionId: string, tokensUsed: number, maxTokens: number | null) {
   useAgentStore.getState().handleWsMessage({
@@ -140,6 +141,58 @@ describe('StatusBar', () => {
     expect(
       screen.getByText('Local engine is running, but model access is still unconfigured.'),
     ).toBeInTheDocument()
+  })
+
+  describe('setup banner', () => {
+    const openSignIn = useAccountStore.getState().openSignIn
+    const useMiraAI = useAccountStore.getState().useMiraAI
+
+    beforeEach(() => {
+      useAccountStore.getState().reset()
+      useSettingsStore.setState({ engineStatus: 'setup_required', engineMessage: 'No AI model is set up yet.' })
+      useAgentStore.setState({ connected: false })
+    })
+
+    afterEach(() => {
+      useAccountStore.setState({ openSignIn, useMiraAI })
+      useAccountStore.getState().reset()
+    })
+
+    it('offers Mira sign-in and the Providers page', () => {
+      const signIn = vi.fn()
+      useAccountStore.setState({ phase: 'signedOut', openSignIn: signIn })
+      render(<StatusBar />)
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in to Mira' }))
+      expect(signIn).toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Open Model Providers' }))
+      expect(useUiStore.getState().providersOpen).toBe(true)
+    })
+
+    it('offers Mira AI when already signed in', () => {
+      const use = vi.fn(async () => true)
+      useAccountStore.setState({ phase: 'signedIn', useMiraAI: use })
+      render(<StatusBar />)
+      fireEvent.click(screen.getByRole('button', { name: 'Use Mira AI' }))
+      expect(use).toHaveBeenCalled()
+    })
+
+    it.each([
+      ['accounts are off', 'localBundle' as const, 'disabled' as const],
+      ['in Team server mode', 'teamServer' as const, 'signedOut' as const],
+    ])('does not offer Mira when %s', (_label, deploymentMode, phase) => {
+      useSettingsStore.setState({ deploymentMode, serverUrl: 'https://mira.example.com' })
+      useAccountStore.setState({ phase })
+      render(<StatusBar />)
+      expect(screen.queryByRole('button', { name: 'Sign in to Mira' })).not.toBeInTheDocument()
+    })
+
+    it('has no setup actions once the engine is ready', () => {
+      useSettingsStore.setState({ engineStatus: 'compatible', engineMessage: null })
+      useAccountStore.setState({ phase: 'signedOut' })
+      render(<StatusBar />)
+      expect(screen.queryByRole('button', { name: 'Sign in to Mira' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Open Model Providers' })).not.toBeInTheDocument()
+    })
   })
 
   it('shows the live local engine phase in the engine chip while bootstrapping', () => {
