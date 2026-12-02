@@ -399,6 +399,7 @@ export function SettingsModal() {
         message: probe.status === 'compatible' ? null : probe.message,
         version: probe.version,
         uptimeSeconds: probe.uptimeSeconds,
+        setupCode: probe.setupCode,
       })
       // The project list only changes when the workspace root moves; skip the
       // expensive per-project plan/contract refetch otherwise.

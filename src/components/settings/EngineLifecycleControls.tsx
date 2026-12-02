@@ -81,7 +81,7 @@ export function EngineLifecycleControls({ busy, onBusyChange }: { busy: boolean;
         }
         const probe = await probeEngineCompatibility('http://127.0.0.1:18790/api')
         if (activeLocal) {
-          useSettingsStore.getState().setEngineBootstrap({ status: probe.status, message: probe.message, version: probe.version, uptimeSeconds: probe.uptimeSeconds })
+          useSettingsStore.getState().setEngineBootstrap({ status: probe.status, message: probe.message, version: probe.version, uptimeSeconds: probe.uptimeSeconds, setupCode: probe.setupCode })
           useSettingsStore.getState().setLocalEngineBootstrap({ phase: probe.status === 'unreachable' ? 'error' : 'ready', message: probe.message, operation: null })
         }
         if (probe.status !== 'compatible') throw new Error(probe.message)
