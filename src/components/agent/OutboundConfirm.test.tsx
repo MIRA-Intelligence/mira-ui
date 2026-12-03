@@ -53,6 +53,16 @@ describe('outbound confirmation', () => {
     expect(screen.getByText('/shared/summary.md')).toBeInTheDocument()
   })
 
+  it('warns that a remote MCP server is a third party', () => {
+    render(<OutboundConfirmDialog />)
+    act(() => useAgentStore.getState().handleWsMessage({
+      ...request, confirmation_id: 'm1', tool: 'mcp_tissue_load', kind: 'mcp',
+      target: 'https://paper2agent-tissue-mcp.hf.space/mcp',
+    }))
+    expect(screen.getByText(/remote MCP server, run by a third party/)).toBeInTheDocument()
+    expect(screen.getByText('https://paper2agent-tissue-mcp.hf.space/mcp')).toBeInTheDocument()
+  })
+
   it('asks whether to run a command outside the sandbox', () => {
     const respond = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
     render(<OutboundConfirmDialog />)
