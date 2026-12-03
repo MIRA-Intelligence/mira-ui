@@ -264,6 +264,20 @@ function StatePill({ state, lang }: { state: McpServerState; lang: Lang }) {
   )
 }
 
+/** Remote servers are run by someone else on the internet. */
+function isRemote(card: Card): boolean {
+  const transport = card.server?.transport ?? card.entry?.transport
+  return Boolean(transport) && transport !== 'stdio'
+}
+
+function remoteHost(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
+
 function McpCard({ card, lang, onOpen }: { card: Card; lang: Lang; onOpen: () => void }) {
   const missing = !card.server && card.entry ? card.entry.missing : []
   return (
@@ -282,8 +296,13 @@ function McpCard({ card, lang, onOpen }: { card: Card; lang: Lang; onOpen: () =>
       </div>
       <p className="text-xs leading-5 text-[var(--color-text-secondary)] line-clamp-2 min-h-[2.5rem] break-words">{card.description}</p>
       <div className="flex items-center justify-between gap-2 mt-auto">
-        <span className="rounded-md bg-[var(--color-bg-tertiary)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">
-          {card.category === 'custom' ? t('mcpCustom', lang) : categoryLabel(card.category, lang)}
+        <span className="flex min-w-0 items-center gap-1">
+          <span className="rounded-md bg-[var(--color-bg-tertiary)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">
+            {card.category === 'custom' ? t('mcpCustom', lang) : categoryLabel(card.category, lang)}
+          </span>
+          {isRemote(card) && (
+            <span className="truncate rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-400">{t('mcpRemoteBadge', lang)}</span>
+          )}
         </span>
         {card.server ? (
           <StatePill state={card.server.status.state} lang={lang} />
@@ -494,6 +513,15 @@ function InstalledServerView({
       </div>
       {server.status.error && (
         <pre className="whitespace-pre-wrap break-words rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-300">{server.status.error}</pre>
+      )}
+      {server.transport !== 'stdio' ? (
+        <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-300">
+          {t('mcpRemoteNotice', lang, { host: remoteHost(server.url) })}
+        </p>
+      ) : (
+        <p className="rounded-lg bg-[var(--color-bg-tertiary)] px-3 py-2 text-xs leading-5 text-[var(--color-text-secondary)]">
+          🔒 {t(server.bundle ? 'mcpOfflineNotice' : 'mcpLocalNotice', lang)}
+        </p>
       )}
 
       <dl className="space-y-2 text-xs">
