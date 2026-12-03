@@ -40,6 +40,7 @@ import { useProjectStore } from '@/stores/projectStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useRemoteSshStore } from '@/stores/remoteSshStore'
 import { IDLE_REMOTE_SSH_STATUS } from '@/services/remoteSsh'
+import { useAccountStore } from '@/stores/accountStore'
 
 const initialSettingsState = useSettingsStore.getState()
 const initialProjectState = useProjectStore.getState()
@@ -347,6 +348,39 @@ describe('SettingsModal remote runtime config', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save' }))
       expect(await screen.findByText('Enter an SSH host in Settings → Connection.')).toBeInTheDocument()
       expect(useSettingsStore.getState().settingsOpen).toBe(true)
+    })
+  })
+
+  describe('Mira account', () => {
+    const refresh = useAccountStore.getState().refresh
+
+    afterEach(() => {
+      useAccountStore.setState({ refresh })
+      useAccountStore.getState().reset()
+    })
+
+    it('shows the Account section before Connection once the engine answered', async () => {
+      vi.mocked(fetchRuntimeConfig).mockResolvedValue(runtimePayload('/w'))
+      useSettingsStore.setState({ deploymentMode: 'localBundle', settingsOpen: true })
+      useAccountStore.setState({ phase: 'signedOut', refresh: vi.fn(async () => {}) })
+      render(<SettingsModal />)
+      const legends = screen.getAllByRole('group').map((group) => group.querySelector('legend')?.textContent)
+      expect(legends.slice(0, 2)).toEqual(['Account', 'Connection'])
+      expect(screen.getByRole('button', { name: 'Sign in with Mira (free credits)' })).toBeInTheDocument()
+      await waitFor(() => expect(fetchRuntimeConfig).toHaveBeenCalled())
+    })
+
+    it.each([
+      ['accounts are off', 'localBundle' as const, 'disabled' as const],
+      ['the account is not loaded', 'localBundle' as const, 'unknown' as const],
+      ['in Team server mode', 'teamServer' as const, 'signedOut' as const],
+    ])('hides the Account section when %s', async (_label, deploymentMode, phase) => {
+      vi.mocked(fetchRuntimeConfig).mockResolvedValue(runtimePayload('/w'))
+      useSettingsStore.setState({ deploymentMode, settingsOpen: true })
+      useAccountStore.setState({ phase, refresh: vi.fn(async () => {}) })
+      render(<SettingsModal />)
+      expect(screen.queryByText('Account')).not.toBeInTheDocument()
+      await act(async () => {})
     })
   })
 })

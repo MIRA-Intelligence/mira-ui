@@ -24,8 +24,11 @@ export interface RuntimeProviderSettings {
   // rather than pay-as-you-go tokens. Older engines omit it.
   is_subscription?: boolean
   // Team server: the administrators manage this provider (its key stays on
-  // Mira Server); the user cannot change it.
-  managed_by?: 'team'
+  // Mira Server); the user cannot change it. "account": Mira AI, configured by
+  // signing in to a Mira account.
+  managed_by?: 'team' | 'account'
+  // Mira AI: available through the signed-in Mira account (no API key).
+  is_account?: boolean
 }
 
 // Team server: what the team settings manage in this engine.

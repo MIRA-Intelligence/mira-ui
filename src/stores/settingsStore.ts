@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { LocalEngineOperation, LocalEnginePhase } from '@/services/desktop'
-import type { RuntimeConfigPayload } from '@/services/runtimeConfig'
+import type { RuntimeConfigPayload, RuntimeSetupCode } from '@/services/runtimeConfig'
 import { serverOrigin, teamServerEndpoints } from '@/lib/teamServerUrl'
 
 export type Theme = 'dark' | 'light'
@@ -114,6 +114,9 @@ interface SettingsState {
   settingsOpen: boolean
   engineStatus: EngineStatus
   engineMessage: string | null
+  // Why the engine reported setup_required (missing_runtime, missing_api_key,
+  // ...); null in every other state. Drives the first-run onboarding.
+  engineSetupCode: RuntimeSetupCode | null
   engineVersion: string | null
   // Wall-clock timestamp (ms) the current engine process booted, derived from
   // the engine's reported uptime. null when no engine is reachable or the
@@ -152,6 +155,7 @@ interface SettingsState {
     message: string | null
     version?: string | null
     uptimeSeconds?: number | null
+    setupCode?: RuntimeSetupCode | null
   }) => void
   setConnectionMessage: (message: string | null) => void
   setLocalEngineBootstrap: (payload: {
@@ -556,6 +560,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   settingsOpen: false,
   engineStatus: 'unknown',
   engineMessage: null,
+  engineSetupCode: null,
   engineVersion: null,
   engineStartedAt: null,
   connectionMessage: null,
@@ -813,13 +818,15 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setStreamResponses: (v) => { set({ streamResponses: v }); persist(get()) },
   setSendShortcut: (v) => { set({ sendShortcut: v }); persist(get()) },
   setReceivePrereleases: (v) => { set({ receivePrereleases: v }); persist(get()) },
-  setEngineBootstrap: ({ status, message, version, uptimeSeconds }) => {
+  setEngineBootstrap: ({ status, message, version, uptimeSeconds, setupCode }) => {
     const nextVersion = version ?? null
+    const nextSetupCode = status === 'setup_required' ? setupCode ?? null : null
     set((state) => {
       const nextStartedAt = resolveEngineStartedAt(state.engineStartedAt, status, uptimeSeconds)
       if (
         state.engineStatus === status &&
         state.engineMessage === message &&
+        state.engineSetupCode === nextSetupCode &&
         state.engineVersion === nextVersion &&
         state.engineStartedAt === nextStartedAt &&
         !(status === 'compatible' && state.engineAuthRejected)
@@ -836,6 +843,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       return {
         engineStatus: status,
         engineMessage: message,
+        engineSetupCode: nextSetupCode,
         engineVersion: nextVersion,
         engineStartedAt: nextStartedAt,
         engineProfiles: profilesWithCurrent(nextState),

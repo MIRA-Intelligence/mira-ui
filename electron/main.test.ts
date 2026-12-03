@@ -220,10 +220,25 @@ describe('Electron single-instance lifecycle', () => {
     const window = electronMock.windows[0]
     electronMock.shell.openExternal.mockRejectedValueOnce(new Error('No application to open URL'))
     const openHandler = window.webContents.setWindowOpenHandler.mock.calls[0]?.[0] as (details: { url: string }) => unknown
-    expect(openHandler({ url: 'slack://open' })).toEqual({ action: 'deny' })
+    expect(openHandler({ url: 'https://example.com/' })).toEqual({ action: 'deny' })
     await new Promise((resolve)=>setTimeout(resolve,0))
     const { logDesktopEvent } = await import('./diagnostics')
     expect(logDesktopEvent).toHaveBeenCalledWith('shell.open_external_failed',{},expect.any(Error),'WARNING')
+  })
+
+  it('opens Mira account pages in the browser and refuses non-web links', async () => {
+    await import('./main')
+    electronMock.handlers.get('second-instance')?.()
+    const window = electronMock.windows[0]
+    const openHandler = window.webContents.setWindowOpenHandler.mock.calls[0]?.[0] as (details: { url: string }) => unknown
+    expect(openHandler({ url: 'https://account.mira-intelligence.com/device?code=ABCD-EFGH' })).toEqual({ action: 'deny' })
+    expect(electronMock.shell.openExternal).toHaveBeenCalledWith('https://account.mira-intelligence.com/device?code=ABCD-EFGH')
+    electronMock.shell.openExternal.mockClear()
+    expect(openHandler({ url: 'file:///etc/passwd' })).toEqual({ action: 'deny' })
+    expect(openHandler({ url: 'slack://open' })).toEqual({ action: 'deny' })
+    expect(electronMock.shell.openExternal).not.toHaveBeenCalled()
+    const { logDesktopEvent } = await import('./diagnostics')
+    expect(logDesktopEvent).toHaveBeenCalledWith('shell.open_external_refused',{ scheme: 'file' },undefined,'WARNING')
   })
 
   it('marks a clean shutdown when Windows ends the session', async () => {
