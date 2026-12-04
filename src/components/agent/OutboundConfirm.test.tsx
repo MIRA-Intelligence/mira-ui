@@ -152,11 +152,12 @@ describe('private sessions', () => {
     const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
     render(<AgentPanel />)
 
+    expect(screen.getByRole('button', { name: 'Private' })).toHaveTextContent('🔓')
     send('before')
     fireEvent.click(screen.getByRole('button', { name: 'Private' }))
-    expect(screen.getByText(/cannot be made public again/)).toBeInTheDocument()
+    expect(screen.getByText(/cannot be made public again/)).toHaveTextContent('A remote model receives them without a separate prompt.')
     fireEvent.click(screen.getByRole('button', { name: 'Make private' }))
-    await screen.findByRole('button', { name: /Private: nothing leaves/ })
+    await screen.findByRole('button', { name: /Private conversation. Outbound tools require approval/ })
     send('after')
 
     const sent = sentMessages(sendSpy)
@@ -166,7 +167,8 @@ describe('private sessions', () => {
     expect(metaCall).toBeDefined()
     expect(JSON.parse(String((metaCall![1] as RequestInit).body))).toEqual({ sensitivity: 'sensitive' })
     // Final: the lock shows and offers no way back.
-    const lock = screen.getByRole('button', { name: /Private: nothing leaves/ })
+    const lock = screen.getByRole('button', { name: /Private conversation. Outbound tools require approval/ })
+    expect(lock).toHaveTextContent('🔒')
     fireEvent.click(lock)
     expect(screen.queryByText('Make private')).toBeNull()
   })
@@ -179,6 +181,16 @@ describe('private sessions', () => {
     expect(isPrivateSession('CHAT-1')).toBe(true)
     const apiUrl = useSettingsStore.getState().apiUrl
     expect(JSON.parse(localStorage.getItem('mira:privacy:sessions') ?? '{}')).toEqual({ [`${apiUrl}|CHAT-1`]: true })
+  })
+
+  it('restores the private lock when the engine confirms privacy on rebind', () => {
+    usePrivacyStore.getState().noteUnsupported('PRJ-0001')
+    render(<AgentPanel />)
+    act(() => useAgentStore.getState().handleWsMessage({
+      type: 'session_private', session_id: 'PRJ-0001', content: '',
+    }))
+    expect(screen.getByRole('button', { name: /Private conversation. Outbound tools require approval/ })).toHaveTextContent('🔒')
+    expect(isPrivateSession('PRJ-0001')).toBe(true)
   })
 
   it('keeps privacy per engine: the same id on another engine is not private', () => {

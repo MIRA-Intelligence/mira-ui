@@ -41,7 +41,7 @@ describe('VaultSection', () => {
 
   it('lists the vault folders with their warnings', async () => {
     fetchMock.mockResolvedValueOnce(json(status))
-    render(<VaultSection lang="en" />)
+    render(<VaultSection engine={{ apiUrl: API }} lang="en" />)
     expect(await screen.findByText('/home/u/Documents/patients')).toBeTruthy()
     expect(screen.getByText('Default')).toBeTruthy()
     expect(screen.getByText(/macOS has not given Mira access/)).toBeTruthy()
@@ -63,7 +63,7 @@ describe('VaultSection', () => {
       }
       return json(status)
     })
-    render(<VaultSection lang="en" />)
+    render(<VaultSection engine={{ apiUrl: API }} lang="en" />)
     await screen.findByText('/home/u/Documents/patients')
 
     fireEvent.change(screen.getByLabelText(/Absolute folder path/), { target: { value: '/data/notes' } })
@@ -80,13 +80,13 @@ describe('VaultSection', () => {
     fetchMock.mockImplementation(async (url: string) => url === `${API}/status`
       ? json({ vault_protection: { complete: false, reason: 'Windows has no command sandbox' } })
       : json(status))
-    render(<VaultSection lang="en" />)
+    render(<VaultSection engine={{ apiUrl: API }} lang="en" />)
     expect(await screen.findByText(/Vault protection is incomplete on this platform/)).toBeTruthy()
   })
 
   it('shows why a folder was refused', async () => {
     fetchMock.mockResolvedValueOnce(json(status))
-    render(<VaultSection lang="en" />)
+    render(<VaultSection engine={{ apiUrl: API }} lang="en" />)
     await screen.findByText('/home/u/Documents/patients')
     fetchMock.mockResolvedValueOnce(json({ error: '/: a whole disk or home folder cannot be a vault' }, 400))
     fireEvent.change(screen.getByLabelText(/Absolute folder path/), { target: { value: '/' } })
@@ -97,14 +97,14 @@ describe('VaultSection', () => {
   it('says the folders are on the engine host when Mira runs remotely', async () => {
     useSettingsStore.setState({ deploymentMode: 'remoteSsh' })
     fetchMock.mockResolvedValueOnce(json(status))
-    render(<VaultSection lang="en" />)
+    render(<VaultSection engine={{ apiUrl: API }} lang="en" />)
     expect(await screen.findByText(/on that computer \(the engine host\)/)).toBeTruthy()
     expect(screen.queryByText('Choose…')).toBeNull()
   })
 
   it('renders nothing for an engine without a vault', async () => {
     fetchMock.mockResolvedValueOnce(new Response('', { status: 404 }))
-    const { container } = render(<VaultSection lang="en" />)
+    const { container } = render(<VaultSection engine={{ apiUrl: API }} lang="en" />)
     await waitFor(() => expect(fetchMock).toHaveBeenCalled())
     expect(container.textContent).toBe('')
   })

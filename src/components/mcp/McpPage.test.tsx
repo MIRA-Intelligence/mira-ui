@@ -381,7 +381,7 @@ describe('McpPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'tissue' }))
     dialog = await screen.findByRole('dialog', { name: 'tissue' })
-    expect(within(dialog).getByText(/runs offline in the sandbox/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/supported sandbox.*runs offline.*regular server require approval/)).toBeInTheDocument()
     fireEvent.click(within(dialog).getAllByRole('button', { name: 'Cancel' })[0])
 
     fireEvent.click(screen.getByRole('button', { name: 'Time' }))

@@ -28,7 +28,7 @@ describe('PrivateMemorySection', () => {
 
   it('lists private facts and moves one after confirmation', async () => {
     fetchMock.mockResolvedValueOnce(json({ content: '', facts: ['- Prefers metric units', '- Patient A is diabetic'] }))
-    render(<PrivateMemorySection lang="en" />)
+    render(<PrivateMemorySection engine={{ apiUrl: API }} lang="en" />)
     expect(await screen.findByText('- Prefers metric units')).toBeTruthy()
 
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
@@ -45,13 +45,13 @@ describe('PrivateMemorySection', () => {
 
   it('says when nothing was learned yet', async () => {
     fetchMock.mockResolvedValueOnce(json({ content: '# Private Memory\n', facts: [] }))
-    render(<PrivateMemorySection lang="en" />)
+    render(<PrivateMemorySection engine={{ apiUrl: API }} lang="en" />)
     expect(await screen.findByText(/Nothing learned in private chats/)).toBeTruthy()
   })
 
   it('renders nothing for an older engine', async () => {
     fetchMock.mockResolvedValueOnce(new Response('', { status: 404 }))
-    const { container } = render(<PrivateMemorySection lang="en" />)
+    const { container } = render(<PrivateMemorySection engine={{ apiUrl: API }} lang="en" />)
     await waitFor(() => expect(fetchMock).toHaveBeenCalled())
     expect(container.textContent).toBe('')
   })

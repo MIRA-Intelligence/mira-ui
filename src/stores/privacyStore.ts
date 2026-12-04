@@ -47,6 +47,7 @@ export const usePrivacyStore = create<PrivacyState>((set, get) => ({
   unsupported: {},
 
   markPrivate: async (sessionId, scope) => {
+    const apiUrl = useSettingsStore.getState().apiUrl
     if (scope === 'project') {
       // A project is private for all its conversations; only show the lock
       // once the engine has recorded it.
@@ -56,17 +57,20 @@ export const usePrivacyStore = create<PrivacyState>((set, get) => ({
         return false
       }
     }
+    if (useSettingsStore.getState().apiUrl !== apiUrl) return false
     get().notePrivate(sessionId)
     return true
   },
 
   notePrivate: (sessionId) => {
     const key = privacyKey(sessionId)
-    if (get().privateSessions[key]) return
+    if (get().privateSessions[key] && !get().unsupported[key]) return
     set((s) => {
       const privateSessions: Record<string, true> = { ...s.privateSessions, [key]: true }
       savePrivateSessions(privateSessions)
-      return { privateSessions }
+      const unsupported = { ...s.unsupported }
+      delete unsupported[key]
+      return { privateSessions, unsupported }
     })
   },
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fetchSandboxAllowlist, saveSandboxAllowlist } from '@/services/api'
+import { fetchSandboxAllowlist, saveSandboxAllowlist, type EngineSettingsTarget } from '@/services/api'
 import type { Language } from '@/stores/settingsStore'
 import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -50,7 +50,7 @@ function HostList({ hosts }: { hosts: string[] }) {
  * The command sandbox for normal chats (the /sandbox switch), the network its
  * commands get and the egress proxy's allowlist. Saved right away.
  */
-export function SandboxNetworkSection({ lang }: { lang: Language }) {
+export function SandboxNetworkSection({ lang, engine }: { lang: Language; engine: EngineSettingsTarget }) {
   const [status, setStatus] = useState<SandboxAllowlist | null>(null)
   const [unsupported, setUnsupported] = useState(false)
   const [newHost, setNewHost] = useState('')
@@ -59,11 +59,11 @@ export function SandboxNetworkSection({ lang }: { lang: Language }) {
 
   useEffect(() => {
     let cancelled = false
-    fetchSandboxAllowlist()
+    fetchSandboxAllowlist(engine)
       .then((next) => { if (!cancelled) setStatus(next) })
       .catch((err: Error) => { if (!cancelled) setUnsupported(err.message === 'unsupported') })
     return () => { cancelled = true }
-  }, [])
+  }, [engine])
 
   if (unsupported || !status) return null
 
@@ -71,7 +71,7 @@ export function SandboxNetworkSection({ lang }: { lang: Language }) {
     setBusy(true)
     setError(null)
     try {
-      setStatus(await saveSandboxAllowlist(update))
+      setStatus(await saveSandboxAllowlist(engine, update))
       if (update.hosts) setNewHost('')
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))

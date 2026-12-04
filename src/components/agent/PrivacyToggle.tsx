@@ -68,7 +68,7 @@ export function PrivacyToggle({
         aria-pressed={isPrivate}
         aria-expanded={isPrivate ? undefined : open}
       >
-        {unsupported ? '⚠️' : isPrivate ? '🔒' : '🔓'}
+        <span aria-hidden="true" className="text-base leading-none">{unsupported ? '⚠️' : isPrivate ? '🔒' : '🔓'}</span>
       </button>
       {open && !isPrivate && (
         <div

@@ -38,7 +38,7 @@ describe('SandboxNetworkSection', () => {
 
   it('shows the user, administrator, preset and blocked hosts', async () => {
     fetchMock.mockResolvedValueOnce(json(status))
-    render(<SandboxNetworkSection lang="en" />)
+    render(<SandboxNetworkSection engine={{ apiUrl: API }} lang="en" />)
     expect(await screen.findByText('mirror.example.org')).toBeTruthy()
     expect(screen.getByText('repo.hospital.example')).toBeTruthy()
     expect(screen.getByText('pypi.org, github.com')).toBeTruthy()
@@ -56,7 +56,7 @@ describe('SandboxNetworkSection', () => {
       puts.push(body)
       return json({ ...status, ...body })
     })
-    render(<SandboxNetworkSection lang="en" />)
+    render(<SandboxNetworkSection engine={{ apiUrl: API }} lang="en" />)
     const input = await screen.findByLabelText(/Host name/)
     fireEvent.change(input, { target: { value: 'cran.example.org' } })
     fireEvent.keyDown(input, { key: 'Enter' })
@@ -77,7 +77,7 @@ describe('SandboxNetworkSection', () => {
       if (init?.method === 'PUT') return json({ error: 'x.org/path: give a host name, not a full address' }, 400)
       return json({ ...status, network_choices: ['proxy', 'none'], sandbox: null })
     })
-    render(<SandboxNetworkSection lang="en" />)
+    render(<SandboxNetworkSection engine={{ apiUrl: API }} lang="en" />)
     const full = await screen.findByRole('radio', { name: 'Full network' })
     expect((full as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText(/set by your administrator/)).toBeTruthy()
@@ -102,7 +102,7 @@ describe('SandboxNetworkSection', () => {
       }
       return json(current)
     })
-    render(<SandboxNetworkSection lang="en" />)
+    render(<SandboxNetworkSection engine={{ apiUrl: API }} lang="en" />)
     const sandbox = await screen.findByRole('switch', { name: 'Command sandbox' })
     expect(sandbox.getAttribute('aria-checked')).toBe('false')
     expect(screen.getByText(/in a sandbox \(seatbelt\)/)).toBeTruthy()
@@ -124,7 +124,7 @@ describe('SandboxNetworkSection', () => {
       ...status, sandbox: null, enabled: false, backend: 'bwrap', available: false,
       reason: 'bwrap (bubblewrap) is not installed', locked_by_policy: false, ask_outside: true,
     }))
-    const { unmount } = render(<SandboxNetworkSection lang="zh" />)
+    const { unmount } = render(<SandboxNetworkSection engine={{ apiUrl: API }} lang="zh" />)
     const sandbox = await screen.findByRole('switch', { name: '命令沙箱' })
     expect((sandbox as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText('这台电脑上不可用：bwrap (bubblewrap) is not installed')).toBeTruthy()
@@ -133,7 +133,7 @@ describe('SandboxNetworkSection', () => {
     fetchMock.mockResolvedValueOnce(json({
       ...status, enabled: true, backend: 'bwrap', available: true, reason: null, locked_by_policy: true, ask_outside: true,
     }))
-    render(<SandboxNetworkSection lang="en" />)
+    render(<SandboxNetworkSection engine={{ apiUrl: API }} lang="en" />)
     const locked = await screen.findByRole('switch', { name: 'Command sandbox' })
     expect((locked as HTMLButtonElement).disabled).toBe(true)
     expect(locked.getAttribute('aria-checked')).toBe('true')
@@ -144,7 +144,7 @@ describe('SandboxNetworkSection', () => {
 
   it('renders nothing on an engine without the endpoint', async () => {
     fetchMock.mockResolvedValueOnce(new Response('', { status: 404 }))
-    const { container } = render(<SandboxNetworkSection lang="en" />)
+    const { container } = render(<SandboxNetworkSection engine={{ apiUrl: API }} lang="en" />)
     await waitFor(() => expect(fetchMock).toHaveBeenCalled())
     expect(container.innerHTML).toBe('')
   })
