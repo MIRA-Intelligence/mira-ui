@@ -4,10 +4,22 @@ import { cn } from '@/lib/utils'
 import { privacyKey, usePrivacyStore } from '@/stores/privacyStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 
-/**
- * Makes a chat or project private: the engine then asks before anything leaves
- * the computer. Turning it on is final, so it asks once first.
- */
+const appearance = {
+  standard: {
+    label: 'standardSession', hint: 'standardSessionHint',
+    colors: 'border-[var(--color-border)] bg-[var(--color-bg-primary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]',
+  },
+  private: {
+    label: 'privateSession', hint: 'privateSessionOn',
+    colors: 'cursor-default border-[var(--color-private-bg)] bg-[var(--color-private-bg)] text-[var(--color-private-text)]',
+  },
+  unavailable: {
+    label: 'privacyUnavailable', hint: 'privateSessionUnsupported',
+    colors: 'cursor-default border-[var(--color-notice-border)] bg-[var(--color-notice-bg)] text-[var(--color-notice-text)]',
+  },
+} as const
+
+/** A conversation can be made private once, after confirmation. */
 export function PrivacyToggle({
   sessionId,
   scope,
@@ -28,6 +40,9 @@ export function PrivacyToggle({
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const state = unsupported ? 'unavailable' : isPrivate ? 'private' : 'standard'
+  const { label, hint, colors } = appearance[state]
+  const description = t(hint, lang)
 
   useEffect(() => {
     setOpen(false)
@@ -44,7 +59,7 @@ export function PrivacyToggle({
   }, [open])
 
   return (
-    <div ref={rootRef} className="relative self-end">
+    <div ref={rootRef} className="relative shrink-0 self-end">
       <button
         type="button"
         disabled={!sessionId || disabled}
@@ -52,23 +67,35 @@ export function PrivacyToggle({
           if (!isPrivate) setOpen((v) => !v)
         }}
         className={cn(
-          'h-10 rounded-lg border px-2 text-sm disabled:opacity-50',
-          unsupported
-            ? 'cursor-default border-amber-500/60 text-amber-500'
-            : isPrivate
-              ? 'cursor-default border-emerald-500/50 text-emerald-500'
-              : 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]',
+          'inline-flex size-10 items-center justify-center rounded-lg border',
+          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] disabled:opacity-50',
+          colors,
         )}
-        title={unsupported
-          ? t('privateSessionUnsupported', lang)
-          : isPrivate ? t('privateSessionOn', lang) : t('privateSessionTitle', lang)}
-        aria-label={unsupported
-          ? t('privateSessionUnsupported', lang)
-          : isPrivate ? t('privateSessionOn', lang) : t('privateSession', lang)}
-        aria-pressed={isPrivate}
+        title={description}
+        aria-label={t(label, lang)}
+        aria-description={description}
+        aria-pressed={state === 'private'}
+        aria-disabled={isPrivate || undefined}
+        aria-haspopup={isPrivate ? undefined : 'dialog'}
         aria-expanded={isPrivate ? undefined : open}
       >
-        <span aria-hidden="true" className="text-base leading-none">{unsupported ? '⚠️' : isPrivate ? '🔒' : '🔓'}</span>
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5" fill="none"
+          stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          {state === 'unavailable' ? (
+            <>
+              <path d="M10.3 4.5a2 2 0 0 1 3.4 0l7 12.5a2 2 0 0 1-1.7 3H5a2 2 0 0 1-1.7-3Z" />
+              <path d="M12 9v4m0 3h.01" />
+            </>
+          ) : state === 'private' ? (
+            <path fill="currentColor" stroke="none" fillRule="evenodd"
+              d="M12 1.5c2.8 2 5.8 3.3 9 4v6c0 5.2-3.9 9-9 11-5.1-2-9-5.8-9-11v-6c3.2-.7 6.2-2 9-4Zm-1.5 12-2.4-2.4-1.5 1.5 3.9 3.9 6.9-7-1.5-1.5Z" />
+          ) : (
+            <>
+              <path d="M20.5 13.5a4 4 0 0 1-4 4H10l-5.5 4v-4.4a4 4 0 0 1-2-3.6V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z" />
+              <path d="M7 8h9m-9 4h5" />
+            </>
+          )}
+        </svg>
       </button>
       {open && !isPrivate && (
         <div
