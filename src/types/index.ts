@@ -526,6 +526,7 @@ export interface NewProjectInput {
 /* ── WebSocket protocol ─────────────────────────── */
 
 export interface WsMessage {
+  include_privacy?: boolean
   type: 'message' | 'command' | 'set_mode' | 'bind' | 'plan_answer' | 'plan_decision' | 'stop' | 'skill_fallback_response' | 'outbound_confirm_response'
   content: string
   session_id: string
@@ -556,7 +557,7 @@ export interface WsMessage {
 }
 
 export interface WsResponse {
-  type: 'response' | 'progress' | 'tool_call' | 'error' | 'stream_delta' | 'stream_reset' | 'stream_end' | 'stop_ack' | 'skill_fallback_required' | 'skill_loaded' | 'token_usage' | 'turn_started' | 'turn_finished' | 'outbound_confirm_request'
+  type: 'response' | 'progress' | 'tool_call' | 'error' | 'stream_delta' | 'stream_reset' | 'stream_end' | 'stop_ack' | 'skill_fallback_required' | 'skill_loaded' | 'token_usage' | 'turn_started' | 'turn_finished' | 'session_private' | 'outbound_confirm_request'
   session_id?: string
   content: string
   media?: string[]

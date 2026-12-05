@@ -12,10 +12,8 @@ import { cn } from '@/lib/utils'
 import { useAgentStore } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useUiStore } from '@/stores/uiStore'
+import { EnginePrivacySettings } from './EnginePrivacySettings'
 import { EngineLifecycleControls } from './EngineLifecycleControls'
-import { VaultSection } from './VaultSection'
-import { SandboxNetworkSection } from './SandboxNetworkSection'
-import { PrivateMemorySection } from './PrivateMemorySection'
 import { exportDiagnostics, recordDiagnostic } from '@/services/diagnostics'
 import { isUnencryptedRemoteEndpoint, sshTunnelSuggestion } from '@/lib/connectionSecurity'
 import { connectRemoteSsh, disconnectRemoteSsh, hasRemoteSshBridge, listSshHosts } from '@/services/remoteSsh'
@@ -888,11 +886,7 @@ export function SettingsModal() {
             </div>
           </Section>
 
-          <VaultSection lang={curLang} />
-
-          <PrivateMemorySection lang={curLang} />
-
-          <SandboxNetworkSection lang={curLang} />
+          {!busy && <EnginePrivacySettings lang={curLang} />}
 
           <AppUpdatesSection
             lang={curLang}

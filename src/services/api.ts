@@ -52,9 +52,9 @@ export async function fetchPlanContract(sessionId?: string): Promise<TaskPlanCon
   }
 }
 
-export async function fetchStatus(): Promise<Record<string, unknown> | null> {
+export async function fetchStatus(apiUrl = getApiUrl(), signal?: AbortSignal): Promise<Record<string, unknown> | null> {
   try {
-    const resp = await fetch(`${getApiUrl()}/status`)
+    const resp = await fetch(`${apiUrl}/status`, { signal })
     if (!resp.ok) return null
     return await resp.json()
   } catch {
@@ -412,26 +412,32 @@ export async function fetchSendLog(sessionId: string, offset = 0): Promise<SendL
   return response.json()
 }
 
+export interface EngineSettingsTarget {
+  apiUrl: string
+  signal?: AbortSignal
+}
+
 export interface VaultProtection {
   complete: boolean
   reason: string | null
 }
 
 /** Whether private sessions' commands run in a sandbox without network on the engine host. */
-export async function fetchVaultProtection(): Promise<VaultProtection | null> {
-  const status = await fetchStatus()
+export async function fetchVaultProtection({ apiUrl, signal }: EngineSettingsTarget): Promise<VaultProtection | null> {
+  const status = await fetchStatus(apiUrl, signal)
   const value = status?.vault_protection
   return value && typeof value === 'object' ? value as VaultProtection : null
 }
 
-export async function fetchVault(): Promise<VaultStatus> {
-  const response = await fetch(`${getApiUrl()}/vault`)
+export async function fetchVault({ apiUrl, signal }: EngineSettingsTarget): Promise<VaultStatus> {
+  const response = await fetch(`${apiUrl}/vault`, { signal })
   if (!response.ok) throw new Error(response.status === 404 ? 'unsupported' : 'unavailable')
   return response.json()
 }
 
-export async function saveVaultPaths(paths: string[]): Promise<VaultStatus> {
-  const response = await fetch(`${getApiUrl()}/vault`, {
+export async function saveVaultPaths({ apiUrl, signal }: EngineSettingsTarget, paths: string[]): Promise<VaultStatus> {
+  const response = await fetch(`${apiUrl}/vault`, {
+    signal,
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ paths }),
@@ -441,16 +447,18 @@ export async function saveVaultPaths(paths: string[]): Promise<VaultStatus> {
   return body as VaultStatus
 }
 
-export async function fetchSandboxAllowlist(): Promise<SandboxAllowlist> {
-  const response = await fetch(`${getApiUrl()}/sandbox/allowlist`)
+export async function fetchSandboxAllowlist({ apiUrl, signal }: EngineSettingsTarget): Promise<SandboxAllowlist> {
+  const response = await fetch(`${apiUrl}/sandbox/allowlist`, { signal })
   if (!response.ok) throw new Error(response.status === 404 ? 'unsupported' : 'unavailable')
   return response.json()
 }
 
 export async function saveSandboxAllowlist(
+  { apiUrl, signal }: EngineSettingsTarget,
   update: { hosts?: string[]; network?: SandboxNetwork; enabled?: boolean; askOutside?: boolean },
 ): Promise<SandboxAllowlist> {
-  const response = await fetch(`${getApiUrl()}/sandbox/allowlist`, {
+  const response = await fetch(`${apiUrl}/sandbox/allowlist`, {
+    signal,
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(update),
@@ -465,14 +473,15 @@ export interface PrivateMemory {
   facts: string[]
 }
 
-export async function fetchPrivateMemory(): Promise<PrivateMemory> {
-  const response = await fetch(`${getApiUrl()}/private-memory`)
+export async function fetchPrivateMemory({ apiUrl, signal }: EngineSettingsTarget): Promise<PrivateMemory> {
+  const response = await fetch(`${apiUrl}/private-memory`, { signal })
   if (!response.ok) throw new Error(response.status === 404 ? 'unsupported' : 'unavailable')
   return response.json()
 }
 
-export async function promotePrivateFact(text: string): Promise<PrivateMemory> {
-  const response = await fetch(`${getApiUrl()}/private-memory/promote`, {
+export async function promotePrivateFact({ apiUrl, signal }: EngineSettingsTarget, text: string): Promise<PrivateMemory> {
+  const response = await fetch(`${apiUrl}/private-memory/promote`, {
+    signal,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text }),

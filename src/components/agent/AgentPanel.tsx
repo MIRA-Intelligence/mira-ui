@@ -621,6 +621,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     // Re-bind current session after websocket reconnects so progress streaming resumes.
     wsClient.send({
       type: 'bind',
+      include_privacy: true,
       content: '',
       session_id: sessionId,
       user_id: 'ui_user',

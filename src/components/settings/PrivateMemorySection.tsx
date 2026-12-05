@@ -1,21 +1,21 @@
 import { useEffect, useState } from 'react'
-import { fetchPrivateMemory, promotePrivateFact, type PrivateMemory } from '@/services/api'
+import { fetchPrivateMemory, promotePrivateFact, type PrivateMemory, type EngineSettingsTarget } from '@/services/api'
 import type { Language } from '@/stores/settingsStore'
 import { t } from '@/i18n'
 
 /** What private chats taught Mira; only the user can move a fact to the shared memory. */
-export function PrivateMemorySection({ lang }: { lang: Language }) {
+export function PrivateMemorySection({ lang, engine }: { lang: Language; engine: EngineSettingsTarget }) {
   const [memory, setMemory] = useState<PrivateMemory | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     let cancelled = false
-    fetchPrivateMemory()
+    fetchPrivateMemory(engine)
       .then((next) => { if (!cancelled) setMemory(next) })
       .catch(() => {})
     return () => { cancelled = true }
-  }, [])
+  }, [engine])
 
   if (!memory) return null
 
@@ -24,7 +24,7 @@ export function PrivateMemorySection({ lang }: { lang: Language }) {
     setBusy(true)
     setError(null)
     try {
-      setMemory(await promotePrivateFact(fact))
+      setMemory(await promotePrivateFact(engine, fact))
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {

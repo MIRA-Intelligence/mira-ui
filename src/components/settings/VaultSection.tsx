@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fetchVault, fetchVaultProtection, saveVaultPaths, type VaultProtection } from '@/services/api'
+import { fetchVault, fetchVaultProtection, saveVaultPaths, type VaultProtection, type EngineSettingsTarget } from '@/services/api'
 import { useSettingsStore, type Language } from '@/stores/settingsStore'
 import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -15,7 +15,7 @@ const WARNING_KEYS: Record<VaultWarning, Parameters<typeof t>[0]> = {
 }
 
 /** Vault folders: private files only the audited vault tool reads. Saved right away. */
-export function VaultSection({ lang }: { lang: Language }) {
+export function VaultSection({ lang, engine }: { lang: Language; engine: EngineSettingsTarget }) {
   const deploymentMode = useSettingsStore((s) => s.deploymentMode)
   const [status, setStatus] = useState<VaultStatus | null>(null)
   const [unsupported, setUnsupported] = useState(false)
@@ -27,12 +27,12 @@ export function VaultSection({ lang }: { lang: Language }) {
 
   useEffect(() => {
     let cancelled = false
-    fetchVault()
+    fetchVault(engine)
       .then((next) => { if (!cancelled) setStatus(next) })
       .catch((err: Error) => { if (!cancelled) setUnsupported(err.message === 'unsupported') })
-    void fetchVaultProtection().then((next) => { if (!cancelled) setProtection(next) })
+    void fetchVaultProtection(engine).then((next) => { if (!cancelled) setProtection(next) })
     return () => { cancelled = true }
-  }, [])
+  }, [engine])
 
   if (unsupported || !status) return null
 
@@ -40,7 +40,7 @@ export function VaultSection({ lang }: { lang: Language }) {
     setBusy(true)
     setError(null)
     try {
-      setStatus(await saveVaultPaths(paths))
+      setStatus(await saveVaultPaths(engine, paths))
       setNewPath('')
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -60,7 +60,7 @@ export function VaultSection({ lang }: { lang: Language }) {
 
   const choose = async () => {
     const picked = await window.electronAPI?.selectDirectory?.()
-    if (picked) add(picked)
+    if (picked && !engine.signal?.aborted) add(picked)
   }
 
   return (
