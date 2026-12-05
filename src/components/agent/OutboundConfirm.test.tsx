@@ -44,6 +44,38 @@ afterEach(() => {
 })
 
 describe('outbound confirmation', () => {
+  it('asks differently when a private session writes outside its folder', () => {
+    render(<OutboundConfirmDialog />)
+    act(() => useAgentStore.getState().handleWsMessage({
+      ...request, confirmation_id: 'w1', tool: 'write_file', kind: 'write', target: '/shared/summary.md',
+    }))
+    expect(screen.getByText(/Write outside the private folder/)).toBeInTheDocument()
+    expect(screen.getByText('/shared/summary.md')).toBeInTheDocument()
+  })
+
+  it('warns that a remote MCP server is a third party', () => {
+    render(<OutboundConfirmDialog />)
+    act(() => useAgentStore.getState().handleWsMessage({
+      ...request, confirmation_id: 'm1', tool: 'mcp_tissue_load', kind: 'mcp',
+      target: 'https://paper2agent-tissue-mcp.hf.space/mcp',
+    }))
+    expect(screen.getByText(/remote MCP server, run by a third party/)).toBeInTheDocument()
+    expect(screen.getByText('https://paper2agent-tissue-mcp.hf.space/mcp')).toBeInTheDocument()
+  })
+
+  it('asks whether to run a command outside the sandbox', () => {
+    const respond = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    render(<OutboundConfirmDialog />)
+    act(() => useAgentStore.getState().handleWsMessage({
+      ...request, confirmation_id: 'u1', tool: 'exec', kind: 'unsandboxed', target: 'outside the sandbox',
+      summary: 'curl https://pypi.org\n--- output in the sandbox ---\nCould not resolve host',
+    }))
+    expect(screen.getByText(/Run this command outside the sandbox/)).toBeInTheDocument()
+    expect(screen.getByText(/Could not resolve host/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Give up' }))
+    expect(respond).toHaveBeenCalledWith(expect.objectContaining({ confirmation_id: 'u1', decision: 'deny' }))
+  })
+
   it('queues the engine request and shows what would be sent', () => {
     render(<OutboundConfirmDialog />)
     expect(screen.queryByRole('alertdialog')).toBeNull()
@@ -120,11 +152,15 @@ describe('private sessions', () => {
     const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
     render(<AgentPanel />)
 
+    const standard = screen.getByRole('button', { name: 'Standard', pressed: false })
+    expect(standard).toHaveTextContent(/^$/)
+    expect(standard).toHaveAttribute('title', 'Standard conversation. Click to make it private.')
+    expect(standard).toHaveAccessibleDescription(standard.title)
     send('before')
-    fireEvent.click(screen.getByRole('button', { name: 'Private' }))
-    expect(screen.getByText(/cannot be made public again/)).toBeInTheDocument()
+    fireEvent.click(standard)
+    expect(screen.getByText(/cannot be made public again/)).toHaveTextContent('A remote model receives them without a separate prompt.')
     fireEvent.click(screen.getByRole('button', { name: 'Make private' }))
-    await screen.findByRole('button', { name: /Private: nothing leaves/ })
+    const privateButton = await screen.findByRole('button', { name: 'Private', pressed: true })
     send('after')
 
     const sent = sentMessages(sendSpy)
@@ -133,9 +169,11 @@ describe('private sessions', () => {
     const metaCall = fetchSpy.mock.calls.find(([url]) => /\/projects\/PRJ-0001\/meta$/.test(String(url)))
     expect(metaCall).toBeDefined()
     expect(JSON.parse(String((metaCall![1] as RequestInit).body))).toEqual({ sensitivity: 'sensitive' })
-    // Final: the lock shows and offers no way back.
-    const lock = screen.getByRole('button', { name: /Private: nothing leaves/ })
-    fireEvent.click(lock)
+    expect(privateButton).toHaveTextContent(/^$/)
+    expect(privateButton.title).toMatch(/Private conversation. Outbound tools require approval/)
+    expect(privateButton).toHaveAccessibleDescription(privateButton.title)
+    expect(privateButton).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(privateButton)
     expect(screen.queryByText('Make private')).toBeNull()
   })
 
@@ -147,6 +185,17 @@ describe('private sessions', () => {
     expect(isPrivateSession('CHAT-1')).toBe(true)
     const apiUrl = useSettingsStore.getState().apiUrl
     expect(JSON.parse(localStorage.getItem('mira:privacy:sessions') ?? '{}')).toEqual({ [`${apiUrl}|CHAT-1`]: true })
+  })
+
+  it('restores the private lock when the engine confirms privacy on rebind', () => {
+    usePrivacyStore.getState().noteUnsupported('PRJ-0001')
+    render(<AgentPanel />)
+    expect(screen.getByRole('button', { name: 'Unavailable', pressed: false })).toBeVisible()
+    act(() => useAgentStore.getState().handleWsMessage({
+      type: 'session_private', session_id: 'PRJ-0001', content: '',
+    }))
+    expect(screen.getByRole('button', { name: 'Private', pressed: true })).toBeVisible()
+    expect(isPrivateSession('PRJ-0001')).toBe(true)
   })
 
   it('keeps privacy per engine: the same id on another engine is not private', () => {
@@ -162,7 +211,7 @@ describe('private sessions', () => {
     const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
     render(<AgentPanel />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Private' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Standard' }))
     fireEvent.click(screen.getByRole('button', { name: 'Make private' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not make this project private/)
@@ -178,6 +227,9 @@ describe('private sessions', () => {
       type: 'turn_finished', content: '', session_id: 'PRJ-0001',
       metadata: { turn_id: 't', stop_reason: 'completed' },
     }))
-    expect(screen.getByRole('button', { name: /does not support private conversations/ })).toBeInTheDocument()
+    const unavailable = screen.getByRole('button', { name: 'Unavailable', pressed: false })
+    expect(unavailable).toHaveTextContent(/^$/)
+    expect(unavailable.title).toMatch(/does not support private conversations/)
+    expect(unavailable).toHaveAccessibleDescription(unavailable.title)
   })
 })

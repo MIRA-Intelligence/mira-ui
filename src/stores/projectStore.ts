@@ -67,7 +67,7 @@ interface ProjectState {
   deleteTask: (id: string, deleteFiles?: boolean) => Promise<boolean>
   duplicateTask: (id: string) => void
   createProject: (input: NewProjectInput) => Promise<string>
-  createProjectShell: (displayName: string, options?: Pick<NewProjectInput, 'projectId' | 'projectParentDir' | 'allowExistingDir'>) => Promise<string>
+  createProjectShell: (displayName: string, options?: Pick<NewProjectInput, 'projectId' | 'projectParentDir' | 'allowExistingDir' | 'vaultConsent'>) => Promise<string>
   loadProjects: (options?: { replaceMissing?: boolean; refreshAll?: boolean }) => Promise<void>
   resetWorkspaceState: () => void
 }
@@ -577,6 +577,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       projectParentDir: input.projectParentDir,
       projectDir: input.projectDir,
       allowExistingDir: input.allowExistingDir,
+      vaultConsent: input.vaultConsent,
       runMode: mode,
       agentProfile,
       contractVersion,
@@ -624,6 +625,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     projectId: options?.projectId ?? newProjectSessionId(),
     projectParentDir: options?.projectParentDir,
     allowExistingDir: options?.allowExistingDir,
+    vaultConsent: options?.vaultConsent,
     displayName,
     description: '',
   }),

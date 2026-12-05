@@ -506,6 +506,7 @@ export interface InitiationResearchResult extends ResearchData {
 
 export interface NewProjectInput {
   allowExistingDir?: boolean
+  vaultConsent?: boolean
   projectId?: string
   displayName?: string
   projectParentDir?: string
@@ -525,6 +526,7 @@ export interface NewProjectInput {
 /* ── WebSocket protocol ─────────────────────────── */
 
 export interface WsMessage {
+  include_privacy?: boolean
   type: 'message' | 'command' | 'set_mode' | 'bind' | 'plan_answer' | 'plan_decision' | 'stop' | 'skill_fallback_response' | 'outbound_confirm_response'
   content: string
   session_id: string
@@ -555,7 +557,7 @@ export interface WsMessage {
 }
 
 export interface WsResponse {
-  type: 'response' | 'progress' | 'tool_call' | 'error' | 'stream_delta' | 'stream_reset' | 'stream_end' | 'stop_ack' | 'skill_fallback_required' | 'skill_loaded' | 'token_usage' | 'turn_started' | 'turn_finished' | 'outbound_confirm_request'
+  type: 'response' | 'progress' | 'tool_call' | 'error' | 'stream_delta' | 'stream_reset' | 'stream_end' | 'stop_ack' | 'skill_fallback_required' | 'skill_loaded' | 'token_usage' | 'turn_started' | 'turn_finished' | 'session_private' | 'outbound_confirm_request'
   session_id?: string
   content: string
   media?: string[]
@@ -563,7 +565,7 @@ export interface WsResponse {
   // outbound_confirm_request: what a private session wants to send off the computer.
   confirmation_id?: string
   tool?: string
-  kind?: 'network' | 'message' | 'mcp' | 'install'
+  kind?: 'network' | 'message' | 'mcp' | 'install' | 'write' | 'unsandboxed'
   target?: string
   summary?: string
   attachments?: string[]
@@ -589,6 +591,79 @@ export interface TurnEnd {
 export interface ActiveTurn {
   turn_id: string
   workflow_run_id: string | null
+}
+
+/** One entry of a conversation's send log (发送记录): an LLM request or an outbound tool decision. */
+export interface SendLogRecord {
+  id: string
+  time: string
+  kind: 'llm' | 'tool'
+  session: string
+  chat_id: string
+  sensitivity: 'normal' | 'sensitive'
+  provider?: string
+  model?: string
+  endpoint?: string
+  messages?: number
+  characters?: number
+  images?: number
+  tools?: number
+  sha256?: string
+  tool?: string
+  target?: string
+  decision?: 'allow' | 'confirm' | 'deny'
+  reason?: string
+  has_payload: boolean
+  payload?: unknown
+}
+
+export type VaultWarning = 'missing' | 'macos_privacy' | 'permission' | 'icloud' | 'onedrive' | 'policy'
+
+export interface VaultRoot {
+  path: string
+  default: boolean
+  exists: boolean
+  readable: boolean
+  warnings: VaultWarning[]
+  /** The folder as configured; null for the default vault. */
+  source: string | null
+}
+
+export interface VaultStatus {
+  paths: string[]
+  roots: VaultRoot[]
+  allowed_roots: string[]
+  platform: string
+}
+
+export type SandboxNetwork = 'full' | 'proxy' | 'none'
+
+/** The hosts commands may reach through the sandbox egress proxy (`sandboxNetwork = "proxy"`). */
+export interface SandboxAllowlist {
+  hosts: string[]
+  admin_hosts: string[]
+  preset: string[]
+  llm_hosts: string[]
+  network: SandboxNetwork
+  /** What the host policy leaves to the user; empty when the policy cannot be read. */
+  network_choices: SandboxNetwork[]
+  sandbox: string | null
+  /** The command sandbox switch for normal chats (missing on older engines). */
+  enabled?: boolean
+  /** The backend the switch uses: seatbelt (macOS) or bwrap (Linux); null where there is none. */
+  backend?: string | null
+  available?: boolean
+  reason?: string | null
+  /** The host policy sets the sandbox, so the switch is fixed. */
+  locked_by_policy?: boolean
+  /** Ask whether to run a command the sandbox stopped outside it. */
+  ask_outside?: boolean
+}
+
+export interface SendLogPage {
+  records: SendLogRecord[]
+  total: number
+  next_offset: number | null
 }
 
 export interface SkillLoadEvent {

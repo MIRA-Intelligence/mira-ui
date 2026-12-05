@@ -14,6 +14,8 @@
   --color-border: #d0d7de;
   --color-accent: #2563eb;
   --color-success: #16a34a;
+  --color-private-bg: #065f46;
+  --color-private-text: #ffffff;
   --color-warning: #d97706;
   /* Notices (Team Server, warnings): dark amber on pale amber, about 7:1. */
   --color-notice-text: #92400e;
@@ -35,6 +37,8 @@
   --color-border: #30363d;
   --color-accent: #3b82f6;
   --color-success: #22c55e;
+  --color-private-bg: #6ee7b7;
+  --color-private-text: #052e25;
   --color-warning: #f59e0b;
   --color-notice-text: #fcd34d;
   --color-notice-bg: rgba(245, 158, 11, 0.14);

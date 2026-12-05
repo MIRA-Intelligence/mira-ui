@@ -359,6 +359,36 @@ describe('McpPage', () => {
     })
   })
 
+  it('marks remote servers as third party and says how private conversations call each kind', async () => {
+    vi.mocked(fetchMcpOverview).mockResolvedValue(overview({
+      servers: [
+        server(),
+        server({ name: 'hosted', catalog_id: '', description: null, transport: 'streamableHttp', command: '', args: [],
+          url: 'https://paper2agent-tissue-mcp.hf.space/mcp' }),
+        server({ name: 'tissue', catalog_id: '', description: null, command: '/m/tissue/.venv/bin/python', bundle: true }),
+      ],
+    }))
+    render(<McpPage />)
+    const hosted = await screen.findByRole('button', { name: 'hosted' })
+    expect(within(hosted).getByText('Remote · third party')).toBeInTheDocument()
+    expect(within(screen.getByRole('button', { name: 'tissue' })).queryByText('Remote · third party')).not.toBeInTheDocument()
+    expect(within(screen.getByRole('button', { name: 'GitHub' })).getByText('Remote · third party')).toBeInTheDocument()
+
+    fireEvent.click(hosted)
+    let dialog = await screen.findByRole('dialog', { name: 'hosted' })
+    expect(within(dialog).getByText(/goes to paper2agent-tissue-mcp\.hf\.space/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Cancel' })[0])
+
+    fireEvent.click(screen.getByRole('button', { name: 'tissue' }))
+    dialog = await screen.findByRole('dialog', { name: 'tissue' })
+    expect(within(dialog).getByText(/supported sandbox.*runs offline.*regular server require approval/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Cancel' })[0])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Time' }))
+    dialog = await screen.findByRole('dialog', { name: 'Time' })
+    expect(within(dialog).getByText(/may still use the network/)).toBeInTheDocument()
+  })
+
   it('surfaces load errors', async () => {
     vi.mocked(fetchMcpOverview).mockRejectedValue(new Error('MCP servers are not supported by this engine version.'))
     render(<McpPage />)

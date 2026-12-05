@@ -322,6 +322,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     // observe every token that preceded it.
     if (msg.type !== 'stream_delta' && _pendingDeltas.size > 0) get().flushStreamDeltas()
     const sessionId = msg.session_id ?? '_unknown'
+    if (msg.type === 'session_private') {
+      if (msg.session_id) usePrivacyStore.getState().notePrivate(msg.session_id)
+      return
+    }
     if (msg.type === 'token_usage') {
       if (msg.session_id) useTokenUsageStore.getState().ingest(msg.session_id, msg.metadata?.token_usage)
       return
