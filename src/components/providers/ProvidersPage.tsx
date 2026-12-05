@@ -10,7 +10,6 @@ import {
   type ModelParamRule,
   type ModelParamValue,
   type ProviderUpdate,
-  type ReasoningEffort,
   type RuntimeConfigPayload,
   type RuntimeProviderSettings,
   type TeamRole,
@@ -53,13 +52,10 @@ const MODEL_PARAMS_VIEW = '__model_params__'
 // Sentinel "provider" id selecting the agent runtime settings editor.
 const RUNTIME_VIEW = '__runtime__'
 
-const REASONING_OPTIONS: Exclude<ReasoningEffort, null>[] = ['low', 'medium', 'high', 'adaptive']
-
 // Editable form state for the agent runtime knobs (reasoning / temperature /
 // tool iterations / workspace restriction). Persisted to whichever engine the
 // UI is connected to, so local and remote behave identically.
 interface RuntimeForm {
-  reasoningEffort: ReasoningEffort
   maxToolIterations: string
   autoMaxRounds: string
   restrictToWorkspace: boolean
@@ -68,7 +64,6 @@ interface RuntimeForm {
 function buildRuntimeForm(payload: RuntimeConfigPayload): RuntimeForm {
   const r = payload.runtime
   return {
-    reasoningEffort: r.reasoning_effort,
     maxToolIterations: String(r.max_tool_iterations),
     autoMaxRounds: String(r.auto_max_rounds),
     restrictToWorkspace: r.restrict_to_workspace,
@@ -442,6 +437,9 @@ export function ProvidersPage() {
       // the curated list directly; the user picks which ones to add.
       setFetchedModels(result.models)
       setFeedback({ text: t('providersFetchSuccess', lang, { count: result.models.length }), error: false })
+      // Refresh the composer's capabilities even when the user keeps the current model.
+      const refreshed = await fetchRuntimeConfig(apiUrl)
+      if (useSettingsStore.getState().apiUrl === apiUrl) setRuntimeConfig(refreshed)
     } catch (error) {
       setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
     } finally {
@@ -565,7 +563,6 @@ export function ProvidersPage() {
         if (!Number.isInteger(maxRounds) || maxRounds < 1) {
           throw new Error(t('runtimeMaxRoundsInvalid', lang))
         }
-        runtime.reasoning_effort = runtimeForm.reasoningEffort
         runtime.max_tool_iterations = maxIter
         runtime.auto_max_rounds = maxRounds
         runtime.restrict_to_workspace = runtimeForm.restrictToWorkspace
@@ -1305,22 +1302,6 @@ function RuntimeSettingsEditor({
       <div>
         <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">{t('runtimeTitle', lang)}</h3>
         <p className="text-[11px] text-[var(--color-text-muted)] mt-1 leading-relaxed">{t('runtimeHint', lang)}</p>
-      </div>
-
-      <div>
-        <FieldLabel text={t('runtimeReasoning', lang)} />
-        <select
-          value={form.reasoningEffort ?? ''}
-          onChange={(e) => update({ reasoningEffort: e.target.value ? (e.target.value as Exclude<ReasoningEffort, null>) : null })}
-          className={inputClass}
-        >
-          <option value="">{t('runtimeReasoningDisabled', lang)}</option>
-          {REASONING_OPTIONS.map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
       </div>
 
       <div>

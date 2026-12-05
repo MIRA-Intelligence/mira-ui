@@ -1,7 +1,9 @@
-import { act, render, screen, fireEvent, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentPanel } from './AgentPanel'
+import type { RuntimeConfigPayload } from '@/services/runtimeConfig'
+import * as runtimeConfig from '@/services/runtimeConfig'
 import { wsClient } from '@/services/websocket'
 import { useAgentStore } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
@@ -52,6 +54,52 @@ describe('AgentPanel keyboard behavior', () => {
         ],
       },
     })
+  })
+
+  it('shows the current route’s effort levels and uses model default for an incompatible preference', () => {
+    const setLevels = (options: RuntimeConfigPayload['runtime']['reasoning_effort_options']) =>
+      act(() => useSettingsStore.setState({
+        runtimeConfig: {
+          runtime: { reasoning_effort: 'xhigh', reasoning_effort_options: options },
+        } as RuntimeConfigPayload,
+      }))
+    setLevels(['low', 'medium', 'high', 'xhigh'])
+    render(<AgentPanel />)
+    const picker = screen.getByRole('combobox', { name: 'Reasoning effort' })
+    expect(picker).toHaveValue('xhigh')
+    expect(screen.queryByRole('option', { name: 'adaptive' })).toBeNull()
+    setLevels(['low', 'high', 'max'])
+    expect(picker).toHaveValue('')
+    expect(screen.getByRole('option', { name: 'max' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'xhigh' })).toBeNull()
+    setLevels([])
+    expect(picker).toBeDisabled()
+    expect(screen.getByRole('option', { name: 'Model default' })).toBeInTheDocument()
+    setLevels(undefined)
+    expect(picker).toBeDisabled()
+    expect(picker).toHaveValue('xhigh')
+  })
+
+  it('saves a provider-reported level to the active engine and clears it on Model default', async () => {
+    const config = {
+      runtime: { reasoning_effort: null, reasoning_effort_options: ['low', 'ultra'], reasoning_effort_source: 'provider' },
+    } as RuntimeConfigPayload
+    useSettingsStore.setState({ runtimeConfig: config })
+    const save = vi.spyOn(runtimeConfig, 'saveProvidersConfig').mockImplementation(async ({ runtime }) => ({
+      ...config,
+      runtime: { ...config.runtime, reasoning_effort: runtime?.reasoning_effort ?? null },
+    }))
+    render(<AgentPanel />)
+    const picker = screen.getByRole('combobox', { name: 'Reasoning effort' })
+    const apiUrl = useSettingsStore.getState().apiUrl
+    expect(picker.closest('label')).toHaveAttribute('title', 'Levels reported by the provider for this model.')
+    fireEvent.change(picker, { target: { value: 'ultra' } })
+    await waitFor(() => expect(picker).toHaveValue('ultra'))
+    expect(save).toHaveBeenNthCalledWith(1, { runtime: { reasoning_effort: 'ultra' } }, apiUrl)
+    fireEvent.change(picker, { target: { value: '' } })
+    await waitFor(() => expect(picker).toHaveValue(''))
+    expect(save).toHaveBeenNthCalledWith(2, { runtime: { reasoning_effort: null } }, apiUrl)
+    expect(useSettingsStore.getState().runtimeConfig?.runtime.reasoning_effort).toBeNull()
   })
 
   it('explains a turn that hit the tool-call limit and offers to continue', () => {

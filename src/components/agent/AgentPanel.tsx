@@ -7,6 +7,7 @@ import { useUiStore } from '@/stores/uiStore'
 import { useSettingsStore, type Language } from '@/stores/settingsStore'
 import { wsClient } from '@/services/websocket'
 import { fetchSessionHistory } from '@/services/api'
+import { saveProvidersConfig } from '@/services/runtimeConfig'
 import { LogEntry } from './LogEntry'
 import { formatTime } from '@/lib/utils'
 import type { LogEntry as AgentLogEntry, TurnStopReason } from '@/types'
@@ -108,6 +109,19 @@ function ChatComposer({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const resizeDragRef = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null)
   const sendShortcut = useSettingsStore((s) => s.sendShortcut ?? 'enter')
+  const apiUrl = useSettingsStore((s) => s.apiUrl)
+  const runtime = useSettingsStore((s) => s.runtimeConfig?.runtime)
+  const effortOptions = runtime?.reasoning_effort_options
+  const preference = runtime?.reasoning_effort
+  const selectedEffort = effortOptions
+    ? effortOptions.find((effort) => effort === preference) ?? ''
+    : preference ?? ''
+  const effortHint = !effortOptions ? t('runtimeReasoningOlderEngine', lang)
+    : effortOptions.length === 0 ? t('runtimeReasoningUnavailable', lang)
+    : runtime?.reasoning_effort_source === 'model' ? t('runtimeReasoningFromModel', lang)
+    : runtime?.reasoning_effort_source === 'provider' ? t('runtimeReasoningFromProvider', lang) : undefined
+  const [savingEffort, setSavingEffort] = useState(false)
+  const [effortError, setEffortError] = useState('')
   const draftPrompt = useUiStore((s) => s.agentDraftPrompt)
   const appMode = useProjectStore((s) => s.appMode)
 
@@ -172,9 +186,23 @@ function ChatComposer({
       .filter((name) => available.has(name))
   }, [availableSkills, input])
 
+  const changeEffort = async (value: string) => {
+    setSavingEffort(true)
+    setEffortError('')
+    try {
+      const result = await saveProvidersConfig({ runtime: { reasoning_effort: value || null } }, apiUrl)
+      const settings = useSettingsStore.getState()
+      if (settings.apiUrl === apiUrl) settings.setRuntimeConfig(result)
+    } catch (error) {
+      if (useSettingsStore.getState().apiUrl === apiUrl) setEffortError(String(error))
+    } finally {
+      setSavingEffort(false)
+    }
+  }
+
   const sendCurrent = () => {
     const text = input.trim()
-    if (!text || !sessionId) return
+    if (!text || !sessionId || savingEffort) return
     onSend(text, Array.from(new Set([...selectedSkills, ...mentionedSkills])))
     setInput('')
     setSelectedSkills([])
@@ -246,7 +274,7 @@ function ChatComposer({
         </div>
         <KnowledgePicker sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping} />
         <PrivacyToggle sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping} />
-        <div className="relative min-w-0 flex-1 self-end">
+        <div className="relative min-w-0 flex-1 self-end rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] focus-within:border-[var(--color-accent)]">
           <textarea
             ref={textareaRef}
             value={input}
@@ -267,7 +295,7 @@ function ChatComposer({
               : t('selectProjectFirst', lang)}
             disabled={!sessionId || isStopping}
             rows={1}
-            className="block h-10 min-h-10 max-h-[240px] w-full overflow-y-auto resize-none rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-3 py-2 pr-8 text-sm text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)] disabled:opacity-50"
+            className="block h-10 min-h-10 max-h-[240px] w-full overflow-y-auto resize-none rounded-lg bg-transparent px-3 py-2 pr-8 text-sm text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)] disabled:opacity-50"
           />
           <button
             type="button"
@@ -294,10 +322,29 @@ function ChatComposer({
               <path d="M5.25 5.25h2.5a1.25 1.25 0 0 1 1.25 1.25V9" />
             </svg>
           </button>
+          <div className="flex justify-end px-1.5 pb-1">
+            <label title={effortHint} className="flex min-w-0 items-center gap-1 text-[11px] text-[var(--color-text-muted)]">
+              <span className="truncate">{t('runtimeReasoning', lang)}</span>
+              <select
+                aria-label={t('runtimeReasoning', lang)}
+                value={selectedEffort}
+                disabled={!effortOptions?.length || savingEffort}
+                onChange={(event) => void changeEffort(event.target.value)}
+                className="max-w-full rounded bg-[var(--color-bg-secondary)] px-1 py-0.5 text-[var(--color-text-secondary)] disabled:opacity-50"
+              >
+                <option value="">{t('runtimeReasoningDefault', lang)}</option>
+                {!effortOptions && preference && <option value={preference}>{preference}</option>}
+                {effortOptions?.map((effort) => (
+                  <option key={effort} value={effort}>{effort}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {effortError && <p role="alert" className="px-2 pb-1 text-xs text-red-400">{effortError}</p>}
         </div>
         <button
           onClick={sendCurrent}
-          disabled={!sessionId || isStopping}
+          disabled={!sessionId || isStopping || savingEffort}
           className="h-10 px-3 py-2 rounded-lg bg-[var(--color-accent)] text-white text-sm font-medium hover:bg-[var(--color-accent)]/80 transition-colors shrink-0 disabled:opacity-50"
         >
           {t('send', lang)}

@@ -1,7 +1,8 @@
 import { useSettingsStore } from '@/stores/settingsStore'
 
 export type RuntimeProviderName = string
-export type ReasoningEffort = 'low' | 'medium' | 'high' | 'adaptive' | null
+// Model catalogues can introduce effort values without an Engine or UI release.
+export type ReasoningEffort = string | null
 export type RuntimeSetupCode = 'missing_runtime' | 'unknown_provider' | 'missing_api_base' | 'missing_api_key'
 
 export interface RuntimeProviderSettings {
@@ -107,6 +108,8 @@ export interface RuntimeConfigPayload {
     /** What the primary model's provider does with what Mira sends (older engines omit it). */
     data_terms?: DataTerms | null
     reasoning_effort: ReasoningEffort
+    reasoning_effort_options?: string[]
+    reasoning_effort_source?: 'provider' | 'model' | 'unknown'
     temperature: number | null
     max_tool_iterations: number
     auto_max_rounds: number

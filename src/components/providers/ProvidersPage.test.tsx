@@ -362,8 +362,8 @@ describe('ProvidersPage', () => {
       max_tool_iterations: 150,
       auto_max_rounds: 50,
       restrict_to_workspace: true,
-      reasoning_effort: null,
     })
+    expect(arg.runtime).not.toHaveProperty('reasoning_effort')
     // Temperature is no longer part of the runtime view.
     expect(arg.runtime).not.toHaveProperty('temperature')
   })
