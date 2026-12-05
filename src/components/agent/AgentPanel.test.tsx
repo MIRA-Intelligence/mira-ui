@@ -92,12 +92,16 @@ describe('AgentPanel keyboard behavior', () => {
     render(<AgentPanel />)
     const picker = screen.getByRole('combobox', { name: 'Reasoning effort' })
     const apiUrl = useSettingsStore.getState().apiUrl
-    expect(picker.closest('label')).toHaveAttribute('title', 'Levels reported by the provider for this model.')
+    const control = picker.closest('label')
+    expect(control).toHaveAttribute('title', 'Reasoning effort · Model default · Levels reported by the provider for this model.')
+    expect(control?.querySelector('span[aria-hidden="true"]')).toBeNull()
     fireEvent.change(picker, { target: { value: 'ultra' } })
     await waitFor(() => expect(picker).toHaveValue('ultra'))
+    expect(control?.querySelector('span[aria-hidden="true"]')).toHaveTextContent('ultra')
     expect(save).toHaveBeenNthCalledWith(1, { runtime: { reasoning_effort: 'ultra' } }, apiUrl)
     fireEvent.change(picker, { target: { value: '' } })
     await waitFor(() => expect(picker).toHaveValue(''))
+    expect(control?.querySelector('span[aria-hidden="true"]')).toBeNull()
     expect(save).toHaveBeenNthCalledWith(2, { runtime: { reasoning_effort: null } }, apiUrl)
     expect(useSettingsStore.getState().runtimeConfig?.runtime.reasoning_effort).toBeNull()
   })
@@ -194,6 +198,16 @@ describe('AgentPanel keyboard behavior', () => {
     expect(textarea).toHaveClass('h-10', 'min-h-10')
     expect(textarea).toHaveAttribute('rows', '1')
     expect(screen.getByRole('button', { name: 'Drag upward to expand the input' })).toHaveClass('cursor-ns-resize')
+  })
+
+  it('fits wrapped text up to the height limit and shrinks when the message is shortened', () => {
+    render(<AgentPanel />)
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement
+    vi.spyOn(textarea, 'scrollHeight', 'get').mockImplementation(() => textarea.value.length > 20 ? 300 : 40)
+    fireEvent.change(textarea, { target: { value: 'one long line that wraps across the composer' } })
+    expect(textarea.style.height).toBe('240px')
+    fireEvent.change(textarea, { target: { value: 'short' } })
+    expect(textarea.style.height).toBe('40px')
   })
 
   it('fills the Quick Chat composer from a home prompt without sending it', () => {
