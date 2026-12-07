@@ -104,6 +104,19 @@ describe('McpPage', () => {
     vi.mocked(fetchMcpOverview).mockResolvedValue(overview())
   })
 
+  it('keeps an existing official TotalSegmentator configuration as a single installed server', async () => {
+    const name = 'TotalSegmentator'
+    vi.mocked(fetchMcpOverview).mockResolvedValue(overview({
+      servers: [server({ name, catalog_id: '', command: 'totseg_mcp' })],
+      catalog: [entry({ id: name, name })],
+    }))
+    render(<McpPage />)
+    const card = await screen.findByRole('button', { name })
+    expect(within(card).getByText('Ready')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: /Available/ }))
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+  })
+
   it('shows installed and installable servers as a grid of cards', async () => {
     render(<McpPage />)
     expect(await screen.findByRole('button', { name: 'arXiv' })).toBeInTheDocument()

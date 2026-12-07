@@ -22,7 +22,7 @@ describe('ServerEditorDialog tool policy', () => {
   beforeEach(() => {
     useSettingsStore.setState({ language: 'en' })
     vi.mocked(mcpService.fetchMcpTools).mockReset()
-    vi.mocked(mcpService.fetchMcpTools).mockResolvedValue({ ok: true, server: 'segmentation', tools: TOOLS })
+    vi.mocked(mcpService.fetchMcpTools).mockResolvedValue({ ok: true, server: 'batch-worker', tools: TOOLS })
   })
 
   it('preserves hidden credentials and an empty allowlist across edits', () => {
@@ -35,7 +35,7 @@ describe('ServerEditorDialog tool policy', () => {
 
   it('loads tools and saves per-tool enablement and policy', async () => {
     const onSave = vi.fn()
-    const initial = draftFromEntry('segmentation', {
+    const initial = draftFromEntry('batch-worker', {
       command: 'python',
       permission: 'auto',
       enabledTools: ['*'],
@@ -54,7 +54,7 @@ describe('ServerEditorDialog tool policy', () => {
     )
 
     await screen.findByTestId('mcp-tool-row-submit_batch')
-    expect(mcpService.fetchMcpTools).toHaveBeenCalledWith('segmentation', true)
+    expect(mcpService.fetchMcpTools).toHaveBeenCalledWith('batch-worker', true)
     expect(screen.getByLabelText('submit_batch permission')).toHaveValue('confirm')
 
     fireEvent.click(screen.getByLabelText('list_tasks'))
@@ -93,9 +93,9 @@ describe('ServerEditorDialog tool policy', () => {
   })
 
   it('locks engine-managed connection fields for bundled servers', async () => {
-    const initial = draftFromEntry('segmentation', {
+    const initial = draftFromEntry('batch-worker', {
       command: 'python',
-      args: ['-m', 'mira_mcps.segmentation'],
+      args: ['-m', 'example_batch_worker'],
       env: { TOTALSEG_HOME_DIR: '/tools/home' },
     })
 
@@ -122,7 +122,7 @@ describe('ServerEditorDialog tool policy', () => {
 
   it('treats unchecking every tool as none, not as all', async () => {
     const onSave = vi.fn()
-    const initial = draftFromEntry('segmentation', { command: 'python', enabledTools: ['*'] })
+    const initial = draftFromEntry('batch-worker', { command: 'python', enabledTools: ['*'] })
 
     render(
       <ServerEditorDialog
