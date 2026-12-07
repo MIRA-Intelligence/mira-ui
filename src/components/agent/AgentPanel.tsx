@@ -341,20 +341,19 @@ function ChatComposer({
             onPointerMove={continueResize}
             onPointerUp={endResize}
             onPointerCancel={endResize}
-            className="group absolute left-1/2 -top-1.5 flex h-3 w-9 -translate-x-1/2 cursor-ns-resize touch-none select-none items-center justify-center rounded focus-visible:outline-[var(--color-accent)] disabled:pointer-events-none"
+            className="absolute -right-1 -top-3 size-6 cursor-ns-resize touch-none select-none rounded text-[var(--color-text-muted)] hover:text-[var(--color-accent)] focus-visible:text-[var(--color-accent)] focus-visible:outline-[var(--color-accent)] active:text-[var(--color-accent)] disabled:pointer-events-none disabled:opacity-50"
           >
-            <span aria-hidden="true" className="h-0.5 w-4 rounded-full bg-[var(--color-border)] group-hover:bg-[var(--color-text-muted)]" />
+            <svg aria-hidden="true" viewBox="0 0 14 14" className="pointer-events-none absolute right-1 top-3 size-3.5 overflow-visible" fill="none">
+              <path d="M1 0h5a8 8 0 0 1 8 8v3" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+            </svg>
           </button>
-          <label title={effortTitle} className="relative mb-1.5 mr-1.5 inline-flex h-7 shrink-0 items-center gap-px rounded-md px-1 text-[11px] leading-none text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] focus-within:ring-1 focus-within:ring-[var(--color-accent)] has-[:disabled]:opacity-50">
+          <label title={effortTitle} className="relative mb-1 mr-1.5 inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md px-1 text-[11px] leading-none text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] focus-within:ring-1 focus-within:ring-[var(--color-accent)] has-[:disabled]:opacity-50">
             {selectedEffort && (
               <span aria-hidden="true" className="hidden max-w-[7ch] truncate @min-[12rem]/composer:inline">{selectedEffort}</span>
             )}
             <svg aria-hidden="true" viewBox="0 0 20 20" className={selectedEffort ? 'size-3.5 text-[var(--color-accent)] @min-[12rem]/composer:hidden' : 'size-3.5'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
               <path d="M3 14a7 7 0 1 1 14 0M10 12l3-4" />
               <circle cx="10" cy="12" r="1" fill="currentColor" />
-            </svg>
-            <svg aria-hidden="true" viewBox="0 0 10 10" className="size-2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="m2 4 3 3 3-3" />
             </svg>
             <select
               aria-label={t('runtimeReasoning', lang)}
