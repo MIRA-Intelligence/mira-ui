@@ -1,3 +1,5 @@
+import { ServerEditorDialog, draftFromEntry, draftPayload } from './ServerEditorDialog'
+import { McpToolRunner } from './McpToolRunner'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useUiStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -485,6 +487,9 @@ function InstalledServerView({
   const runTest = useMcpStore((s) => s.test)
   const busy = useMcpStore((s) => s.busy === server.name)
   const test = useMcpStore((s) => s.tests[server.name])
+  const [editing, setEditing] = useState(false)
+  const editError = useMcpStore((s) => s.error)
+  const [runnerOpen, setRunnerOpen] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
   const launch = server.transport === 'stdio' ? [server.command, ...server.args].join(' ') : server.url
 
@@ -542,6 +547,20 @@ function InstalledServerView({
       </dl>
 
       <div className="space-y-2">
+        <button type="button" disabled={locked || busy} onClick={() => setEditing(true)} className={secondaryButton}>
+          {t('mcpEditServerTitle', lang)}
+        </button>
+        {editing && !locked && <ServerEditorDialog mode="edit" busy={busy} error={editError} bundled={server.bundle}
+          initial={draftFromEntry(server.name, { ...server, type: server.transport, description: server.custom_description })}
+          onCancel={() => setEditing(false)}
+          onSave={async (draft) => {
+            const { type, ...patch } = draftPayload(draft, server)
+            if (await update(server.name, { ...patch, transport: type as McpServer['transport'] })) setEditing(false)
+          }} />}
+        {runnerOpen && server.enabled && !locked && <McpToolRunner server={server.name} onClose={() => setRunnerOpen(false)} />}
+        <button type="button" disabled={locked || !server.enabled} onClick={() => setRunnerOpen(true)} className={secondaryButton}>
+          {lang === 'zh' ? '调用 MCP 工具' : 'Run MCP tool'}
+        </button>
         <button type="button" onClick={() => void runTest(server.name)} disabled={test === 'running'} className={secondaryButton}>
           {test === 'running' ? t('mcpTesting', lang) : t('mcpTest', lang)}
         </button>

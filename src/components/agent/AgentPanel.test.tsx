@@ -1,4 +1,4 @@
-import { act, render, screen, fireEvent } from '@testing-library/react'
+import { act, render, screen, fireEvent, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentPanel } from './AgentPanel'
@@ -157,6 +157,77 @@ describe('AgentPanel keyboard behavior', () => {
     expect(screen.getByRole('textbox')).toHaveValue('Help outline a research question')
     expect(useUiStore.getState().agentDraftPrompt).toBeNull()
     expect(sendSpy.mock.calls.filter(([payload]) => payload.type === 'message')).toHaveLength(0)
+  })
+
+  it('renders interaction cards inside the scrollable message stream', () => {
+    useAgentStore.getState().addUserInteraction('PRJ-0001', {
+      interaction_id: 'int-inline',
+      kind: 'question',
+      locale: 'en',
+      questions: [{
+        id: 'task',
+        question: 'Which task?',
+        kind: 'single',
+        options: [{ label: 'MR total', value: 'total_mr' }],
+        allow_custom: true,
+        required: true,
+      }],
+    })
+
+    render(<AgentPanel />)
+
+    const stream = screen.getByTestId('agent-message-stream')
+    expect(within(stream).getByText('Your input is needed')).toBeInTheDocument()
+    expect(within(stream).getByRole('button', { name: /MR total/ })).toBeInTheDocument()
+  })
+
+  it('keeps preceding conversation visible when a tall interaction card appears', () => {
+    const rect = (top: number): DOMRect => ({
+      top,
+      bottom: top + 100,
+      left: 0,
+      right: 400,
+      width: 400,
+      height: 100,
+      x: 0,
+      y: top,
+      toJSON: () => ({}),
+    } as DOMRect)
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const testId = this.getAttribute('data-testid')
+      if (testId === 'agent-message-stream') return rect(100)
+      if (testId === 'interaction-anchor') return rect(900)
+      return rect(0)
+    })
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback: FrameRequestCallback) => {
+      callback(0)
+      return 1
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+
+    render(<AgentPanel />)
+    const stream = screen.getByTestId('agent-message-stream')
+    Object.defineProperty(stream, 'scrollHeight', { configurable: true, value: 3000 })
+    Object.defineProperty(stream, 'clientHeight', { configurable: true, value: 500 })
+    stream.scrollTop = 800
+
+    act(() => {
+      useAgentStore.getState().addUserInteraction('PRJ-0001', {
+        interaction_id: 'int-anchor',
+        kind: 'question',
+        locale: 'en',
+        questions: [{
+          id: 'task',
+          question: 'Which task?',
+          kind: 'single',
+          options: [{ label: 'MR total', value: 'total_mr' }],
+          required: true,
+        }],
+      })
+    })
+
+    expect(screen.getByTestId('interaction-anchor')).toBeInTheDocument()
+    expect(stream.scrollTop).toBe(1450)
   })
 
   it('supports the legacy Shift+Enter send shortcut', () => {

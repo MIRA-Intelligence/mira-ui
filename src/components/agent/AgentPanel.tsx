@@ -18,7 +18,9 @@ import { PrivacyToggle } from '@/components/agent/PrivacyToggle'
 import { isPrivateSession } from '@/stores/privacyStore'
 import { PIPELINE_STAGES } from '@/components/workflow/PipelineOverview'
 import { WorkflowInteractionPanel } from '@/components/workflow/WorkflowInteractionPanel'
+import { UserInteractionPanel } from '@/components/agent/UserInteractionPanel'
 import { buildWorkflowCandidates, resolveWorkflowCandidate } from '@/lib/workflowCandidates'
+import type { UserInteractionRequest } from '@/types'
 
 function createClientId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
@@ -418,6 +420,7 @@ const TURN_END_NOTICES: Partial<Record<TurnStopReason, I18nKey>> = {
 // Endings the user can resume by just asking Mira to carry on.
 const CONTINUABLE: ReadonlySet<TurnStopReason> = new Set(['max_iterations', 'max_tokens'])
 const EMPTY_LOGS: AgentLogEntry[] = []
+const EMPTY_INTERACTIONS: UserInteractionRequest[] = []
 // How close to the bottom (px) the user must be for auto-scroll to keep following.
 const SCROLL_STICK_THRESHOLD_PX = 48
 
@@ -492,6 +495,9 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         : undefined
 
   const logs = useAgentStore((s) => (conversationId ? s.logsByProject[conversationId] : undefined)) ?? EMPTY_LOGS
+  const userInteractions = useAgentStore((s) => (
+    conversationId ? s.userInteractionsBySession[conversationId] : undefined
+  )) ?? EMPTY_INTERACTIONS
   // Streaming is tracked per session so a different session's activity never
   // lights up this panel (e.g. a freshly created chat).
   const isStreaming = useAgentStore((s) => Boolean(conversationId && s.streamingBySession[conversationId]))
@@ -539,6 +545,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
 
   const [collapsedProgressGroups, setCollapsedProgressGroups] = useState<Record<string, boolean>>({})
   const scrollRef = useRef<HTMLDivElement>(null)
+  const interactionAnchorRef = useRef<HTMLDivElement>(null)
 
   const renderItems = useMemo<RenderItem[]>(() => {
     const items: RenderItem[] = []
@@ -595,7 +602,36 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   useEffect(() => {
     const el = scrollRef.current
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight
-  }, [logs.length, tailLength, showThinking, conversationId, pendingInteractionId])
+  }, [
+    logs.length,
+    tailLength,
+    showThinking,
+    conversationId,
+    pendingInteractionId,
+  ])
+
+  const interactionKey = userInteractions.map((item) => item.interaction_id).join('|')
+  const previousInteractionKey = useRef('')
+  useEffect(() => {
+    const isNewInteraction = Boolean(interactionKey) && interactionKey !== previousInteractionKey.current
+    previousInteractionKey.current = interactionKey
+    if (!isNewInteraction || !stickToBottom.current) return
+    const frame = requestAnimationFrame(() => {
+      const stream = scrollRef.current
+      const anchor = interactionAnchorRef.current
+      if (!stream || !anchor) return
+      const streamRect = stream.getBoundingClientRect()
+      const anchorRect = anchor.getBoundingClientRect()
+      // Keep some of the preceding conversation visible above a tall card
+      // instead of slamming the stream to the bottom and hiding the context.
+      const contextMargin = Math.min(160, stream.clientHeight * 0.3)
+      stream.scrollTop = Math.max(
+        0,
+        stream.scrollTop + anchorRect.top - streamRect.top - contextMargin,
+      )
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [interactionKey])
 
   useEffect(() => {
     setCollapsedProgressGroups({})
@@ -799,7 +835,12 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       )}
 
       {/* Message stream */}
-      <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto min-h-0">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        data-testid="agent-message-stream"
+        className="flex-1 overflow-y-auto min-h-0"
+      >
         {renderItems.map((item) => {
           if (item.kind === 'activity_group') {
             const collapsed = collapsedProgressGroups[item.id] ?? !showProgressMessages
@@ -874,7 +915,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
                   )}
                   {autoNotice ?? entry.content}
                 </div>
-                {autoNotice === null && <div className="flex justify-end mt-1 mr-0.5 opacity-0 group-hover/msg:opacity-100 transition-opacity">
+                {autoNotice === null && entry.metadata?._interaction_answer !== true && <div className="flex justify-end mt-1 mr-0.5 opacity-0 group-hover/msg:opacity-100 transition-opacity">
                   <button
                     onClick={() => handleResend(entry.content)}
                     title={t('resend', lang)}
@@ -925,6 +966,17 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
             <WorkflowInteractionPanel projectId={selectedTaskId} run={selectedWorkflowRun} />
           </div>
         )}
+
+        {sessionId && conversationId && userInteractions.length > 0 && (
+          <div ref={interactionAnchorRef} data-testid="interaction-anchor">
+            <UserInteractionPanel
+              sessionId={sessionId}
+              conversationId={conversationId}
+              interactions={userInteractions}
+            />
+          </div>
+        )}
+
 
         {!isStreaming && lastTurnEnd && (
           <TurnEndNotice

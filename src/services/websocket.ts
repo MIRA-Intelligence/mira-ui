@@ -17,6 +17,7 @@ function withTurnEvents(wsUrl: string): string {
   try {
     const url = new URL(wsUrl)
     url.searchParams.set('turn_events', '1')
+    url.searchParams.set('interactions', '1')
     return url.toString()
   } catch {
     return wsUrl

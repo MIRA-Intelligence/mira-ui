@@ -1,3 +1,4 @@
+import type { McpCallResult, McpManifestResponse, McpToolsResponse } from '@/types'
 import { useSettingsStore } from '@/stores/settingsStore'
 
 export type McpTransport = 'stdio' | 'sse' | 'streamableHttp' | ''
@@ -30,6 +31,9 @@ export interface McpCatalogEntry {
 export interface McpServer {
   name: string
   catalog_id: string
+  custom_description?: string
+  permission?: 'auto' | 'confirm' | 'blocked'
+  permission_overrides?: Record<string, 'auto' | 'confirm' | 'blocked'>
   icon: string
   description: LocalizedText | null
   homepage: string
@@ -69,6 +73,7 @@ export interface McpCustomServer {
 }
 
 export type McpServerPatch = {
+  transport?: McpTransport
   enabled?: boolean
   command?: string
   args?: string[]
@@ -175,4 +180,63 @@ export function installMcpBundle(token: string, body: { name: string; entry: str
 
 export function fetchMcpBundleJob(id: string): Promise<McpBundleJob> {
   return request(`${base()}/bundles/jobs/${encodeURIComponent(id)}`)
+}
+
+/** Tool definitions (with JSON Schema) for any configured server. */
+export async function fetchMcpTools(name: string, includeDisabled = false): Promise<McpToolsResponse> {
+  return request(`${server(name)}/tools${includeDisabled ? '?include_disabled=1' : ''}`)
+}
+
+/** Optional mira.ui.json: roles, primary fields and bilingual labels. */
+export async function fetchMcpManifest(name: string): Promise<McpManifestResponse> {
+  return request(`${server(name)}/manifest`)
+}
+
+/**
+ * Call one tool. Tool-level failures come back as a normal payload with
+ * ``ok: false`` rather than an HTTP error, so the result is always parsed.
+ */
+export async function callMcpTool(
+  name: string,
+  tool: string,
+  args: Record<string, unknown>,
+  timeout?: number,
+  confirmed?: boolean,
+): Promise<McpCallResult> {
+  const resp = await fetch(
+    `${server(name)}/tools/${encodeURIComponent(tool)}/call`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ arguments: args, timeout, confirmed }),
+    },
+  )
+  const data = (await resp.json().catch(() => null)) as McpCallResult | { error?: string } | null
+  if (data && typeof data === 'object' && 'ok' in data) return data as McpCallResult
+  throw new Error((data as { error?: string } | null)?.error ?? `HTTP ${resp.status}`)
+}
+
+/** Answer a blocking ask_user / MCP form / confirmation. */
+export async function answerInteraction(
+  interactionId: string,
+  response: unknown,
+): Promise<void> {
+  const resp = await fetch(
+    `${useSettingsStore.getState().apiUrl}/interactions/${encodeURIComponent(interactionId)}/answer`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ response }),
+    },
+  )
+  if (!resp.ok) {
+    let message = `HTTP ${resp.status}`
+    try {
+      const data = await resp.json()
+      if (typeof data?.error === 'string' && data.error) message = data.error
+    } catch {
+      // keep the status-based message
+    }
+    throw new Error(message)
+  }
 }
