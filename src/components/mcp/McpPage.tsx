@@ -77,7 +77,7 @@ function categoryLabel(category: string, lang: Lang): string {
 
 function buildCards(servers: McpServer[], catalog: McpCatalogEntry[], lang: Lang): Card[] {
   const byId = new Map(catalog.map((entry) => [entry.id, entry]))
-  const installedIds = new Set(servers.map((s) => s.catalog_id).filter(Boolean))
+  const installedIds = new Set(servers.flatMap((s) => [s.catalog_id, s.name]))
   const installed: Card[] = servers.map((server) => {
     const entry = server.catalog_id ? byId.get(server.catalog_id) : undefined
     return {
@@ -561,7 +561,7 @@ function InstalledServerView({
         <button type="button" disabled={locked || !server.enabled} onClick={() => setRunnerOpen(true)} className={secondaryButton}>
           {lang === 'zh' ? '调用 MCP 工具' : 'Run MCP tool'}
         </button>
-        <button type="button" onClick={() => void runTest(server.name)} disabled={test === 'running'} className={secondaryButton}>
+        <button type="button" onClick={() => void runTest(server.name)} disabled={locked || !server.enabled || test === 'running'} className={secondaryButton}>
           {test === 'running' ? t('mcpTesting', lang) : t('mcpTest', lang)}
         </button>
         {test === 'running' && <p className="text-[11px] text-[var(--color-text-muted)]">{t('mcpTestingHint', lang)}</p>}

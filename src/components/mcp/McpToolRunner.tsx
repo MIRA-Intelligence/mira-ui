@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { create } from 'zustand'
 
 import { callMcpTool, fetchMcpManifest, fetchMcpTools } from '@/services/mcp'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -10,6 +11,24 @@ import {
   defaultsFor,
   type JsonSchema,
 } from './SchemaForm'
+
+type ManualCall = {
+  tool: McpToolDefinition
+  args: Record<string, unknown>
+  pending: boolean
+  result?: McpCallResult
+  error?: string
+}
+
+// A long stdio call continues on the engine when the settings dialog is closed.
+const useManualCalls = create<Record<string, ManualCall>>(() => ({}))
+
+function forgetFinishedCall(key: string) {
+  const calls = useManualCalls.getState()
+  if (!calls[key] || calls[key].pending) return
+  const { [key]: _finished, ...others } = calls
+  useManualCalls.setState(others, true)
+}
 
 export function McpToolRunner({ server, onClose }: { server: string; onClose: () => void }) {
   const lang = useSettingsStore((state) => state.language)
@@ -25,8 +44,10 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
   const [args, setArgs] = useState<Record<string, unknown>>({})
   const [rawMode, setRawMode] = useState(false)
   const [rawText, setRawText] = useState('{}')
-  const [running, setRunning] = useState(false)
-  const [result, setResult] = useState<McpCallResult | null>(null)
+  const key = useSettingsStore((state) => JSON.stringify([state.activeEngineKey, state.apiUrl, server]))
+  const call = useManualCalls((calls) => calls[key])
+  const running = Boolean(call?.pending)
+  const result = call?.result
   const [callError, setCallError] = useState<string | null>(null)
   const [showAllFields, setShowAllFields] = useState(false)
 
@@ -36,14 +57,18 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
     setArgs(next)
     setRawMode(false)
     setRawText(JSON.stringify(next, null, 2))
-    setResult(null)
     setCallError(null)
   }
 
   useEffect(() => {
     let cancelled = false
+    const previous = useManualCalls.getState()[key]
     setLoading(true)
     setLoadError(null)
+    setTools(previous ? [previous.tool] : [])
+    setManifest(null)
+    applyTool(previous?.tool)
+    if (previous) setArgs(previous.args)
     void fetchMcpManifest(server)
       .then((data) => {
         if (!cancelled) setManifest(data.manifest ?? null)
@@ -56,7 +81,11 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
         if (cancelled) return
         setTools(data.tools ?? [])
         setCallTimeout(data.timeout ?? 120)
-        applyTool(data.tools?.[0])
+        const saved = useManualCalls.getState()[key]
+        if (!saved) applyTool(data.tools?.[0])
+        else if (!data.tools?.some((item) => item.name === saved.tool.name)) {
+          setTools([saved.tool, ...(data.tools ?? [])])
+        }
       })
       .catch((error: unknown) => {
         if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error))
@@ -67,7 +96,7 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
     return () => {
       cancelled = true
     }
-  }, [server])
+  }, [server, key])
 
   const tool = useMemo(() => tools.find((item) => item.name === selected), [tools, selected])
   const schema = (tool?.input_schema ?? {}) as JsonSchema
@@ -99,8 +128,7 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
   }, [args, rawMode])
 
   const run = async () => {
-    if (!tool) return
-    setRunning(true)
+    if (!tool || useManualCalls.getState()[key]?.pending) return
     setCallError(null)
     try {
       let payload = args
@@ -113,16 +141,20 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
       } else {
         payload = buildArguments(schema, args)
       }
-      if (tool.permission === 'confirm') {
-        if (!window.confirm(L(`确认运行 ${server} / ${tool.name}？`, `Run ${server} / ${tool.name}?`))) return
-        setResult(await callMcpTool(server, tool.name, payload, callTimeout, true))
-      } else {
-        setResult(await callMcpTool(server, tool.name, payload, callTimeout))
+      const confirm = tool.permission === 'confirm'
+      if (confirm && !window.confirm(L(`确认运行 ${server} / ${tool.name}？`, `Run ${server} / ${tool.name}?`))) return
+      const next: ManualCall = { tool, args: payload, pending: true }
+      useManualCalls.setState({ [key]: next })
+      try {
+        const result = confirm
+          ? await callMcpTool(server, tool.name, payload, callTimeout, true)
+          : await callMcpTool(server, tool.name, payload, callTimeout)
+        useManualCalls.setState({ [key]: { ...next, pending: false, result } })
+      } catch (error) {
+        useManualCalls.setState({ [key]: { ...next, pending: false, error: error instanceof Error ? error.message : String(error) } })
       }
     } catch (error) {
       setCallError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setRunning(false)
     }
   }
 
@@ -138,7 +170,10 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              forgetFinishedCall(key)
+              onClose()
+            }}
             aria-label={L('关闭', 'Close')}
             className="rounded-md px-2 py-1 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]"
           >
@@ -154,7 +189,11 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
               <button
                 key={item.name}
                 type="button"
-                onClick={() => applyTool(item)}
+                disabled={running}
+                onClick={() => {
+                  forgetFinishedCall(key)
+                  applyTool(item)
+                }}
                 className={`mb-1 block w-full rounded-lg px-2 py-1.5 text-left ${
                   item.name === selected
                     ? 'bg-[var(--color-accent)]/15 text-[var(--color-accent)]'
@@ -206,6 +245,7 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
                   <h3 className="text-[11px] font-medium text-[var(--color-text-secondary)]">{L('参数', 'Arguments')}</h3>
                   <button
                     type="button"
+                    disabled={running}
                     onClick={() => {
                       if (!rawMode) setRawText(JSON.stringify(args, null, 2))
                       setRawMode((value) => !value)
@@ -216,22 +256,24 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
                   </button>
                 </div>
 
-                {rawMode ? (
-                  <textarea
-                    value={rawText}
-                    onChange={(event) => setRawText(event.target.value)}
-                    rows={10}
-                    spellCheck={false}
-                    className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-2 font-mono text-[11px]"
-                  />
-                ) : (
-                  <SchemaForm
-                    schema={visibleSchema}
-                    values={args}
-                    onChange={(name, value) => setArgs((current) => ({ ...current, [name]: value }))}
-                    empty={<p className="text-[11px] text-[var(--color-text-muted)]">{L('该工具不需要参数', 'This tool takes no arguments')}</p>}
-                  />
-                )}
+                <fieldset disabled={running} className="min-w-0">
+                  {rawMode ? (
+                    <textarea
+                      value={rawText}
+                      onChange={(event) => setRawText(event.target.value)}
+                      rows={10}
+                      spellCheck={false}
+                      className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-2 font-mono text-[11px]"
+                    />
+                  ) : (
+                    <SchemaForm
+                      schema={visibleSchema}
+                      values={args}
+                      onChange={(name, value) => setArgs((current) => ({ ...current, [name]: value }))}
+                      empty={<p className="text-[11px] text-[var(--color-text-muted)]">{L('该工具不需要参数', 'This tool takes no arguments')}</p>}
+                    />
+                  )}
+                </fieldset>
 
                 <div className="flex items-center gap-2">
                   <button
@@ -247,7 +289,7 @@ export function McpToolRunner({ server, onClose }: { server: string; onClose: ()
                   )}
                 </div>
 
-                {callError && <p className="text-[11px] text-[var(--color-error)]">{callError}</p>}
+                {(callError || call?.error) && <p className="text-[11px] text-[var(--color-error)]">{callError || call?.error}</p>}
                 {result && (
                   <div className="space-y-2">
                     <div className="flex items-center gap-2">

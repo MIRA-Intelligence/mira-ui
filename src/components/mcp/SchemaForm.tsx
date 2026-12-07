@@ -2,12 +2,25 @@ import type { ReactNode } from 'react'
 
 export type JsonSchema = Record<string, unknown>
 
+// Pydantic represents an optional list/enum as anyOf:[<schema>, {type:"null"}].
+function formField(field: JsonSchema): JsonSchema {
+  const variants = field.anyOf ?? field.oneOf
+  if (Array.isArray(variants) && variants.length === 2 && variants.some((v) => v?.type === 'null')) {
+    const value = variants.find((v) => v && typeof v === 'object' && v.type !== 'null')
+    if (value) return { ...value, ...field, nullable: true }
+  }
+  if (Array.isArray(field.type) && field.type.length === 2 && field.type.includes('null')) {
+    return { ...field, type: field.type.find((t) => t !== 'null'), nullable: true }
+  }
+  return field
+}
+
 export function schemaProps(schema: JsonSchema | undefined): Array<[string, JsonSchema]> {
   const properties = schema?.properties
   if (!properties || typeof properties !== 'object') return []
   return Object.entries(properties as Record<string, JsonSchema>).filter(
     (entry): entry is [string, JsonSchema] => Boolean(entry[1]) && typeof entry[1] === 'object',
-  )
+  ).map(([name, field]) => [name, formField(field)])
 }
 
 export function requiredKeys(schema: JsonSchema | undefined): Set<string> {
@@ -25,6 +38,7 @@ export function enumValues(field: JsonSchema): string[] {
 
 export function defaultValue(field: JsonSchema): unknown {
   if (field.default !== undefined) return field.default
+  if (field.nullable) return null
   const type = field.type
   if (type === 'boolean') return false
   if (type === 'array') return []
@@ -50,7 +64,7 @@ export function parseValue(field: JsonSchema, raw: string, asJson: boolean): unk
   }
   if (type === 'array') {
     return raw
-      .split(',')
+      .split(/[,，]/u)
       .map((part) => part.trim())
       .filter(Boolean)
   }
@@ -65,6 +79,10 @@ export function buildArguments(
   const required = requiredKeys(schema)
   for (const [name, field] of schemaProps(schema)) {
     const value = values[name]
+    if (field.nullable && (value == null || value === '')) {
+      if (required.has(name) || field.default === null || value === '') converted[name] = null
+      continue
+    }
     if (value === '' && !required.has(name)) continue
     const isJsonField =
       field.type === 'object' ||
@@ -94,7 +112,8 @@ function Field({
   value: unknown
   onChange: (value: unknown) => void
 }) {
-  const choices = enumValues(field)
+  const nullableBoolean = field.nullable === true && field.type === 'boolean'
+  const choices = nullableBoolean ? ['true', 'false'] : enumValues(field)
   const type = String(field.type ?? '')
   const isComplex = type === 'object' || (type === 'array' && field.items && (field.items as JsonSchema)?.type === 'object')
   const label = typeof field.title === 'string' && field.title ? field.title : name
@@ -112,9 +131,13 @@ function Field({
         <select
           aria-label={name}
           value={String(value ?? '')}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => {
+            const selected = event.target.value
+            onChange(nullableBoolean && selected !== '' ? selected === 'true' : selected)
+          }}
           className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-2 py-1 text-xs"
         >
+          {Boolean(field.nullable) && <option value="">—</option>}
           {choices.map((choice) => (
             <option key={choice} value={choice}>
               {choice}
@@ -132,7 +155,7 @@ function Field({
       ) : isComplex ? (
         <textarea
           aria-label={name}
-          value={typeof value === 'string' ? value : JSON.stringify(value ?? (type === 'array' ? [] : {}), null, 2)}
+          value={typeof value === 'string' ? value : JSON.stringify(value ?? (field.nullable ? null : type === 'array' ? [] : {}), null, 2)}
           onChange={(event) => onChange(event.target.value)}
           rows={3}
           spellCheck={false}

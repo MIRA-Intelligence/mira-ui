@@ -95,13 +95,11 @@ export function draftFromEntry(name: string, entry: Record<string, unknown> | nu
 
 /** The payload the engine's create/update endpoint expects. */
 export function draftPayload(draft: ServerDraft, stored?: { env_keys: string[]; header_keys: string[] }): Record<string, unknown> {
-  const clean = (rows: [string, string][]) =>
-    Object.fromEntries(rows.map(([key, value]) => [key.trim(), value]).filter(([key]) => key))
   function secretPatch(rows: [string, string][], keys: string[]) {
-    const entered = clean(rows)
+    const entered = new Map(rows.map(([key, value]) => [key.trim(), value] as const).filter(([key]) => key))
     const changes: Record<string, string | null> = {}
-    for (const key of keys) if (!(key in entered)) changes[key] = null
-    for (const [key, value] of Object.entries(entered)) {
+    for (const key of keys) if (!entered.has(key)) changes[key] = null
+    for (const [key, value] of entered) {
       if (value || !keys.includes(key)) changes[key] = value
     }
     return changes

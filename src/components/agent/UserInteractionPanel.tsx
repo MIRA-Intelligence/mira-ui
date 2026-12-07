@@ -210,11 +210,9 @@ function isAnswered(
 
 function AskUserCard({
   interaction,
-  sessionId,
   conversationId,
 }: {
   interaction: AskUserInteraction
-  sessionId: string
   conversationId: string
 }) {
   const uiLang = useSettingsStore((state) => state.language)
@@ -277,7 +275,7 @@ function AskUserCard({
     }
     try {
       await answerInteraction(interaction.interaction_id, { answers: payloadAnswers, custom: payloadCustom })
-      useAgentStore.getState().resolveUserInteraction(sessionId, interaction.interaction_id)
+      useAgentStore.getState().resolveUserInteraction(conversationId, interaction.interaction_id)
       const summary = formatAskUserAnswer(interaction.questions, payloadAnswers, lang)
       useAgentStore.getState().addLog(conversationId, {
         id: `interaction-answer-${interaction.interaction_id}`,
@@ -379,11 +377,9 @@ function AskUserCard({
 
 function McpFormCard({
   interaction,
-  sessionId,
   conversationId,
 }: {
   interaction: McpFormInteraction
-  sessionId: string
   conversationId: string
 }) {
   const uiLang = useSettingsStore((state) => state.language)
@@ -412,7 +408,7 @@ function McpFormCard({
     setError(null)
     try {
       await answerInteraction(interaction.interaction_id, response)
-      useAgentStore.getState().resolveUserInteraction(sessionId, interaction.interaction_id)
+      useAgentStore.getState().resolveUserInteraction(conversationId, interaction.interaction_id)
       const argumentsPayload = response.arguments && typeof response.arguments === 'object'
         ? response.arguments as Record<string, unknown>
         : response
@@ -525,11 +521,9 @@ function McpFormCard({
 
 function ConfirmCard({
   interaction,
-  sessionId,
   conversationId,
 }: {
   interaction: ConfirmToolInteraction
-  sessionId: string
   conversationId: string
 }) {
   const uiLang = useSettingsStore((state) => state.language)
@@ -549,7 +543,7 @@ function ConfirmCard({
     setError(null)
     try {
       await answerInteraction(interaction.interaction_id, { approved })
-      useAgentStore.getState().resolveUserInteraction(sessionId, interaction.interaction_id)
+      useAgentStore.getState().resolveUserInteraction(conversationId, interaction.interaction_id)
       useAgentStore.getState().addLog(conversationId, {
         id: `interaction-answer-${interaction.interaction_id}`,
         timestamp: new Date().toISOString(),
@@ -647,7 +641,6 @@ function ConfirmCard({
 }
 
 export function UserInteractionPanel({
-  sessionId,
   conversationId,
   interactions,
 }: {
@@ -664,7 +657,6 @@ export function UserInteractionPanel({
             <AskUserCard
               key={interaction.interaction_id}
               interaction={interaction}
-              sessionId={sessionId}
               conversationId={conversationId}
             />
           )
@@ -674,7 +666,6 @@ export function UserInteractionPanel({
             <McpFormCard
               key={interaction.interaction_id}
               interaction={interaction}
-              sessionId={sessionId}
               conversationId={conversationId}
             />
           )
@@ -683,7 +674,6 @@ export function UserInteractionPanel({
           <ConfirmCard
             key={interaction.interaction_id}
             interaction={interaction}
-            sessionId={sessionId}
             conversationId={conversationId}
           />
         )

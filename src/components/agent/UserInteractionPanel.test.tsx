@@ -12,7 +12,7 @@ vi.mock('@/services/mcp', () => ({
 }))
 
 const SESSION = 'PRJ-1'
-const CONVERSATION = 'PRJ-1'
+const CONVERSATION = 'PRJ-1:run:study-7'
 
 function question(extra: Partial<AskUserInteraction> = {}): AskUserInteraction {
   return {
@@ -50,7 +50,7 @@ describe('UserInteractionPanel', () => {
 
   it('submits a selected bullet and replaces the card with a user answer', async () => {
     const interaction = question()
-    useAgentStore.getState().addUserInteraction(SESSION, interaction)
+    useAgentStore.getState().addUserInteraction(CONVERSATION, interaction)
     render(
       <UserInteractionPanel
         sessionId={SESSION}
@@ -69,7 +69,7 @@ describe('UserInteractionPanel', () => {
         custom: {},
       }),
     )
-    expect(useAgentStore.getState().userInteractionsBySession[SESSION]).toBeUndefined()
+    expect(useAgentStore.getState().userInteractionsBySession[CONVERSATION]).toBeUndefined()
     const answer = useAgentStore.getState().getProjectLogs(CONVERSATION).at(-1)
     expect(answer?.metadata?._user).toBe(true)
     expect(answer?.content).toBe('Task: MR total')
@@ -309,6 +309,7 @@ describe('UserInteractionPanel', () => {
       },
       prefill: { input: '/data/study' },
     }
+    useAgentStore.getState().addUserInteraction(CONVERSATION, interaction)
     render(
       <UserInteractionPanel
         sessionId={SESSION}
@@ -328,6 +329,7 @@ describe('UserInteractionPanel', () => {
         arguments: { input: '/data/study', task: 'total_mr', statistics: true },
       }),
     )
+    expect(useAgentStore.getState().userInteractionsBySession[CONVERSATION]).toBeUndefined()
     const answer = useAgentStore.getState().getProjectLogs(CONVERSATION).at(-1)
     expect(answer?.content).toBe('Submitted arguments\ntask: total_mr\nstatistics: on')
     expect(answer?.content).not.toContain('{')
@@ -344,6 +346,7 @@ describe('UserInteractionPanel', () => {
       tool: 'submit_batch',
       arguments: { input: '/data/study' },
     }
+    useAgentStore.getState().addUserInteraction(CONVERSATION, interaction)
     render(
       <UserInteractionPanel
         sessionId={SESSION}
@@ -358,6 +361,7 @@ describe('UserInteractionPanel', () => {
     await waitFor(() =>
       expect(answerInteraction).toHaveBeenCalledWith('int-confirm', { approved: true }),
     )
+    expect(useAgentStore.getState().userInteractionsBySession[CONVERSATION]).toBeUndefined()
   })
 
   it('renders a localized confirmation with compact fields, not raw JSON', () => {
