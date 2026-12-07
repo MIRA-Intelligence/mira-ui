@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 import { useChatStore } from '@/stores/chatStore'
 import { SkillHistoryChip } from './SkillHistoryChip'
 import { SendLogChip } from './SendLogChip'
+import { MeshPeersChip } from './MeshPeersChip'
 import type { DataTerms } from '@/services/runtimeConfig'
 import { useTokenUsageStore, type TokenUsage } from '@/stores/tokenUsageStore'
 import { TeamServerUserMenu } from './TeamServerUserMenu'
@@ -107,6 +108,7 @@ export function StatusBar() {
 
         <div className="flex items-stretch gap-0.5 shrink-0">
           <TeamServerUserMenu />
+          <MeshPeersChip />
           <EngineChip
             label={engineChipLabel}
             status={engineStatus}
