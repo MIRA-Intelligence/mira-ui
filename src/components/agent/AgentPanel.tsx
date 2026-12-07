@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react'
 import { useAgentStore } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useWorkflowStore } from '@/stores/workflowStore'
@@ -7,6 +7,10 @@ import { useUiStore } from '@/stores/uiStore'
 import { useSettingsStore, type Language } from '@/stores/settingsStore'
 import { wsClient } from '@/services/websocket'
 import { fetchSessionHistory } from '@/services/api'
+import { useConnectedEngine } from '@/hooks/useConnectedEngine'
+import { isAdmin } from '@/lib/teamServerProtocol'
+import { useTeamServerStore } from '@/stores/teamServerStore'
+import { saveProvidersConfig } from '@/services/runtimeConfig'
 import { LogEntry } from './LogEntry'
 import { formatTime } from '@/lib/utils'
 import type { LogEntry as AgentLogEntry, TurnStopReason } from '@/types'
@@ -106,12 +110,36 @@ function ChatComposer({
   const [skillPickerOpen, setSkillPickerOpen] = useState(false)
   const [skillQuery, setSkillQuery] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const manualHeight = useRef(40)
   const resizeDragRef = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null)
   const sendShortcut = useSettingsStore((s) => s.sendShortcut ?? 'enter')
+  const engine = useConnectedEngine()?.engine
+  const config = useSettingsStore((s) => s.runtimeConfig)
+  const teamServer = useSettingsStore((s) => s.deploymentMode === 'teamServer')
+  const admin = useTeamServerStore((s) => isAdmin(s.user))
+  const teamScope = config?.scope === 'team' || (teamServer && admin)
+  const runtime = config?.runtime
+  const effortOptions = runtime?.reasoning_effort_options
+  const preference = runtime?.reasoning_effort
+  const selectedEffort = effortOptions
+    ? effortOptions.find((effort) => effort === preference) ?? ''
+    : preference ?? ''
+  const effortHint = teamScope ? t('runtimeReasoningTeam', lang)
+    : !effortOptions ? t('runtimeReasoningOlderEngine', lang)
+    : effortOptions.length === 0 ? t('runtimeReasoningUnavailable', lang)
+    : runtime?.reasoning_effort_source === 'model' ? t('runtimeReasoningFromModel', lang)
+    : runtime?.reasoning_effort_source === 'provider' ? t('runtimeReasoningFromProvider', lang) : undefined
+  const effortTitle = [t('runtimeReasoning', lang), selectedEffort || t('runtimeReasoningDefault', lang), effortHint].filter(Boolean).join(' · ')
+  const [pendingEffort, setPendingEffort] = useState<AbortSignal | null>(null)
+  const savingEffort = pendingEffort != null && pendingEffort === engine?.signal
+  const [effortFailure, setEffortFailure] = useState<{ signal: AbortSignal; message: string } | null>(null)
+  const effortError = effortFailure && effortFailure.signal === engine?.signal ? effortFailure.message : ''
   const draftPrompt = useUiStore((s) => s.agentDraftPrompt)
   const appMode = useProjectStore((s) => s.appMode)
 
   useEffect(() => {
+    manualHeight.current = 40
+    if (textareaRef.current) textareaRef.current.style.height = '40px'
     setInput('')
     setSelectedSkills([])
     setSkillPickerOpen(false)
@@ -130,12 +158,28 @@ function ChatComposer({
     textareaRef.current?.focus()
   }, [appMode, sessionId, draftPrompt])
 
-  const resizeTextarea = () => {
+  const fitTextarea = useCallback(() => {
     const textarea = textareaRef.current
     if (!textarea) return
-    const currentHeight = textarea.getBoundingClientRect().height || 40
-    textarea.style.height = `${Math.min(Math.max(textarea.scrollHeight, currentHeight, 40), 240)}px`
-  }
+    textarea.style.height = `${manualHeight.current}px`
+    if (textarea.value && textarea.scrollHeight > manualHeight.current) {
+      textarea.style.height = `${Math.min(textarea.scrollHeight, 240)}px`
+    }
+  }, [])
+
+  useLayoutEffect(fitTextarea, [input, selectedEffort, fitTextarea])
+  useEffect(() => {
+    const textarea = textareaRef.current
+    if (!textarea || typeof ResizeObserver === 'undefined') return
+    let width = textarea.offsetWidth
+    const observer = new ResizeObserver(() => {
+      if (textarea.offsetWidth === width) return
+      width = textarea.offsetWidth
+      fitTextarea()
+    })
+    observer.observe(textarea)
+    return () => observer.disconnect()
+  }, [fitTextarea])
 
   const beginResize = (event: React.PointerEvent<HTMLButtonElement>) => {
     const textarea = textareaRef.current
@@ -154,6 +198,7 @@ function ChatComposer({
     const textarea = textareaRef.current
     if (!drag || !textarea || drag.pointerId !== event.pointerId) return
     const nextHeight = Math.min(Math.max(drag.startHeight + drag.startY - event.clientY, 40), 240)
+    manualHeight.current = nextHeight
     textarea.style.height = `${nextHeight}px`
   }
 
@@ -172,13 +217,34 @@ function ChatComposer({
       .filter((name) => available.has(name))
   }, [availableSkills, input])
 
+  const changeEffort = async (value: string) => {
+    if (!engine || engine.signal.aborted || teamScope || !runtime) return
+    const { apiUrl, signal } = engine
+    setPendingEffort(signal)
+    setEffortFailure(null)
+    try {
+      const result = await saveProvidersConfig({ runtime: { reasoning_effort: value || null } }, apiUrl, signal)
+      const settings = useSettingsStore.getState()
+      const current = settings.runtimeConfig
+      if (!signal.aborted && current && current.runtime.provider === result.runtime.provider &&
+          current.runtime.model === result.runtime.model && current.runtime.model === runtime.model &&
+          current.runtime.provider === runtime.provider) {
+        settings.setRuntimeConfig({ ...current, runtime: { ...current.runtime, reasoning_effort: result.runtime.reasoning_effort } })
+      }
+    } catch (error) {
+      if (!signal.aborted) setEffortFailure({ signal, message: String(error) })
+    } finally {
+      setPendingEffort((pending) => pending === signal ? null : pending)
+    }
+  }
+
   const sendCurrent = () => {
     const text = input.trim()
-    if (!text || !sessionId) return
+    if (!text || !sessionId || savingEffort) return
     onSend(text, Array.from(new Set([...selectedSkills, ...mentionedSkills])))
+    manualHeight.current = 40
     setInput('')
     setSelectedSkills([])
-    if (textareaRef.current) textareaRef.current.style.height = '40px'
   }
 
   const filteredSkills = availableSkills
@@ -246,14 +312,11 @@ function ChatComposer({
         </div>
         <KnowledgePicker sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping} />
         <PrivacyToggle sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping} />
-        <div className="relative min-w-0 flex-1 self-end">
+        <div className="@container/composer relative flex min-w-0 flex-1 items-end rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] focus-within:border-[var(--color-accent)]">
           <textarea
             ref={textareaRef}
             value={input}
-            onChange={(e) => {
-              setInput(e.target.value)
-              requestAnimationFrame(resizeTextarea)
-            }}
+            onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return
               const shouldSend = sendShortcut === 'enter' ? !e.shiftKey : e.shiftKey
@@ -267,7 +330,7 @@ function ChatComposer({
               : t('selectProjectFirst', lang)}
             disabled={!sessionId || isStopping}
             rows={1}
-            className="block h-10 min-h-10 max-h-[240px] w-full overflow-y-auto resize-none rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-3 py-2 pr-8 text-sm text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)] disabled:opacity-50"
+            className="block h-10 min-h-10 max-h-[240px] min-w-0 flex-1 resize-none overflow-y-auto rounded-lg bg-transparent py-2.5 pl-3 pr-1 text-sm leading-5 text-[var(--color-text-primary)] outline-none placeholder:truncate placeholder:text-[var(--color-text-muted)] disabled:opacity-50"
           />
           <button
             type="button"
@@ -278,26 +341,39 @@ function ChatComposer({
             onPointerMove={continueResize}
             onPointerUp={endResize}
             onPointerCancel={endResize}
-            className="absolute right-1.5 top-1 cursor-ns-resize select-none rounded p-1 text-[var(--color-text-muted)] opacity-50 hover:bg-[var(--color-bg-hover)] hover:opacity-90 disabled:pointer-events-none"
+            className="group absolute left-1/2 -top-1.5 flex h-3 w-9 -translate-x-1/2 cursor-ns-resize touch-none select-none items-center justify-center rounded focus-visible:outline-[var(--color-accent)] disabled:pointer-events-none"
           >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 14 14"
-              className="h-3.5 w-3.5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.35"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M2 2.25h7.25a2.5 2.5 0 0 1 2.5 2.5V12" />
-              <path d="M5.25 5.25h2.5a1.25 1.25 0 0 1 1.25 1.25V9" />
-            </svg>
+            <span aria-hidden="true" className="h-0.5 w-4 rounded-full bg-[var(--color-border)] group-hover:bg-[var(--color-text-muted)]" />
           </button>
+          <label title={effortTitle} className="relative mb-1.5 mr-1.5 inline-flex h-7 shrink-0 items-center gap-px rounded-md px-1 text-[11px] leading-none text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] focus-within:ring-1 focus-within:ring-[var(--color-accent)] has-[:disabled]:opacity-50">
+            {selectedEffort && (
+              <span aria-hidden="true" className="hidden max-w-[7ch] truncate @min-[12rem]/composer:inline">{selectedEffort}</span>
+            )}
+            <svg aria-hidden="true" viewBox="0 0 20 20" className={selectedEffort ? 'size-3.5 text-[var(--color-accent)] @min-[12rem]/composer:hidden' : 'size-3.5'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+              <path d="M3 14a7 7 0 1 1 14 0M10 12l3-4" />
+              <circle cx="10" cy="12" r="1" fill="currentColor" />
+            </svg>
+            <svg aria-hidden="true" viewBox="0 0 10 10" className="size-2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m2 4 3 3 3-3" />
+            </svg>
+            <select
+              aria-label={t('runtimeReasoning', lang)}
+              value={selectedEffort}
+              disabled={!engine || teamScope || !effortOptions?.length || savingEffort}
+              onChange={(event) => void changeEffort(event.target.value)}
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
+            >
+              <option value="">{t('runtimeReasoningDefault', lang)}</option>
+              {!effortOptions && preference && <option value={preference}>{preference}</option>}
+              {effortOptions?.map((effort) => (
+                <option key={effort} value={effort}>{effort}</option>
+              ))}
+            </select>
+          </label>
         </div>
         <button
           onClick={sendCurrent}
-          disabled={!sessionId || isStopping}
+          disabled={!sessionId || isStopping || savingEffort}
           className="h-10 px-3 py-2 rounded-lg bg-[var(--color-accent)] text-white text-sm font-medium hover:bg-[var(--color-accent)]/80 transition-colors shrink-0 disabled:opacity-50"
         >
           {t('send', lang)}
@@ -311,6 +387,7 @@ function ChatComposer({
           {isStopping ? t('stopping', lang) : t('stop', lang)}
         </button>
       </div>
+      {effortError && <p role="alert" className="mt-1 text-xs text-red-400">{effortError}</p>}
     </div>
   )
 }
