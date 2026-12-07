@@ -541,6 +541,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
 
   const [collapsedProgressGroups, setCollapsedProgressGroups] = useState<Record<string, boolean>>({})
   const scrollRef = useRef<HTMLDivElement>(null)
+  const interactionAnchorRef = useRef<HTMLDivElement>(null)
 
   const renderItems = useMemo<RenderItem[]>(() => {
     const items: RenderItem[] = []
@@ -597,7 +598,37 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   useEffect(() => {
     const el = scrollRef.current
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight
-  }, [logs.length, tailLength, showThinking, conversationId, pendingInteractionId])
+  }, [
+    logs.length,
+    tailLength,
+    showThinking,
+    conversationId,
+    pendingInteractionId,
+    segmentationCardRequest?.requestedAt,
+  ])
+
+  const interactionKey = userInteractions.map((item) => item.interaction_id).join('|')
+  const previousInteractionKey = useRef('')
+  useEffect(() => {
+    const isNewInteraction = Boolean(interactionKey) && interactionKey !== previousInteractionKey.current
+    previousInteractionKey.current = interactionKey
+    if (!isNewInteraction || !stickToBottom.current) return
+    const frame = requestAnimationFrame(() => {
+      const stream = scrollRef.current
+      const anchor = interactionAnchorRef.current
+      if (!stream || !anchor) return
+      const streamRect = stream.getBoundingClientRect()
+      const anchorRect = anchor.getBoundingClientRect()
+      // Keep some of the preceding conversation visible above a tall card
+      // instead of slamming the stream to the bottom and hiding the context.
+      const contextMargin = Math.min(160, stream.clientHeight * 0.3)
+      stream.scrollTop = Math.max(
+        0,
+        stream.scrollTop + anchorRect.top - streamRect.top - contextMargin,
+      )
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [interactionKey])
 
   useEffect(() => {
     setCollapsedProgressGroups({})
@@ -797,7 +828,12 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       )}
 
       {/* Message stream */}
-      <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto min-h-0">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        data-testid="agent-message-stream"
+        className="flex-1 overflow-y-auto min-h-0"
+      >
         {renderItems.map((item) => {
           if (item.kind === 'activity_group') {
             const collapsed = collapsedProgressGroups[item.id] ?? !showProgressMessages
@@ -872,7 +908,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
                   )}
                   {autoNotice ?? entry.content}
                 </div>
-                {autoNotice === null && <div className="flex justify-end mt-1 mr-0.5 opacity-0 group-hover/msg:opacity-100 transition-opacity">
+                {autoNotice === null && entry.metadata?._interaction_answer !== true && <div className="flex justify-end mt-1 mr-0.5 opacity-0 group-hover/msg:opacity-100 transition-opacity">
                   <button
                     onClick={() => handleResend(entry.content)}
                     title={t('resend', lang)}
@@ -924,6 +960,28 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
           </div>
         )}
 
+        {sessionId && conversationId && userInteractions.length > 0 && (
+          <div ref={interactionAnchorRef} data-testid="interaction-anchor">
+            <UserInteractionPanel
+              sessionId={sessionId}
+              conversationId={conversationId}
+              interactions={userInteractions}
+            />
+          </div>
+        )}
+
+        {segmentationCardRequest && (
+          <SegmentationInlineCard
+            key={segmentationCardRequest.requestedAt}
+            request={segmentationCardRequest}
+            onClose={closeSegmentationCard}
+            onOpenFull={(next) => {
+              openSegmentationWizard(next)
+            }}
+            onAskAgent={(prompt) => handleSend(prompt)}
+          />
+        )}
+
         {!isStreaming && lastTurnEnd && (
           <TurnEndNotice
             reason={lastTurnEnd.stopReason}
@@ -958,26 +1016,6 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
           </div>
         )}
       </div>
-
-      {segmentationCardRequest && (
-        <SegmentationInlineCard
-          key={segmentationCardRequest.requestedAt}
-          request={segmentationCardRequest}
-          onClose={closeSegmentationCard}
-          onOpenFull={(next) => {
-            openSegmentationWizard(next)
-          }}
-          onAskAgent={(prompt) => handleSend(prompt)}
-        />
-      )}
-
-      {sessionId && conversationId && userInteractions.length > 0 && (
-        <UserInteractionPanel
-          sessionId={sessionId}
-          conversationId={conversationId}
-          interactions={userInteractions}
-        />
-      )}
 
       <ChatComposer
         sessionId={composerSessionId}

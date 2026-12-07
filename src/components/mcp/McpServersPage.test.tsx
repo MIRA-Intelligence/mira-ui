@@ -22,7 +22,7 @@ function server(patch: Partial<McpServerEntry> = {}): McpServerEntry {
     name: 'segmentation',
     title: 'Segmentation',
     description: 'TotalSegmentator for this machine: install or remove the tool environment, browse tasks and classes, segment a single image, and prepare a clinical folder into units.',
-    install: 'mira-engine mcp install segmentation',
+    install: 'mira mcp install segmentation',
     registered: true,
     ready: true,
     entry: { command: '/toolenv/bin/python', args: [], env: { MIRA_PROJECTS_ROOT: '/tmp/ws' }, toolTimeout: 3600, enabledTools: ['*'] },
@@ -87,6 +87,12 @@ async function advanceOnePoll() {
   })
 }
 
+/** Install/hardware controls live in the editor, not in the shared detail dialog. */
+async function openBackend() {
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  expect(await screen.findByText('Managed backend')).toBeTruthy()
+}
+
 describe('McpServersPage', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
@@ -102,11 +108,43 @@ describe('McpServersPage', () => {
     expect(await screen.findByText('MCP Servers')).toBeTruthy()
     expect(screen.getAllByTestId('mcp-server-card')).toHaveLength(1)
     expect(screen.getAllByRole('heading', { name: 'Segmentation' })).toHaveLength(1)
-    // the old upstream card is gone: the merged server is the only one left
-    expect(screen.queryByRole('heading', { name: 'TotalSegmentator' })).toBeNull()
+    // the old batch card is gone: the merged server is the only one left
     expect(screen.queryByRole('heading', { name: 'Batch segmentation' })).toBeNull()
-    expect(screen.getByText('registered')).toBeTruthy()
-    expect(screen.getByText('backend ready (v2.18.0)')).toBeTruthy()
+    expect(screen.getByText('available')).toBeTruthy()
+    // the version lives in the summary line, not in the chip
+    expect(screen.queryByText(/backend ready · TotalSegmentator/)).toBeNull()
+  })
+
+  it('paints the cards before the backend scan finishes', async () => {
+    let resolveFast!: (value: McpServerEntry[]) => void
+    let resolveFull!: (value: McpServerEntry[]) => void
+    const fast = new Promise<McpServerEntry[]>((resolve) => {
+      resolveFast = resolve
+    })
+    const full = new Promise<McpServerEntry[]>((resolve) => {
+      resolveFull = resolve
+    })
+    vi.spyOn(mcpService, 'fetchMcpServers').mockImplementation((_refresh, options) =>
+      options?.status === false ? fast : full,
+    )
+
+    render(<McpServersPage />)
+
+    expect(screen.getByTestId('mcp-servers-loading')).toBeTruthy()
+
+    await act(async () => {
+      resolveFast([server({ available: false, version: null, status_pending: true })])
+    })
+
+    expect(await screen.findByText('checking backend…')).toBeTruthy()
+    expect(screen.queryByTestId('mcp-servers-loading')).toBeNull()
+
+    await act(async () => {
+      resolveFull([server()])
+    })
+
+    expect(await screen.findByText('available')).toBeTruthy()
+    expect(screen.queryByText('checking backend…')).toBeNull()
   })
 
   it('renders user-configured servers next to the bundled one', async () => {
@@ -115,7 +153,7 @@ describe('McpServersPage', () => {
       {
         name: 'files',
         title: 'files',
-        description: 'User-configured MCP server',
+        description: 'Browse DICOM and NIfTI folders',
         bundled: false,
         registered: true,
         ready: true,
@@ -136,7 +174,134 @@ describe('McpServersPage', () => {
 
     const card = await screen.findByTestId('mcp-user-server-card')
     expect(within(card).getByRole('heading', { name: 'files' })).toBeTruthy()
+    expect(within(card).getByText('Browse DICOM and NIfTI folders')).toBeTruthy()
     expect(within(card).getByText(/npx -y @modelcontextprotocol\/server-filesystem \/data/)).toBeTruthy()
+  })
+
+  it('uses one button size on every card', async () => {
+    vi.spyOn(mcpService, 'fetchMcpServers').mockResolvedValue([
+      server({ bundled: true }),
+      {
+        name: 'files',
+        title: 'files',
+        description: 'Browse DICOM and NIfTI folders',
+        bundled: false,
+        registered: true,
+        ready: true,
+        entry: { type: 'stdio', command: 'npx', args: ['-y', 'server-filesystem', '/data'] },
+      },
+    ])
+
+    render(<McpServersPage />)
+
+    const bundledCard = await screen.findByTestId('mcp-server-card')
+    const userCard = await screen.findByTestId('mcp-user-server-card')
+    const classes = (card: HTMLElement) =>
+      ['Details', 'Edit', '⋯'].map((name) => within(card).getByText(name).className)
+    expect(classes(userCard)).toEqual(classes(bundledCard))
+    expect(within(bundledCard).getByText('Details').className).toContain('text-[11px]')
+    expect(within(bundledCard).getByText('Details').className).not.toContain('text-xs')
+  })
+
+  it('shows the same single status chip on every card', async () => {
+    vi.spyOn(mcpService, 'fetchMcpServers').mockResolvedValue([
+      server({ bundled: true }),
+      {
+        name: 'files',
+        title: 'files',
+        description: 'Browse DICOM and NIfTI folders',
+        bundled: false,
+        registered: true,
+        ready: true,
+        available: true,
+        entry: { type: 'stdio', command: 'npx', args: ['-y', 'server-filesystem', '/data'] },
+      },
+    ])
+
+    render(<McpServersPage />)
+
+    const bundledCard = await screen.findByTestId('mcp-server-card')
+    const userCard = await screen.findByTestId('mcp-user-server-card')
+    expect(within(bundledCard).getByText('available')).toBeTruthy()
+    expect(within(userCard).getByText('available')).toBeTruthy()
+    // no version-suffixed chip just for the bundled server
+    expect(screen.queryByText(/backend ready · TotalSegmentator/)).toBeNull()
+  })
+
+  it('opens one generic detail panel for any server', async () => {
+    vi.spyOn(mcpService, 'fetchMcpServers').mockResolvedValue([
+      server({
+        bundled: false,
+        name: 'files',
+        title: 'files',
+        description: 'Browse DICOM and NIfTI folders',
+        entry: {
+          type: 'stdio',
+          command: 'npx',
+          args: ['-y', '@modelcontextprotocol/server-filesystem', '/data'],
+          toolTimeout: 3600,
+          env: { DATA_ROOT: '/data' },
+        },
+      }),
+    ])
+    vi.spyOn(mcpService, 'fetchMcpManifest').mockResolvedValue({
+      ok: false,
+      server: 'files',
+      manifest: null,
+    })
+    vi.spyOn(mcpService, 'fetchMcpTools').mockResolvedValue({
+      ok: true,
+      server: 'files',
+      tools: [
+        {
+          name: 'read_file',
+          description: 'Read a file',
+          input_schema: { type: 'object', properties: { path: { type: 'string' } } },
+        },
+      ],
+    })
+
+    render(<McpServersPage />)
+    await screen.findByRole('heading', { name: 'files' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+
+    expect(await screen.findByText('Invocation: the agent calls these tools from chat')).toBeTruthy()
+    expect(await screen.findByText('read_file')).toBeTruthy()
+    expect(screen.getAllByText(/npx -y @modelcontextprotocol\/server-filesystem \/data/).length).toBeGreaterThan(0)
+    expect(screen.getByText('DATA_ROOT')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Debug call' }))
+    expect(await screen.findByRole('heading', { name: 'Run MCP tool' })).toBeTruthy()
+  })
+
+  it('keeps the detail dialog identical for the managed server', async () => {
+    render(<McpServersPage />)
+
+    await screen.findByRole('heading', { name: 'Segmentation' })
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+
+    expect(await screen.findByText('Invocation: the agent calls these tools from chat')).toBeTruthy()
+    // install/hardware details belong to the editor, so the detail page is the same for every server
+    expect(screen.queryByText('Managed backend')).toBeNull()
+    expect(screen.queryByText('Install TotalSegmentator')).toBeNull()
+  })
+
+  it('uses localized manifest title and description when present', async () => {
+    useSettingsStore.setState({ language: 'zh' })
+    vi.spyOn(mcpService, 'fetchMcpServers').mockResolvedValue([
+      server({
+        title: 'TotalSegmentator',
+        description: 'English fallback',
+        title_i18n: { zh: 'TotalSegmentator', en: 'TotalSegmentator' },
+        description_i18n: { zh: 'TotalSegmentator 医学影像分割 MCP。', en: 'English fallback' },
+      }),
+    ])
+
+    render(<McpServersPage />)
+
+    expect(await screen.findByRole('heading', { name: 'TotalSegmentator' })).toBeTruthy()
+    expect(screen.getByText('TotalSegmentator 医学影像分割 MCP。')).toBeTruthy()
   })
 
   it('deletes a user server after confirmation', async () => {
@@ -220,6 +385,9 @@ describe('McpServersPage', () => {
 
     render(<McpServersPage />)
 
+    await screen.findByRole('heading', { name: 'Segmentation' })
+    await openBackend()
+
     // the GPU also shows up in the summary line, so assert on the set of matches
     expect((await screen.findAllByText(/RTX 3090/)).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/32 cores/).length).toBeGreaterThan(0)
@@ -233,6 +401,7 @@ describe('McpServersPage', () => {
     render(<McpServersPage />)
 
     await screen.findByRole('heading', { name: 'Segmentation' })
+    await openBackend()
 
     expect(screen.getByText('Provider: uv')).toBeTruthy()
     expect(screen.getByText(`Installs into ${TOOL_DIR}`)).toBeTruthy()
@@ -259,6 +428,7 @@ describe('McpServersPage', () => {
 
     render(<McpServersPage />)
     await screen.findByRole('heading', { name: 'Segmentation' })
+    await openBackend()
 
     const reuse = screen.getByRole('checkbox', { name: /Reuse the weights and license from \/homes\/u\/\.totalsegmentator/ })
     expect((reuse as HTMLInputElement).checked).toBe(true)
@@ -283,6 +453,7 @@ describe('McpServersPage', () => {
 
     render(<McpServersPage />)
     await screen.findByRole('heading', { name: 'Segmentation' })
+    await openBackend()
 
     expect(screen.getByRole('button', { name: 'Install TotalSegmentator' })).toBeDisabled()
     expect(screen.getByText(note)).toBeTruthy()
@@ -293,7 +464,10 @@ describe('McpServersPage', () => {
     await screen.findByRole('heading', { name: 'Segmentation' })
 
     expect(screen.getByRole('button', { name: 'Uninstall' })).toBeDisabled()
-    expect(screen.getByText(/The install in use is outside MIRA \(PATH \(totalseg_mcp\)\)/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Uninstall' })).toHaveAttribute(
+      'title',
+      'The install in use is outside MIRA (PATH (totalseg_mcp)) — MIRA can only remove its own copy.',
+    )
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
@@ -394,6 +568,7 @@ describe('McpServersPage', () => {
 
     render(<McpServersPage />)
     await screen.findByRole('heading', { name: 'Segmentation' })
+    await openBackend()
 
     fireEvent.click(screen.getByRole('button', { name: 'Install TotalSegmentator' }))
     // no pre-MIRA install to adopt, so nothing is reused
@@ -453,6 +628,9 @@ describe('McpServersPage', () => {
 
     render(<McpServersPage />)
 
+    await screen.findByRole('heading', { name: 'Segmentation' })
+    await openBackend()
+
     expect(await screen.findByText('downloading')).toBeTruthy()
     expect(screen.getByText('43%')).toBeTruthy()
     expect(screen.getByText(/42\/124 packages/)).toBeTruthy()
@@ -471,6 +649,8 @@ describe('McpServersPage', () => {
     )
 
     render(<McpServersPage />)
+    await screen.findByRole('heading', { name: 'Segmentation' })
+    await openBackend()
     expect(await screen.findByText('40%')).toBeTruthy()
 
     fetchSetup.mockResolvedValue(
@@ -496,13 +676,16 @@ describe('McpServersPage', () => {
 
     render(<McpServersPage />)
 
+    await screen.findByRole('heading', { name: 'Segmentation' })
+    await openBackend()
+
     expect(await screen.findByText(/command failed with exit code 1/)).toBeTruthy()
     expect(screen.getByText('Install log').closest('details')?.open).toBe(true)
     expect(screen.getByText(/Downloading torch/)).toBeTruthy()
     expect(screen.queryByTestId('mcp-install-bar')).toBeNull()
   })
 
-  it('renders the completed state and rescans the environment once', async () => {
+  it('renders the completed state without rescanning a long-finished install', async () => {
     const fetchServers = vi.spyOn(mcpService, 'fetchMcpServers').mockResolvedValue([server()])
     vi.spyOn(segmentation, 'fetchSetupState').mockResolvedValue(
       setupState({ status: 'done', installed: true, version: '2.18.0', finished_at: 1_700_001_000 }),
@@ -510,11 +693,33 @@ describe('McpServersPage', () => {
 
     render(<McpServersPage />)
 
+    await screen.findByRole('heading', { name: 'Segmentation' })
+    await openBackend()
+
     expect(await screen.findByText('100%')).toBeTruthy()
     // the version shows in the readiness chip and again on the finished bar
     expect(screen.getAllByText(/2\.18\.0/).length).toBeGreaterThan(0)
     expect(screen.getByTestId('mcp-install-bar').style.width).toBe('100%')
+    // Reopening the page must use the cached scan, not pay for another one.
+    await waitFor(() => expect(fetchServers).toHaveBeenCalled())
+    expect(fetchServers.mock.calls.filter(([refresh]) => refresh === true)).toHaveLength(0)
+  })
+
+  it('rescans once when an install finished just now', async () => {
+    const fetchServers = vi.spyOn(mcpService, 'fetchMcpServers').mockResolvedValue([server()])
+    vi.spyOn(segmentation, 'fetchSetupState').mockResolvedValue(
+      setupState({
+        status: 'done',
+        installed: true,
+        version: '2.18.0',
+        finished_at: Date.now() / 1000 - 5,
+      }),
+    )
+
+    render(<McpServersPage />)
+
     await waitFor(() => expect(fetchServers).toHaveBeenCalledWith(true))
+    await advanceOnePoll()
     expect(fetchServers.mock.calls.filter(([refresh]) => refresh === true)).toHaveLength(1)
   })
 
@@ -527,6 +732,7 @@ describe('McpServersPage', () => {
 
     render(<McpServersPage />)
     await screen.findByRole('heading', { name: 'Segmentation' })
+    await openBackend()
 
     fireEvent.click(screen.getByRole('button', { name: 'Install TotalSegmentator' }))
 
@@ -553,6 +759,9 @@ describe('McpServersPage', () => {
     )
 
     const { container } = render(<McpServersPage />)
+
+    await screen.findByRole('heading', { name: 'Segmentation' })
+    await openBackend()
 
     expect(await screen.findByText('installing')).toBeTruthy()
     expect(container.textContent).not.toMatch(/null|NaN|undefined|Infinity/)

@@ -467,7 +467,7 @@ export function SegmentationInlineCard({
 
   return (
     <aside
-      className="mx-4 mb-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-2.5 shadow-sm"
+      className="mx-4 my-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-2.5 shadow-sm"
       aria-label={L('分割设置', 'Segmentation settings')}
     >
       <div className="flex items-center justify-between gap-2">

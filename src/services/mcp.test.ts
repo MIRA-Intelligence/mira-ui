@@ -36,6 +36,15 @@ describe('mcp service', () => {
     expect(String(fetchMock.mock.calls[0][0])).toContain('/mcp/servers?refresh=1')
   })
 
+  it('can ask for cards before the backend status probe', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ servers: [] }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await fetchMcpServers(false, { status: false })
+
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/mcp/servers?status=0')
+  })
+
   it('loads a server manifest from its own endpoint', async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ ok: true, server: 'segmentation', manifest: null }))
     vi.stubGlobal('fetch', fetchMock)

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { McpServerDetailDialog } from './McpServerDetailDialog'
 import { ServerEditorDialog, draftFromEntry, draftPayload, emptyServerDraft, type ServerDraft } from './ServerEditorDialog'
 import { McpToolRunner } from './McpToolRunner'
-import { PathDialog } from '@/components/common/PathPicker'
 import { t, type I18nKey } from '@/i18n'
 import { cn } from '@/lib/utils'
 import {
@@ -26,10 +26,10 @@ import type {
   SegmentationUsage,
 } from '@/types'
 
-/** Env keys whose values are filesystem paths get a Browse button. */
-const PATH_ENV_KEY = /DIR|PATH|HOME|CACHE/i
-
 const POLL_INTERVAL_MS = 2000
+
+/** After an install finishes, force one environment rescan; older results are cached. */
+const RECENT_INSTALL_SECONDS = 180
 /** The server list stays log-free, so the log tail comes from the setup endpoint. */
 const LOG_TAIL = 200
 
@@ -153,6 +153,67 @@ function StatusChip({ ok, children }: { ok: boolean; children: React.ReactNode }
     >
       {children}
     </span>
+  )
+}
+
+/** One state chip for every card; the version lives in the summary/detail instead. */
+function ServerStatusChip({ server, lang }: { server: McpServerEntry; lang: Language }) {
+  if (server.status_pending) {
+    return <StatusChip ok={false}>{t('mcpBackendChecking', lang)}</StatusChip>
+  }
+  if (server.available === false) {
+    return <StatusChip ok={false}>{t('mcpUnavailable', lang)}</StatusChip>
+  }
+  if (!server.registered) {
+    return <StatusChip ok={false}>{t('mcpNotRegistered', lang)}</StatusChip>
+  }
+  return <StatusChip ok>{t('mcpAvailable', lang)}</StatusChip>
+}
+
+/** One size for the card actions, so bundled and user servers cannot drift. */
+const CARD_BUTTON =
+  'px-2 py-1 text-[11px] rounded border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-60'
+const CARD_MENU_ITEM =
+  'whitespace-nowrap rounded px-2 py-1 text-left text-[11px] hover:bg-[var(--color-bg-hover)] disabled:opacity-60'
+
+function CardActions({
+  lang,
+  onDetails,
+  onEdit,
+  detailsDisabled,
+  detailsTitle,
+  children,
+}: {
+  lang: Language
+  onDetails: () => void
+  onEdit: () => void
+  detailsDisabled?: boolean
+  detailsTitle?: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+      <button
+        type="button"
+        onClick={onDetails}
+        disabled={detailsDisabled}
+        title={detailsTitle}
+        className={CARD_BUTTON}
+      >
+        {lang === 'zh' ? '详情' : 'Details'}
+      </button>
+      <button type="button" onClick={onEdit} className={CARD_BUTTON}>
+        {t('mcpEditServer', lang)}
+      </button>
+      <details className="relative">
+        <summary className="cursor-pointer list-none rounded border border-[var(--color-border)] px-2 py-1 text-[11px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">
+          ⋯
+        </summary>
+        <div className="absolute right-0 z-10 mt-1 flex min-w-[10rem] flex-col gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] p-1 shadow-lg">
+          {children}
+        </div>
+      </details>
+    </div>
   )
 }
 
@@ -310,7 +371,7 @@ function UninstallDialog({
   const weightsBytes = optionalBytes(usage)
   const toolDir = usage?.tool_dir ?? server.source ?? '—'
   return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-6">
+    <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/50 p-6">
       <div
         role="dialog"
         aria-modal="true"
@@ -389,15 +450,15 @@ export function McpServersPage() {
   const lang = useSettingsStore((s) => s.language)
   const open = useUiStore((s) => s.mcpServersOpen)
   const close = useUiStore((s) => s.closeMcpServers)
-  const openSegmentationWizard = useUiStore((s) => s.openSegmentationWizard)
   const [servers, setServers] = useState<McpServerEntry[]>([])
+  /** True until the first (fast) list request returns. */
+  const [loading, setLoading] = useState(true)
   const [setupState, setSetupState] = useState<SegmentationSetupState | null>(null)
   const [setupPercent, setSetupPercent] = useState<number | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<PageNote | null>(null)
   const [testResult, setTestResult] = useState<Record<string, { ok: boolean; tools?: string[]; elapsed_ms?: number; error?: string }>>({})
-  const [editing, setEditing] = useState<Record<string, { env: [string, string][]; timeout: string }>>({})
   /** The install reuses a pre-MIRA install's weights and license by default. */
   const [reuseExisting, setReuseExisting] = useState(true)
   /** The add/edit dialog; ``mode`` says which. */
@@ -409,28 +470,17 @@ export function McpServersPage() {
   /** The server whose uninstall dialog is open, if any. */
   const [uninstallTarget, setUninstallTarget] = useState<string | null>(null)
   const [uninstallError, setUninstallError] = useState<string | null>(null)
-  /** The env row whose path picker is open, if any. */
-  const [pathPicker, setPathPicker] = useState<{ server: string; index: number; initialPath: string } | null>(null)
   /** The server whose generic tool runner is open, if any. */
   const [toolServer, setToolServer] = useState<string | null>(null)
+  /** The server whose generic detail panel is open, if any. */
+  const [detailServer, setDetailServer] = useState<string | null>(null)
 
   /** Highest percent seen in the current run: the bar never walks backwards. */
   const peakRef = useRef<{ run: string; percent: number | null }>({ run: '', percent: null })
   /** True while we have seen a live run — buys one settle fetch after it ends. */
   const polledRef = useRef(false)
 
-  /** Write a picked path into one env row without touching the rest of the draft. */
-  const applyPathValue = useCallback((serverName: string, index: number, value: string) => {
-    setEditing((current) => {
-      const entry = current[serverName]
-      const row = entry?.env[index]
-      if (!entry || !row) return current
-      const rows = [...entry.env]
-      rows[index] = [row[0], value]
-      return { ...current, [serverName]: { ...entry, env: rows } }
-    })
-  }, [])
-  /** The environment rescan runs once per finished install. */
+  /** One forced rescan after an install that just finished. */
   const rescanRef = useRef(false)
 
   const applySetupState = useCallback((next: SegmentationSetupState | null) => {
@@ -443,26 +493,21 @@ export function McpServersPage() {
     setSetupState(next)
   }, [])
 
-  const reload = useCallback(async (refresh = false) => {
+  const reload = useCallback(async (refresh = false, options?: { status?: boolean }) => {
     try {
-      const list = await fetchMcpServers(refresh)
+      // Keep the two-argument form off the common path: callers and tests rely
+      // on ``fetchMcpServers(true)`` meaning exactly one argument.
+      const list = options
+        ? await fetchMcpServers(refresh, options)
+        : await fetchMcpServers(refresh)
       setServers(list)
-      setEditing((current) => {
-        const next = { ...current }
-        for (const server of list) {
-          if (!next[server.name]) {
-            const env = (server.entry?.env ?? {}) as Record<string, string>
-            next[server.name] = {
-              env: Object.entries(env).length ? Object.entries(env) : [['', '']],
-              timeout: String(server.entry?.toolTimeout ?? 3600),
-            }
-          }
-        }
-        return next
-      })
       setError(null)
+      return list
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
+      return undefined
+    } finally {
+      setLoading(false)
     }
   }, [])
 
@@ -487,7 +532,17 @@ export function McpServersPage() {
 
   useEffect(() => {
     if (!open) return
-    void reload()
+    setLoading(true)
+    // Paint the cards from config/manifest data first, then pay for the
+    // environment scan in a second request so the page is never blank.
+    void (async () => {
+      const first = await reload(false, { status: false })
+      // An engine that predates ``status=0`` already returned full status, so
+      // only follow up when this response actually skipped a probe.
+      if (first?.some((server) => server.status_pending)) {
+        await reload()
+      }
+    })()
     void refreshSetup()
   }, [open, reload, refreshSetup])
 
@@ -514,20 +569,39 @@ export function McpServersPage() {
   }, [open, running, reload, refreshSetup])
 
   useEffect(() => {
-    if (!setupState) return
+    if (!open || !setupState) return
+    // A full scan takes seconds (it probes the tool environment), so only pay
+    // for it right after an install lands. Reopening the page later must use
+    // the engine's cached report.
     if (isSetupRunning(setupState)) {
       rescanRef.current = false
       return
     }
-    // the engine caches its environment scan for 600 s — force one rescan so the
-    // "backend ready" chip flips as soon as the install lands
-    if (setupState.status === 'done' && !rescanRef.current) {
+    const justFinished =
+      setupState.status === 'done' &&
+      typeof setupState.finished_at === 'number' &&
+      Date.now() / 1000 - setupState.finished_at < RECENT_INSTALL_SECONDS
+    if (justFinished && !rescanRef.current) {
       rescanRef.current = true
       void reload(true)
     }
-  }, [setupState, reload])
+  }, [open, setupState, reload])
 
   if (!open) return null
+
+  const detail = detailServer
+    ? servers.find((entry) => entry.name === detailServer) ?? null
+    : null
+  const editorServer = editor?.name
+    ? servers.find((entry) => entry.name === editor.name)
+    : undefined
+  const editorBundled = Boolean(
+    editorServer &&
+      (editorServer.bundled === true ||
+        editorServer.install_plan != null ||
+        editorServer.install_state != null ||
+        editorServer.managed !== undefined),
+  )
 
   const run = async (
     name: string,
@@ -630,6 +704,12 @@ export function McpServersPage() {
     }
   }
 
+  const openEditor = (server: McpServerEntry) => {
+    const entry = (server.entry ?? {}) as Record<string, unknown>
+    setEditorError(null)
+    setEditor({ mode: 'edit', name: server.name, draft: draftFromEntry(server.name, entry) })
+  }
+
   /** Copy the standard ``mcpServers`` block, for Claude Desktop / Cursor / VS Code. */
   const copyConfig = async (name: string, entry: Record<string, unknown> | null) => {
     const snippet = { mcpServers: { [name]: entry ?? {} } }
@@ -644,6 +724,159 @@ export function McpServersPage() {
 
   /** One dialog for the page, so a second server could never open two at once. */
   const uninstallServer = servers.find((entry) => entry.name === uninstallTarget) ?? null
+
+  /**
+   * Optional host-environment block for servers the engine manages. It lives in
+   * the editor dialog, so the detail dialog stays identical for every MCP
+   * server; TotalSegmentator only differs by having a backend at all.
+   */
+  const renderBackend = (server: McpServerEntry) => {
+    const install = server.install_state ?? null
+    const setup = pickSetupState(setupState, install)
+    const running = isSetupRunning(setup)
+    const installed = Boolean(install?.installed ?? setupState?.installed)
+    const plan = server.install_plan ?? null
+    const adoptable = server.adoptable ?? null
+    const managed = server.managed === true
+    const cannotInstall = plan != null && plan.provider === null
+    return (
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {running ? (
+            <button
+              type="button"
+              onClick={() =>
+                void run(
+                  server.name,
+                  async () => {
+                    const cancelled = await cancelSetup()
+                    await refreshSetup()
+                    return cancelled
+                  },
+                  cancelNote,
+                )
+              }
+              disabled={busy === server.name}
+              className="px-3 py-1.5 text-xs rounded-lg border border-[var(--color-error)]/40 text-[var(--color-error)] hover:bg-[var(--color-error)]/10 disabled:opacity-60"
+            >
+              {t('segmentationInstallCancel', lang)}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() =>
+                void run(
+                  server.name,
+                  async () => {
+                    const started = await startSetup(installed, reuseExisting && adoptable !== null)
+                    return started
+                  },
+                  startNote,
+                  true,
+                )
+              }
+              disabled={busy === server.name || cannotInstall || server.status_pending}
+              title={
+                server.status_pending
+                  ? t('mcpBackendChecking', lang)
+                  : cannotInstall
+                    ? (plan?.note ?? undefined)
+                    : undefined
+              }
+              className="px-3 py-1.5 text-xs rounded-lg bg-[var(--color-accent)] text-white font-medium hover:bg-[var(--color-accent)]/80 disabled:opacity-60"
+            >
+              {installed ? t('segmentationInstallReinstall', lang) : t('mcpInstallBackend', lang)}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setUninstallError(null)
+              setUninstallTarget(server.name)
+            }}
+            disabled={!managed || running || busy === server.name || busy === 'uninstall'}
+            title={running ? t('mcpUninstallRunning', lang) : managed ? undefined : t('mcpUninstallOutside', lang, { source: server.source ?? '—' })}
+            className="px-3 py-1.5 text-[11px] rounded-lg border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
+          >
+            {t('mcpUninstall', lang)}
+          </button>
+        </div>
+
+        {setup && (
+          <div className="space-y-2">
+            {(running || setup.status === 'done') && (
+              <InstallProgress state={setup} percent={setupPercent} lang={lang} />
+            )}
+            {setup.status === 'failed' && (
+              <div className="rounded-lg border border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-4 py-3 text-sm text-[var(--color-error)]">
+                {typeof setup.error === 'string' && setup.error.trim() ? setup.error : t('segmentationInstallFailed', lang)}
+              </div>
+            )}
+            {setup.status === 'cancelled' && (
+              <div className="rounded-lg border border-[var(--color-error)]/30 bg-[var(--color-error)]/5 px-4 py-3 text-sm text-[var(--color-error)]">
+                {t('segmentationInstallCancelled', lang)}
+              </div>
+            )}
+            <InstallLog state={setup} lang={lang} open={setup.status === 'failed' || setup.status === 'cancelled'} />
+          </div>
+        )}
+
+        <div className="rounded border border-[var(--color-border)] p-2">
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-[11px] text-[var(--color-text-secondary)] sm:grid-cols-3">
+              <p>{t('mcpDevice', lang)}: <b>{server.device?.preferred ?? '—'}</b>{server.device?.gpu_name ? ` · ${server.device.gpu_name} ${gb(server.device.gpu_vram_bytes)}` : ''}</p>
+              <p>{t('mcpCpuRam', lang)}: {server.hardware?.cpu_count ?? '—'} cores · {gb(server.hardware?.ram_bytes ?? (server.hardware?.ram_gb ?? 0) * 2 ** 30)}</p>
+              <p>{t('mcpWeights', lang)}: {server.weights?.tasks_cached ?? 0} · {gb(server.weights?.bytes)}</p>
+              <p>{t('mcpLicense', lang)}: {server.license?.set ? t('mcpLicenseSet', lang, { masked: server.license?.masked ?? '' }) : t('mcpLicenseMissing', lang)}</p>
+              <p>{t('mcpDiskFree', lang)}: {gb(server.disk?.free_bytes)}</p>
+              <p className="truncate" title={server.python ?? ''}>{t('mcpBackendPython', lang)}: {server.python ?? '—'}</p>
+            </div>
+
+            {!running && (plan || adoptable) && (
+              <div className="space-y-2">
+                {plan && <InstallPlanSummary plan={plan} lang={lang} />}
+                {adoptable && (
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={reuseExisting}
+                      onChange={(event) => setReuseExisting(event.target.checked)}
+                      className="mt-0.5 accent-[var(--color-accent)]"
+                    />
+                    <span className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
+                      {t('mcpAdoptReuse', lang, {
+                        path: adoptable.home,
+                        size: gb(adoptable.bytes),
+                        datasets: t('mcpAdoptDatasets', lang, { count: (adoptable.datasets ?? []).length }),
+                      })}
+                      {adoptable.has_license && (
+                        <span className="block text-[10px] text-[var(--color-text-muted)]">{t('mcpAdoptLicense', lang)}</span>
+                      )}
+                    </span>
+                  </label>
+                )}
+              </div>
+            )}
+
+            {server.managed === false && (
+              <p className="text-[10px] leading-relaxed text-[var(--color-text-muted)]">
+                {t('mcpUninstallOutside', lang, { source: server.source ?? '—' })}
+              </p>
+            )}
+
+          </div>
+        </div>
+
+        {(server.warnings ?? []).length > 0 && (
+          <ul className="text-[10px] text-[var(--color-text-muted)] space-y-0.5 list-disc pl-4">
+            {(server.warnings ?? []).map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+    )
+  }
 
   return (
     <div className="fixed inset-0 z-[100] flex flex-col bg-[var(--color-bg-primary)]">
@@ -692,7 +925,25 @@ export function McpServersPage() {
           </div>
         )}
 
+        {loading && servers.length === 0 && (
+          <div data-testid="mcp-servers-loading" className="space-y-4">
+            {[0, 1].map((row) => (
+              <div
+                key={row}
+                className="animate-pulse rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-4"
+              >
+                <div className="h-4 w-40 rounded bg-[var(--color-bg-tertiary)]" />
+                <div className="mt-3 h-3 w-3/4 rounded bg-[var(--color-bg-tertiary)]" />
+                <div className="mt-2 h-3 w-1/2 rounded bg-[var(--color-bg-tertiary)]" />
+              </div>
+            ))}
+          </div>
+        )}
+
         {servers.map((server) => {
+          const displayTitle = server.title_i18n?.[lang] ?? server.title
+          const displayDescription =
+            server.description_i18n?.[lang] ?? server.description
           if (server.bundled === false) {
             const tested = testResult[server.name]
             const entry = (server.entry ?? {}) as Record<string, unknown>
@@ -709,93 +960,66 @@ export function McpServersPage() {
                 <div className="flex items-start gap-3">
                   <div className="flex-1 min-w-0 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">{server.name}</h3>
+                      <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">{displayTitle}</h3>
                       <span className="text-[10px] font-mono text-[var(--color-text-muted)]">{transport}</span>
-                      <StatusChip ok>{t('mcpRegistered', lang)}</StatusChip>
+                      <ServerStatusChip server={server} lang={lang} />
                       {tested?.ok && (
                         <span className="text-[10px] text-[var(--color-success)]">
                           {tested.tools?.length ?? 0} {lang === 'zh' ? '个工具' : 'tools'}
                         </span>
                       )}
                     </div>
+                    <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">{displayDescription}</p>
                     <p className="truncate font-mono text-[11px] text-[var(--color-text-secondary)]" title={command}>{command}</p>
                     {tested && !tested.ok && (
                       <p className="text-[11px] text-[var(--color-error)]">{tested.error ?? t('mcpBackendMissing', lang)}</p>
                     )}
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <CardActions
+                    lang={lang}
+                    onDetails={() => setDetailServer(server.name)}
+                    onEdit={() => openEditor(server)}
+                    detailsDisabled={busy === server.name}
+                  >
                     <button
                       type="button"
-                      onClick={() => setToolServer(server.name)}
+                      onClick={() =>
+                        void run(
+                          server.name,
+                          async () => {
+                            const result = await testMcpServer(server.name)
+                            setTestResult((current) => ({ ...current, [server.name]: result }))
+                            return result
+                          },
+                          null,
+                        )
+                      }
                       disabled={busy === server.name}
-                      className="px-2 py-1 text-[11px] rounded border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
+                      className={CARD_MENU_ITEM}
                     >
-                      {lang === 'zh' ? '工具' : 'Tools'}
+                      {t('mcpTestConnection', lang)}
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setEditorError(null)
-                        setEditor({ mode: 'edit', name: server.name, draft: draftFromEntry(server.name, entry) })
-                      }}
-                      className="px-2 py-1 text-[11px] rounded border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
+                      onClick={() => void copyConfig(server.name, entry)}
+                      className={CARD_MENU_ITEM}
                     >
-                      {t('mcpEditServer', lang)}
+                      {copied === server.name ? t('mcpCopied', lang) : t('mcpCopyConfig', lang)}
                     </button>
-                    <details className="relative">
-                      <summary className="cursor-pointer list-none rounded border border-[var(--color-border)] px-2 py-1 text-[11px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">
-                        ⋯
-                      </summary>
-                      <div className="mt-1 flex flex-col items-stretch gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] p-1 shadow-lg">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void run(
-                              server.name,
-                              async () => {
-                                const result = await testMcpServer(server.name)
-                                setTestResult((current) => ({ ...current, [server.name]: result }))
-                                return result
-                              },
-                              null,
-                            )
-                          }
-                          disabled={busy === server.name}
-                          className="whitespace-nowrap px-2 py-1 text-left text-[11px] rounded hover:bg-[var(--color-bg-hover)]"
-                        >
-                          {t('mcpTestConnection', lang)}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void copyConfig(server.name, entry)}
-                          className="whitespace-nowrap px-2 py-1 text-left text-[11px] rounded hover:bg-[var(--color-bg-hover)]"
-                        >
-                          {copied === server.name ? t('mcpCopied', lang) : t('mcpCopyConfig', lang)}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void removeServer(server.name)}
-                          className="whitespace-nowrap px-2 py-1 text-left text-[11px] rounded text-[var(--color-error)] hover:bg-[var(--color-error)]/10"
-                        >
-                          {t('mcpDeleteServer', lang)}
-                        </button>
-                      </div>
-                    </details>
-                  </div>
+                    <button
+                      type="button"
+                      onClick={() => void removeServer(server.name)}
+                      className={cn(CARD_MENU_ITEM, 'text-[var(--color-error)] hover:bg-[var(--color-error)]/10')}
+                    >
+                      {t('mcpDeleteServer', lang)}
+                    </button>
+                  </CardActions>
                 </div>
               </div>
             )
           }
-          const install = server.install_state ?? null
-          const setup = pickSetupState(setupState, install)
-          const running = isSetupRunning(setup)
-          const installed = Boolean(install?.installed ?? setupState?.installed)
-          const plan = server.install_plan ?? null
-          const adoptable = server.adoptable ?? null
+          const running = isSetupRunning(pickSetupState(setupState, server.install_state ?? null))
           const managed = server.managed === true
-          /** The engine found neither uv nor pip: it cannot install, and the note says so. */
-          const cannotInstall = plan != null && plan.provider === null
-          const draft = editing[server.name] ?? { env: [['', '']] as [string, string][], timeout: '' }
           const result = testResult[server.name]
           return (
             <div
@@ -806,168 +1030,82 @@ export function McpServersPage() {
               <div className="flex items-start gap-3">
                 <div className="flex-1 min-w-0 space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">{server.title}</h3>
+                    <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">{displayTitle}</h3>
                     <span className="text-[10px] font-mono text-[var(--color-text-muted)]">{server.name}</span>
                     <span className="text-[10px] font-mono text-[var(--color-text-muted)]">
                       {String((server.entry as Record<string, unknown> | undefined)?.type ?? ((server.entry as Record<string, unknown> | undefined)?.command ? 'stdio' : 'streamableHttp'))}
                     </span>
-                    <StatusChip ok={server.registered}>{server.registered ? t('mcpRegistered', lang) : t('mcpNotRegistered', lang)}</StatusChip>
-                    <StatusChip ok={Boolean(server.available)}>
-                      {server.available
-                        ? server.version
-                          ? t('mcpBackendReady', lang, { version: server.version })
-                          : t('mcpBackendReadyShort', lang)
-                        : t('mcpBackendMissing', lang)}
-                    </StatusChip>
+                    <ServerStatusChip server={server} lang={lang} />
                     {result?.ok && (
                       <span className="text-[10px] text-[var(--color-success)]">
                         {result.tools?.length ?? 0} {lang === 'zh' ? '个工具' : 'tools'}
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">{server.description}</p>
+                  <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">{displayDescription}</p>
                   {server.summary && (
                     <p className="text-[11px] text-[var(--color-text-secondary)]">{server.summary}</p>
                   )}
                 </div>
-                <div className="flex max-w-[36rem] shrink-0 flex-wrap items-center justify-end gap-1.5">
-                  {running ? (
+                <CardActions
+                  lang={lang}
+                  onDetails={() => setDetailServer(server.name)}
+                  onEdit={() => openEditor(server)}
+                  detailsDisabled={busy === server.name || server.status_pending}
+                  detailsTitle={server.status_pending ? t('mcpBackendChecking', lang) : undefined}
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void run(
+                        server.name,
+                        async () => {
+                          const tested = await testMcpServer(server.name)
+                          setTestResult((current) => ({ ...current, [server.name]: tested }))
+                        },
+                        null,
+                      )
+                    }
+                    disabled={busy === server.name}
+                    className={CARD_MENU_ITEM}
+                  >
+                    {t('mcpTestConnection', lang)}
+                  </button>
+                  {server.registered ? (
                     <button
                       type="button"
-                      onClick={() =>
-                        void run(
-                          server.name,
-                          async () => {
-                            const cancelled = await cancelSetup()
-                            await refreshSetup()
-                            return cancelled
-                          },
-                          cancelNote,
-                        )
-                      }
+                      onClick={() => void run(server.name, () => unregisterMcpServer(server.name), { text: t('mcpUnregistered', lang), kind: 'success' })}
                       disabled={busy === server.name}
-                      className="px-3 py-1.5 text-xs rounded-lg border border-[var(--color-error)]/40 text-[var(--color-error)] hover:bg-[var(--color-error)]/10 disabled:opacity-60"
+                      className={CARD_MENU_ITEM}
                     >
-                      {t('segmentationInstallCancel', lang)}
+                      {t('mcpUnregister', lang)}
                     </button>
                   ) : (
                     <button
                       type="button"
-                      onClick={() =>
-                        void run(
-                          server.name,
-                          async () => {
-                            const started = await startSetup(installed, reuseExisting && adoptable !== null)
-                            return started
-                          },
-                          startNote,
-                          true,
-                        )
-                      }
-                      disabled={busy === server.name || cannotInstall}
-                      title={cannotInstall ? (plan?.note ?? undefined) : undefined}
-                      className="px-3 py-1.5 text-xs rounded-lg bg-[var(--color-accent)] text-white font-medium hover:bg-[var(--color-accent)]/80 disabled:opacity-60"
+                      onClick={() => void run(server.name, () => registerMcpServer(server.name), { text: t('mcpRegisteredNote', lang), kind: 'success' })}
+                      disabled={busy === server.name}
+                      className={cn(CARD_MENU_ITEM, 'text-[var(--color-accent)]')}
                     >
-                      {installed ? t('segmentationInstallReinstall', lang) : t('mcpInstallBackend', lang)}
+                      {t('mcpRegister', lang)}
                     </button>
                   )}
-                  {server.name === 'segmentation' && (
+                  {server.managed !== undefined && (
                     <button
                       type="button"
-                      onClick={() => openSegmentationWizard()}
-                      disabled={!installed || running}
-                      title={!installed ? t('mcpBackendMissing', lang) : undefined}
-                      className="px-3 py-1.5 text-xs rounded-lg border border-[var(--color-accent)]/50 text-[var(--color-accent)] hover:bg-[var(--color-accent)]/10 disabled:opacity-50"
+                      onClick={() => {
+                        setUninstallError(null)
+                        setUninstallTarget(server.name)
+                      }}
+                      disabled={!managed || running || busy === server.name || busy === 'uninstall'}
+                      title={running ? t('mcpUninstallRunning', lang) : managed ? undefined : t('mcpUninstallOutside', lang, { source: server.source ?? '—' })}
+                      className={CARD_MENU_ITEM}
                     >
-                      {lang === 'zh' ? '分割向导' : 'Segmentation wizard'}
+                      {t('mcpUninstall', lang)}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setToolServer(server.name)}
-                    disabled={busy === server.name}
-                    className="px-3 py-1.5 text-xs rounded-lg border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
-                  >
-                    {lang === 'zh' ? '工具' : 'Tools'}
-                  </button>
-                  <details className="relative">
-                    <summary className="cursor-pointer list-none rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">
-                      ⋯
-                    </summary>
-                    <div className="absolute right-0 z-10 mt-1 flex min-w-[10rem] flex-col gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] p-1 shadow-lg">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void run(
-                            server.name,
-                            async () => {
-                              const tested = await testMcpServer(server.name)
-                              setTestResult((current) => ({ ...current, [server.name]: tested }))
-                            },
-                            null,
-                          )
-                        }
-                        disabled={busy === server.name}
-                        className="whitespace-nowrap rounded px-2 py-1 text-left text-[11px] hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
-                      >
-                        {t('mcpTestConnection', lang)}
-                      </button>
-                      {server.registered ? (
-                        <button
-                          type="button"
-                          onClick={() => void run(server.name, () => unregisterMcpServer(server.name), { text: t('mcpUnregistered', lang), kind: 'success' })}
-                          disabled={busy === server.name}
-                          className="whitespace-nowrap rounded px-2 py-1 text-left text-[11px] hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
-                        >
-                          {t('mcpUnregister', lang)}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => void run(server.name, () => registerMcpServer(server.name), { text: t('mcpRegisteredNote', lang), kind: 'success' })}
-                          disabled={busy === server.name}
-                          className="whitespace-nowrap rounded px-2 py-1 text-left text-[11px] text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
-                        >
-                          {t('mcpRegister', lang)}
-                        </button>
-                      )}
-                      {server.managed !== undefined && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setUninstallError(null)
-                            setUninstallTarget(server.name)
-                          }}
-                          disabled={!managed || running || busy === server.name || busy === 'uninstall'}
-                          title={running ? t('mcpUninstallRunning', lang) : managed ? undefined : t('mcpUninstallOutside', lang, { source: server.source ?? '—' })}
-                          className="whitespace-nowrap rounded px-2 py-1 text-left text-[11px] hover:bg-[var(--color-bg-hover)] disabled:opacity-60"
-                        >
-                          {t('mcpUninstall', lang)}
-                        </button>
-                      )}
-                    </div>
-                  </details>
-                </div>
+                </CardActions>
               </div>
-
-              {setup && (
-                <div className="space-y-2">
-                  {(running || setup.status === 'done') && (
-                    <InstallProgress state={setup} percent={setupPercent} lang={lang} />
-                  )}
-                  {setup.status === 'failed' && (
-                    <div className="rounded-lg border border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-4 py-3 text-sm text-[var(--color-error)]">
-                      {typeof setup.error === 'string' && setup.error.trim() ? setup.error : t('segmentationInstallFailed', lang)}
-                    </div>
-                  )}
-                  {setup.status === 'cancelled' && (
-                    <div className="rounded-lg border border-[var(--color-error)]/30 bg-[var(--color-error)]/5 px-4 py-3 text-sm text-[var(--color-error)]">
-                      {t('segmentationInstallCancelled', lang)}
-                    </div>
-                  )}
-                  <InstallLog state={setup} lang={lang} open={setup.status === 'failed' || setup.status === 'cancelled'} />
-                </div>
-              )}
 
               {result && (
                 <div className="rounded border border-[var(--color-border)] p-2 space-y-1">
@@ -990,178 +1128,10 @@ export function McpServersPage() {
                 </div>
               )}
 
-              {(server.warnings ?? []).length > 0 && (
-                <ul className="text-[10px] text-[var(--color-text-muted)] space-y-0.5 list-disc pl-4">
-                  {(server.warnings ?? []).map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
-                </ul>
-              )}
-
-              <details className="rounded border border-[var(--color-border)] p-2">
-                <summary className="text-[11px] cursor-pointer text-[var(--color-text-secondary)]">{t('mcpDetails', lang)}</summary>
-                <div className="pt-2 space-y-3">
-                  <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-[11px] text-[var(--color-text-secondary)] sm:grid-cols-3">
-                    <p>{t('mcpDevice', lang)}: <b>{server.device?.preferred ?? '—'}</b>{server.device?.gpu_name ? ` · ${server.device.gpu_name} ${gb(server.device.gpu_vram_bytes)}` : ''}</p>
-                    <p>{t('mcpCpuRam', lang)}: {server.hardware?.cpu_count ?? '—'} cores · {gb(server.hardware?.ram_bytes ?? (server.hardware?.ram_gb ?? 0) * 2 ** 30)}</p>
-                    <p>{t('mcpWeights', lang)}: {server.weights?.tasks_cached ?? 0} · {gb(server.weights?.bytes)}</p>
-                    <p>{t('mcpLicense', lang)}: {server.license?.set ? t('mcpLicenseSet', lang, { masked: server.license?.masked ?? '' }) : t('mcpLicenseMissing', lang)}</p>
-                    <p>{t('mcpDiskFree', lang)}: {gb(server.disk?.free_bytes)}</p>
-                    <p className="truncate" title={server.python ?? ''}>{t('mcpBackendPython', lang)}: {server.python ?? '—'}</p>
-                  </div>
-
-                  {!running && (plan || adoptable) && (
-                    <div className="space-y-2">
-                      {plan && <InstallPlanSummary plan={plan} lang={lang} />}
-                      {adoptable && (
-                        <label className="flex items-start gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={reuseExisting}
-                            onChange={(event) => setReuseExisting(event.target.checked)}
-                            className="mt-0.5 accent-[var(--color-accent)]"
-                          />
-                          <span className="text-[11px] text-[var(--color-text-secondary)] leading-relaxed">
-                            {t('mcpAdoptReuse', lang, {
-                              path: adoptable.home,
-                              size: gb(adoptable.bytes),
-                              datasets: t('mcpAdoptDatasets', lang, { count: (adoptable.datasets ?? []).length }),
-                            })}
-                            {adoptable.has_license && (
-                              <span className="block text-[10px] text-[var(--color-text-muted)]">{t('mcpAdoptLicense', lang)}</span>
-                            )}
-                          </span>
-                        </label>
-                      )}
-                    </div>
-                  )}
-
-                  {server.managed === false && (
-                    <p className="text-[10px] leading-relaxed text-[var(--color-text-muted)]">
-                      {t('mcpUninstallOutside', lang, { source: server.source ?? '—' })}
-                    </p>
-                  )}
-
-                  <details className="rounded border border-[var(--color-border)] p-2">
-                    <summary className="text-[11px] cursor-pointer text-[var(--color-text-secondary)]">{t('mcpAdvanced', lang)}</summary>
-                    <div className="pt-2 space-y-2">
-                      <p className="text-[10px] text-[var(--color-text-muted)]">{t('mcpEnvHint', lang)}</p>
-                      {draft.env.map(([key, value], index) => (
-                        <div key={`${server.name}-env-${index}`} className="flex items-center gap-1.5">
-                          <input
-                            value={key}
-                            placeholder="TOTALSEG_HOME_DIR"
-                            onChange={(event) =>
-                              setEditing((current) => {
-                                const next = { ...current }
-                                const rows = [...draft.env]
-                                rows[index] = [event.target.value, value]
-                                next[server.name] = { ...draft, env: rows }
-                                return next
-                              })
-                            }
-                            className="w-52 rounded border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-2 py-1 text-[11px] font-mono"
-                          />
-                          <input
-                            value={value}
-                            placeholder="/path"
-                            onChange={(event) =>
-                              setEditing((current) => {
-                                const next = { ...current }
-                                const rows = [...draft.env]
-                                rows[index] = [key, event.target.value]
-                                next[server.name] = { ...draft, env: rows }
-                                return next
-                              })
-                            }
-                            className="flex-1 min-w-0 rounded border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-2 py-1 text-[11px] font-mono"
-                          />
-                          {PATH_ENV_KEY.test(key) && (
-                            <button
-                              type="button"
-                              onClick={() => setPathPicker({ server: server.name, index, initialPath: value })}
-                              className="shrink-0 px-2 py-1 text-[11px] rounded border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
-                            >
-                              {t('browse', lang)}…
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEditing((current) => ({
-                                ...current,
-                                [server.name]: { ...draft, env: draft.env.filter((_, position) => position !== index) },
-                              }))
-                            }
-                            className="px-2 py-1 text-[11px] rounded border border-[var(--color-border)] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]"
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      ))}
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEditing((current) => ({ ...current, [server.name]: { ...draft, env: [...draft.env, ['', '']] } }))
-                          }
-                          className="px-2 py-1 text-[11px] rounded border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
-                        >
-                          {t('mcpAddEnv', lang)}
-                        </button>
-                        <label className="flex items-center gap-1.5 text-[11px] text-[var(--color-text-secondary)]">
-                          {t('mcpToolTimeout', lang)}
-                          <input
-                            value={draft.timeout}
-                            onChange={(event) =>
-                              setEditing((current) => ({ ...current, [server.name]: { ...draft, timeout: event.target.value.replace(/[^0-9]/g, '') } }))
-                            }
-                            className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-2 py-1 font-mono"
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void run(
-                              server.name,
-                              () =>
-                                updateMcpServer(server.name, {
-                                  env: Object.fromEntries(draft.env.filter(([key]) => key.trim())),
-                                  tool_timeout: Number(draft.timeout) || undefined,
-                                }),
-                              { text: t('mcpSaved', lang), kind: 'success' },
-                            )
-                          }
-                          disabled={busy === server.name}
-                          className="ml-auto px-3 py-1 text-[11px] rounded-lg bg-[var(--color-accent)] text-white font-medium hover:bg-[var(--color-accent)]/80 disabled:opacity-60"
-                        >
-                          {t('mcpSaveConfig', lang)}
-                        </button>
-                      </div>
-                      {typeof server.install === 'string' && server.install && (
-                        <p className="text-[10px] font-mono break-all text-[var(--color-text-muted)]">{server.install}</p>
-                      )}
-                    </div>
-                  </details>
-                </div>
-              </details>
             </div>
           )
         })}
       </div>
-
-      {pathPicker && (
-        <PathDialog
-          open
-          root="mira"
-          initialPath={pathPicker.initialPath.trim() || undefined}
-          onSelect={(path) => {
-            applyPathValue(pathPicker.server, pathPicker.index, path)
-            setPathPicker(null)
-          }}
-          onClose={() => setPathPicker(null)}
-        />
-      )}
 
       {uninstallServer && (
         <UninstallDialog
@@ -1178,12 +1148,29 @@ export function McpServersPage() {
         />
       )}
 
+      {detail && (
+        <McpServerDetailDialog
+          server={detail}
+          onClose={() => setDetailServer(null)}
+          onEdit={() => {
+            openEditor(detail)
+            setDetailServer(null)
+          }}
+          onDebug={() => {
+            setDetailServer(null)
+            setToolServer(detail.name)
+          }}
+        />
+      )}
+
       {toolServer && <McpToolRunner server={toolServer} onClose={() => setToolServer(null)} />}
 
       {editor && (
         <ServerEditorDialog
           mode={editor.mode}
           initial={editor.draft}
+          bundled={editorBundled}
+          backend={editorBundled && editorServer ? renderBackend(editorServer) : null}
           busy={editorBusy}
           error={editorError}
           onCancel={() => setEditor(null)}

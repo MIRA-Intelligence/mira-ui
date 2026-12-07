@@ -580,12 +580,23 @@ interface InteractionBase {
   interaction_id: string
   created_at?: number
   locale?: 'zh' | 'en'
+  context?: string
+  context_markdown?: string
+  attachments?: InteractionAttachment[]
 }
+
+export interface InteractionImageAttachment {
+  type: 'image'
+  url: string
+  alt?: string
+  caption?: string
+}
+
+export type InteractionAttachment = InteractionImageAttachment
 
 export interface AskUserInteraction extends InteractionBase {
   kind: 'question'
   questions: UserQuestion[]
-  context?: string
 }
 
 export interface McpFormInteraction extends InteractionBase {
@@ -601,10 +612,26 @@ export interface McpFormInteraction extends InteractionBase {
 
 export interface ConfirmToolInteraction extends InteractionBase {
   kind: 'confirmation'
-  title: string
-  question: string
+  /** Plain fallback heading; prefer ``labels.title`` when the server ships a manifest. */
+  title?: string
+  /** Prose is rendered by the UI in the user's language, not sent by the engine. */
+  question?: string
   server?: string
   tool?: string
+  /** Optional manifest labels, so the card follows the user's language. */
+  labels?: {
+    title?: LocalizedText
+    description?: LocalizedText
+  }
+  /** True when the server marks the tool as destructive. */
+  destructive?: boolean
+  /** Arguments flattened into labelled rows; raw ``arguments`` stays collapsed. */
+  fields?: Array<{
+    name: string
+    label: string
+    value: string
+    primary?: boolean
+  }>
   arguments?: Record<string, unknown>
 }
 
@@ -1105,6 +1132,9 @@ export interface McpServerEntry {
   name: string
   title: string
   description: string
+  /** Optional bilingual title/description from the server's mira.ui.json. */
+  title_i18n?: LocalizedText
+  description_i18n?: LocalizedText
   /** True for a server the engine ships; false for one the user configured. */
   bundled?: boolean
   /** The copy-pasteable install command for this server, when it needs one. */
@@ -1112,6 +1142,8 @@ export interface McpServerEntry {
   registered: boolean
   ready: boolean
   entry: Record<string, unknown> | null
+  /** True while a fast list response has not probed this server's backend yet. */
+  status_pending?: boolean
   /** The capability scan: is this server's backend usable on this machine. */
   available?: boolean
   version?: string | null

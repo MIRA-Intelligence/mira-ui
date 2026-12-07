@@ -25,8 +25,14 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
  * ``refresh`` forces the engine to rescan the environment instead of answering
  * from its cache — used once an install finishes so the chips flip immediately.
  */
-export async function fetchMcpServers(refresh = false): Promise<McpServerEntry[]> {
-  const suffix = refresh ? '?refresh=1' : ''
+export async function fetchMcpServers(
+  refresh = false,
+  options?: { status?: boolean },
+): Promise<McpServerEntry[]> {
+  const params = new URLSearchParams()
+  if (refresh) params.set('refresh', '1')
+  if (options?.status === false) params.set('status', '0')
+  const suffix = params.toString() ? `?${params.toString()}` : ''
   const data = await request<{ servers: McpServerEntry[] }>(`${baseUrl()}/mcp/servers${suffix}`)
   return data.servers ?? []
 }

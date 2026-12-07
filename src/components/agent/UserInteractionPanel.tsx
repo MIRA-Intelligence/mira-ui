@@ -1,9 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { SchemaForm, buildArguments, defaultsFor, type JsonSchema } from '@/components/mcp/SchemaForm'
+import {
+  SchemaForm,
+  buildArguments,
+  defaultsFor,
+  schemaProps,
+  type JsonSchema,
+} from '@/components/mcp/SchemaForm'
+import { cn } from '@/lib/utils'
 import { answerInteraction } from '@/services/mcp'
 import { useAgentStore } from '@/stores/agentStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { InteractionContext } from './InteractionContext'
 import type {
   AskUserInteraction,
   ConfirmToolInteraction,
@@ -25,6 +33,16 @@ function initialAnswers(questions: UserQuestion[]): Answers {
   return answers
 }
 
+function initialCustom(questions: UserQuestion[]): Record<string, string> {
+  const custom: Record<string, string> = {}
+  for (const question of questions) {
+    if (question.kind === 'text' && typeof question.default === 'string') {
+      custom[question.id] = question.default
+    }
+  }
+  return custom
+}
+
 function answerText(question: UserQuestion, answers: Answers, custom: Record<string, string>): string | string[] | null {
   const customText = (custom[question.id] ?? '').trim()
   const selected = answers[question.id]
@@ -35,6 +53,75 @@ function answerText(question: UserQuestion, answers: Answers, custom: Record<str
   if (customText) return customText
   if (typeof selected === 'string' && selected.trim()) return selected
   return null
+}
+
+function optionLabel(question: UserQuestion, value: string): string {
+  return question.options.find((option) => option.value === value)?.label ?? value
+}
+
+function formatAskUserAnswer(
+  questions: UserQuestion[],
+  answers: Answers,
+  lang: 'zh' | 'en',
+): string {
+  const separator = lang === 'zh' ? '：' : ': '
+  const joiner = lang === 'zh' ? '、' : ', '
+  const lines: string[] = []
+  for (const question of questions) {
+    const answer = answers[question.id]
+    if (answer === undefined) continue
+    const values = Array.isArray(answer) ? answer : [answer]
+    if (values.length === 0) continue
+    const display = values.map((value) => optionLabel(question, value)).join(joiner)
+    if (!display) continue
+    const heading = (question.header?.trim() || question.question)
+      .replace(/\s+/g, ' ')
+      .replace(/[\s?？:：.。]+$/u, '')
+    lines.push(`${heading}${separator}${display}`)
+  }
+  return lines.join('\n')
+}
+
+function formatMcpValue(field: JsonSchema, value: unknown, lang: 'zh' | 'en'): string {
+  if (typeof value === 'boolean') {
+    return value ? (lang === 'zh' ? '开启' : 'on') : (lang === 'zh' ? '关闭' : 'off')
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => (typeof item === 'string' ? item : JSON.stringify(item))).join(', ')
+  }
+  if (value && typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>)
+      .map(([key, item]) => `${key}=${typeof item === 'string' ? item : JSON.stringify(item)}`)
+      .join(', ')
+  }
+  if (value == null || value === '') return lang === 'zh' ? '未设置' : 'not set'
+  return String(value)
+}
+
+function formatMcpFormAnswer(
+  interaction: McpFormInteraction,
+  argumentsPayload: Record<string, unknown>,
+  initial: Record<string, unknown>,
+  lang: 'zh' | 'en',
+): string {
+  if (argumentsPayload.cancelled === true) {
+    return lang === 'zh' ? '已取消参数设置' : 'Cancelled parameter form'
+  }
+  const rows: Array<{ label: string; value: string; changed: boolean }> = []
+  for (const [name, field] of schemaProps(interaction.schema as JsonSchema)) {
+    if (!(name in argumentsPayload)) continue
+    const value = argumentsPayload[name]
+    const label = typeof field.title === 'string' && field.title ? field.title : name
+    rows.push({
+      label,
+      value: formatMcpValue(field, value, lang),
+      changed: JSON.stringify(value) !== JSON.stringify(initial[name]),
+    })
+  }
+  const changed = rows.filter((row) => row.changed)
+  const visible = changed.length > 0 ? changed : rows
+  const title = lang === 'zh' ? '已提交参数' : 'Submitted arguments'
+  return [title, ...visible.map((row) => `${row.label}: ${row.value}`)].join('\n')
 }
 
 function QuestionBlock({
@@ -111,6 +198,16 @@ function QuestionBlock({
   )
 }
 
+function isAnswered(
+  question: UserQuestion,
+  answers: Answers,
+  custom: Record<string, string>,
+): boolean {
+  if (question.required === false) return true
+  const answer = answerText(question, answers, custom)
+  return Array.isArray(answer) ? answer.length > 0 : Boolean(answer)
+}
+
 function AskUserCard({
   interaction,
   sessionId,
@@ -123,23 +220,52 @@ function AskUserCard({
   const uiLang = useSettingsStore((state) => state.language)
   const lang = interaction.locale ?? (uiLang === 'zh' ? 'zh' : 'en')
   const [answers, setAnswers] = useState<Answers>(() => initialAnswers(interaction.questions))
-  const [custom, setCustom] = useState<Record<string, string>>({})
+  const [custom, setCustom] = useState<Record<string, string>>(() => initialCustom(interaction.questions))
+  const [step, setStep] = useState(0)
+  const [stepError, setStepError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     setAnswers(initialAnswers(interaction.questions))
-    setCustom({})
+    setCustom(initialCustom(interaction.questions))
+    setStep(0)
+    setStepError(null)
     setError(null)
   }, [interaction.interaction_id, interaction.questions])
 
-  const complete = interaction.questions.every((question) => {
-    if (question.required === false) return true
-    const answer = answerText(question, answers, custom)
-    return Array.isArray(answer) ? answer.length > 0 : Boolean(answer)
-  })
+  const questions = interaction.questions
+  const total = questions.length
+  const safeStep = total === 0 ? 0 : Math.min(step, total - 1)
+  const currentQuestion = questions[safeStep]
+  const isLast = total === 0 || safeStep === total - 1
+  const currentAnswered = currentQuestion ? isAnswered(currentQuestion, answers, custom) : true
+  const firstUnanswered = questions.findIndex((question) => !isAnswered(question, answers, custom))
+
+  const missingAnswerMessage = lang === 'zh'
+    ? '请先回答这个问题再继续。'
+    : 'Please answer this question before continuing.'
+
+  const goNext = () => {
+    if (!currentAnswered) {
+      setStepError(missingAnswerMessage)
+      return
+    }
+    setStepError(null)
+    setStep((existing) => Math.min(existing + 1, total - 1))
+  }
+
+  const goBack = () => {
+    setStepError(null)
+    setStep((existing) => Math.max(existing - 1, 0))
+  }
 
   const submit = async () => {
+    if (firstUnanswered >= 0) {
+      setStep(firstUnanswered)
+      setStepError(missingAnswerMessage)
+      return
+    }
     setPending(true)
     setError(null)
     const payloadAnswers: Answers = {}
@@ -152,10 +278,11 @@ function AskUserCard({
     try {
       await answerInteraction(interaction.interaction_id, { answers: payloadAnswers, custom: payloadCustom })
       useAgentStore.getState().resolveUserInteraction(sessionId, interaction.interaction_id)
+      const summary = formatAskUserAnswer(interaction.questions, payloadAnswers, lang)
       useAgentStore.getState().addLog(conversationId, {
         id: `interaction-answer-${interaction.interaction_id}`,
         timestamp: new Date().toISOString(),
-        content: JSON.stringify(payloadAnswers, null, 2),
+        content: summary || (lang === 'zh' ? '已提交选择' : 'Submitted choices'),
         type: 'response',
         metadata: { _user: true, _interaction_answer: true },
       })
@@ -167,49 +294,84 @@ function AskUserCard({
   }
 
   return (
-    <div className="mx-4 mb-3 rounded-xl border border-[var(--color-accent)]/30 bg-[var(--color-accent)]/5 p-4">
+    <div
+      data-testid="ask-user-card"
+      className="mx-4 mb-3 rounded-xl border border-[var(--color-accent)]/30 bg-[var(--color-accent)]/5 p-4"
+    >
       <div className="mb-3">
-        <div className="text-xs font-semibold text-[var(--color-text-primary)]">
-          {lang === 'zh' ? '需要你确认' : 'Your input is needed'}
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-xs font-semibold text-[var(--color-text-primary)]">
+            {lang === 'zh' ? '需要你确认' : 'Your input is needed'}
+          </div>
+          {total > 1 && (
+            <span className="shrink-0 text-[10px] font-medium text-[var(--color-text-muted)]">
+              {lang === 'zh' ? `问题 ${safeStep + 1} / ${total}` : `Question ${safeStep + 1} of ${total}`}
+            </span>
+          )}
         </div>
-        {interaction.context && (
-          <p className="mt-1 text-[11px] leading-relaxed text-[var(--color-text-secondary)]">{interaction.context}</p>
+      </div>
+      <InteractionContext
+        context={interaction.context}
+        markdown={interaction.context_markdown}
+        attachments={interaction.attachments}
+        lang={lang}
+      />
+      <div className="space-y-4">
+        {currentQuestion && (
+          <QuestionBlock
+            key={currentQuestion.id}
+            question={currentQuestion}
+            value={answers[currentQuestion.id]}
+            custom={custom[currentQuestion.id] ?? ''}
+            lang={lang}
+            onSelect={(value) => {
+              setStepError(null)
+              setAnswers((existing) => {
+                if (currentQuestion.kind !== 'multi') return { ...existing, [currentQuestion.id]: value }
+                const values = new Set(Array.isArray(existing[currentQuestion.id]) ? existing[currentQuestion.id] as string[] : [])
+                if (values.has(value)) values.delete(value)
+                else values.add(value)
+                return { ...existing, [currentQuestion.id]: [...values] }
+              })
+            }}
+            onCustom={(value) => {
+              setStepError(null)
+              setCustom((existing) => ({ ...existing, [currentQuestion.id]: value }))
+            }}
+          />
         )}
       </div>
-      <div className="space-y-4">
-        {interaction.questions.map((question) => {
-          const current = answers[question.id]
-          return (
-            <QuestionBlock
-              key={question.id}
-              question={question}
-              value={current}
-              custom={custom[question.id] ?? ''}
-              lang={lang}
-              onSelect={(value) => {
-                setAnswers((existing) => {
-                  if (question.kind !== 'multi') return { ...existing, [question.id]: value }
-                  const values = new Set(Array.isArray(existing[question.id]) ? existing[question.id] as string[] : [])
-                  if (values.has(value)) values.delete(value)
-                  else values.add(value)
-                  return { ...existing, [question.id]: [...values] }
-                })
-              }}
-              onCustom={(value) => setCustom((existing) => ({ ...existing, [question.id]: value }))}
-            />
-          )
-        })}
-      </div>
       <div className="mt-3 flex items-center gap-2">
-        <button
-          type="button"
-          disabled={!complete || pending}
-          onClick={() => void submit()}
-          className="rounded-md bg-[var(--color-accent)] px-3 py-2 text-xs font-medium text-white disabled:opacity-50"
-        >
-          {pending ? (lang === 'zh' ? '提交中…' : 'Submitting…') : (lang === 'zh' ? '提交并继续' : 'Submit and continue')}
-        </button>
+        {total > 1 && (
+          <button
+            type="button"
+            disabled={safeStep === 0 || pending}
+            onClick={goBack}
+            className="rounded-md border border-[var(--color-border)] px-3 py-2 text-xs text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
+          >
+            {lang === 'zh' ? '上一步' : 'Back'}
+          </button>
+        )}
+        {!isLast ? (
+          <button
+            type="button"
+            onClick={goNext}
+            className="rounded-md bg-[var(--color-accent)] px-3 py-2 text-xs font-medium text-white"
+          >
+            {lang === 'zh' ? '下一步' : 'Next'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => void submit()}
+            className="rounded-md bg-[var(--color-accent)] px-3 py-2 text-xs font-medium text-white disabled:opacity-50"
+          >
+            {pending ? (lang === 'zh' ? '提交中…' : 'Submitting…') : (lang === 'zh' ? '提交并继续' : 'Submit and continue')}
+          </button>
+        )}
       </div>
+      {stepError && <div className="mt-2 text-xs text-[var(--color-error)]">{stepError}</div>}
       {error && <div className="mt-2 text-xs text-[var(--color-error)]">{error}</div>}
     </div>
   )
@@ -251,10 +413,14 @@ function McpFormCard({
     try {
       await answerInteraction(interaction.interaction_id, response)
       useAgentStore.getState().resolveUserInteraction(sessionId, interaction.interaction_id)
+      const argumentsPayload = response.arguments && typeof response.arguments === 'object'
+        ? response.arguments as Record<string, unknown>
+        : response
+      const summary = formatMcpFormAnswer(interaction, argumentsPayload, initial, lang)
       useAgentStore.getState().addLog(conversationId, {
         id: `interaction-answer-${interaction.interaction_id}`,
         timestamp: new Date().toISOString(),
-        content: `${interaction.server}/${interaction.tool}: ${JSON.stringify(response.arguments ?? response)}`,
+        content: summary,
         type: 'response',
         metadata: { _user: true, _interaction_answer: true },
       })
@@ -294,9 +460,12 @@ function McpFormCard({
             {interaction.server}/{interaction.tool}
           </span>
         </div>
-        {interaction.description && (
-          <p className="mt-1 text-[11px] leading-relaxed text-[var(--color-text-secondary)]">{interaction.description}</p>
-        )}
+        <InteractionContext
+          context={interaction.description}
+          markdown={interaction.context_markdown}
+          attachments={interaction.attachments}
+          lang={lang}
+        />
         {destructive && (
           <p className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-700 dark:text-amber-300">
             {lang === 'zh' ? '这个工具可能修改数据，请确认参数后再提交。' : 'This tool may change data. Review the arguments before submitting.'}
@@ -367,6 +536,13 @@ function ConfirmCard({
   const lang = interaction.locale ?? (uiLang === 'zh' ? 'zh' : 'en')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const title =
+    interaction.labels?.title?.[lang] ??
+    interaction.title ??
+    [interaction.server, interaction.tool].filter(Boolean).join(' / ')
+  const description = interaction.labels?.description?.[lang] ?? interaction.question
+  const fields = interaction.fields ?? []
+  const destructive = interaction.destructive === true
 
   const submit = async (approved: boolean) => {
     setPending(true)
@@ -389,13 +565,63 @@ function ConfirmCard({
   }
 
   return (
-    <div className="mx-4 mb-3 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4">
-      <div className="text-xs font-semibold text-[var(--color-text-primary)]">{interaction.title}</div>
-      <p className="mt-1 text-[11px] leading-relaxed text-[var(--color-text-secondary)]">{interaction.question}</p>
-      {interaction.arguments && (
-        <pre className="mt-2 max-h-40 overflow-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] p-2 text-[10px]">
-          {JSON.stringify(interaction.arguments, null, 2)}
-        </pre>
+    <div
+      data-testid="confirm-card"
+      className="mx-4 mb-3 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4"
+    >
+      <div className="text-xs font-semibold text-[var(--color-text-primary)]">{title}</div>
+      <div className="mt-1">
+        <InteractionContext
+          context={description}
+          markdown={interaction.context_markdown}
+          attachments={interaction.attachments}
+          lang={lang}
+        />
+      </div>
+      {!description && (
+        <p className="text-[11px] text-[var(--color-text-secondary)]">
+          {lang === 'zh'
+            ? '按服务器权限设置，这次调用需要你确认。'
+            : 'This call needs your approval under the server permission policy.'}
+        </p>
+      )}
+      {destructive && (
+        <p className="mt-1 text-[10px] text-amber-700 dark:text-amber-300">
+          {lang === 'zh' ? '这个工具可能修改数据。' : 'This tool may change data.'}
+        </p>
+      )}
+      {fields.length > 0 && (
+        <dl
+          data-testid="confirm-fields"
+          className="mt-2 space-y-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] p-2"
+        >
+          {fields.map((field, index) => (
+            <div key={`${field.name}-${index}`} className="flex gap-2 text-[11px] leading-5">
+              <dt
+                className={cn(
+                  'w-32 shrink-0 truncate font-mono text-[var(--color-text-muted)]',
+                  field.primary && 'text-[var(--color-text-primary)]',
+                )}
+                title={field.label}
+              >
+                {field.label}
+              </dt>
+              <dd className="min-w-0 flex-1 break-words text-[var(--color-text-primary)]">
+                {field.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {interaction.arguments && Object.keys(interaction.arguments).length > 0 && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-[10px] text-[var(--color-text-muted)]">
+            {lang === 'zh' ? '原始参数' : 'Raw arguments'}
+          </summary>
+          <pre className="mt-1 max-h-40 overflow-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] p-2 text-[10px]">
+            {JSON.stringify(interaction.arguments, null, 2)}
+          </pre>
+        </details>
       )}
       <div className="mt-3 flex items-center gap-2">
         <button
