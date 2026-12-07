@@ -46,7 +46,7 @@ describe('VaultSection', () => {
     expect(screen.getByText('Default')).toBeTruthy()
     expect(screen.getByText(/macOS has not given Mira access/)).toBeTruthy()
     expect(screen.getByText(/synced by iCloud/)).toBeTruthy()
-    expect(screen.queryByText(/another computer/)).toBeNull()
+    expect(screen.queryByText(/the computer running MIRA Engine/)).toBeNull()
   })
 
   it('adds and removes folders', async () => {
@@ -98,14 +98,13 @@ describe('VaultSection', () => {
     useSettingsStore.setState({ deploymentMode: 'remoteSsh' })
     fetchMock.mockResolvedValueOnce(json(status))
     render(<VaultSection engine={{ apiUrl: API }} lang="en" />)
-    expect(await screen.findByText(/on that computer \(the engine host\)/)).toBeTruthy()
+    expect(await screen.findByText(/the computer running MIRA Engine/)).toBeTruthy()
     expect(screen.queryByText('Choose…')).toBeNull()
   })
 
-  it('renders nothing for an engine without a vault', async () => {
+  it('explains unavailability for an engine without a vault', async () => {
     fetchMock.mockResolvedValueOnce(new Response('', { status: 404 }))
-    const { container } = render(<VaultSection engine={{ apiUrl: API }} lang="en" />)
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
-    expect(container.textContent).toBe('')
+    render(<VaultSection engine={{ apiUrl: API }} lang="en" />)
+    expect(await screen.findByText(/This engine does not support/)).toBeInTheDocument()
   })
 })

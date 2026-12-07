@@ -49,10 +49,9 @@ describe('PrivateMemorySection', () => {
     expect(await screen.findByText(/Nothing learned in private chats/)).toBeTruthy()
   })
 
-  it('renders nothing for an older engine', async () => {
+  it('explains unavailability for an older engine', async () => {
     fetchMock.mockResolvedValueOnce(new Response('', { status: 404 }))
-    const { container } = render(<PrivateMemorySection engine={{ apiUrl: API }} lang="en" />)
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
-    expect(container.textContent).toBe('')
+    render(<PrivateMemorySection engine={{ apiUrl: API }} lang="en" />)
+    expect(await screen.findByText(/This engine does not support/)).toBeInTheDocument()
   })
 })

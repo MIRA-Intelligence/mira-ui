@@ -142,10 +142,9 @@ describe('SandboxNetworkSection', () => {
     expect(screen.queryByRole('switch', { name: /run it outside the sandbox/ })).toBeNull()
   })
 
-  it('renders nothing on an engine without the endpoint', async () => {
+  it('explains unavailability on an engine without the endpoint', async () => {
     fetchMock.mockResolvedValueOnce(new Response('', { status: 404 }))
-    const { container } = render(<SandboxNetworkSection engine={{ apiUrl: API }} lang="en" />)
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
-    expect(container.innerHTML).toBe('')
+    render(<SandboxNetworkSection engine={{ apiUrl: API }} lang="en" />)
+    expect(await screen.findByText(/This engine does not support/)).toBeInTheDocument()
   })
 })

@@ -120,7 +120,7 @@ export function TeamServerLoginDialog() {
             />
           </label>
           {error && (
-            <p role="alert" className="text-xs leading-relaxed text-red-300 break-words">{error}</p>
+            <p role="alert" className="text-xs leading-relaxed text-[var(--color-error-text)] break-words">{error}</p>
           )}
         </div>
 

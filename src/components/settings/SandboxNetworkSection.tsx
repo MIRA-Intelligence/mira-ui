@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { EngineSettingStatus } from './EngineSettingStatus'
 import { fetchSandboxAllowlist, saveSandboxAllowlist, type EngineSettingsTarget } from '@/services/api'
 import type { Language } from '@/stores/settingsStore'
 import { t } from '@/i18n'
@@ -52,7 +53,7 @@ function HostList({ hosts }: { hosts: string[] }) {
  */
 export function SandboxNetworkSection({ lang, engine }: { lang: Language; engine: EngineSettingsTarget }) {
   const [status, setStatus] = useState<SandboxAllowlist | null>(null)
-  const [unsupported, setUnsupported] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [newHost, setNewHost] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -61,11 +62,11 @@ export function SandboxNetworkSection({ lang, engine }: { lang: Language; engine
     let cancelled = false
     fetchSandboxAllowlist(engine)
       .then((next) => { if (!cancelled) setStatus(next) })
-      .catch((err: Error) => { if (!cancelled) setUnsupported(err.message === 'unsupported') })
+      .catch((err: Error) => { if (!cancelled) setLoadError(err.message) })
     return () => { cancelled = true }
   }, [engine])
 
-  if (unsupported || !status) return null
+  if (!status) return <EngineSettingStatus lang={lang} feature={t('sandboxTitle', lang)} error={loadError} />
 
   const save = async (update: { hosts?: string[]; network?: SandboxNetwork; enabled?: boolean; askOutside?: boolean }) => {
     setBusy(true)
@@ -114,7 +115,7 @@ export function SandboxNetworkSection({ lang, engine }: { lang: Language; engine
             <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">{t('sandboxPolicy', lang)}</p>
           )}
           {status.available === false && (
-            <p role="note" className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
+            <p role="note" className="mt-2 rounded-lg border border-[var(--color-notice-border)] bg-[var(--color-notice-bg)] px-3 py-2 text-[11px] text-[var(--color-notice-text)]">
               {t('sandboxUnavailable', lang, { reason: status.reason ?? '-' })}
             </p>
           )}
@@ -163,7 +164,7 @@ export function SandboxNetworkSection({ lang, engine }: { lang: Language; engine
         </div>
         {locked && <p className="mt-2 text-[11px] text-[var(--color-text-muted)]">{t('sandboxNetLocked', lang)}</p>}
         {!enabled && (
-          <p role="note" className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
+          <p role="note" className="mt-3 rounded-lg border border-[var(--color-notice-border)] bg-[var(--color-notice-bg)] px-3 py-2 text-[11px] text-[var(--color-notice-text)]">
             {t('sandboxNetNoSandbox', lang)}
           </p>
         )}
@@ -184,7 +185,7 @@ export function SandboxNetworkSection({ lang, engine }: { lang: Language; engine
                   disabled={busy}
                   onClick={() => void save({ hosts: status.hosts.filter((h) => h !== host) })}
                   aria-label={`${t('sandboxNetRemove', lang)} ${host}`}
-                  className="shrink-0 text-[10px] text-[var(--color-text-muted)] hover:text-red-400"
+                  className="shrink-0 text-[10px] text-[var(--color-text-muted)] hover:text-[var(--color-error-text)]"
                 >
                   {t('sandboxNetRemove', lang)}
                 </button>
@@ -215,7 +216,7 @@ export function SandboxNetworkSection({ lang, engine }: { lang: Language; engine
             {t('sandboxNetAdd', lang)}
           </button>
         </div>
-        {error && <p role="alert" className="mt-2 text-xs text-red-300 break-words">{error}</p>}
+        {error && <p role="alert" className="mt-2 text-xs text-[var(--color-error-text)] break-words">{error}</p>}
 
         {status.admin_hosts.length > 0 && (
           <>
