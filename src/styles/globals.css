@@ -14,6 +14,7 @@
   --color-border: #d0d7de;
   --color-accent: #2563eb;
   --color-success: #16a34a;
+  --color-error-text: #991b1b;
   --color-private-bg: #065f46;
   --color-private-text: #ffffff;
   --color-warning: #d97706;
@@ -37,6 +38,7 @@
   --color-border: #30363d;
   --color-accent: #3b82f6;
   --color-success: #22c55e;
+  --color-error-text: #fca5a5;
   --color-private-bg: #6ee7b7;
   --color-private-text: #052e25;
   --color-warning: #f59e0b;

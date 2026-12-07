@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { EngineSettingStatus } from './EngineSettingStatus'
 import { fetchPrivateMemory, promotePrivateFact, type PrivateMemory, type EngineSettingsTarget } from '@/services/api'
 import type { Language } from '@/stores/settingsStore'
 import { t } from '@/i18n'
@@ -6,6 +7,7 @@ import { t } from '@/i18n'
 /** What private chats taught Mira; only the user can move a fact to the shared memory. */
 export function PrivateMemorySection({ lang, engine }: { lang: Language; engine: EngineSettingsTarget }) {
   const [memory, setMemory] = useState<PrivateMemory | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -13,11 +15,11 @@ export function PrivateMemorySection({ lang, engine }: { lang: Language; engine:
     let cancelled = false
     fetchPrivateMemory(engine)
       .then((next) => { if (!cancelled) setMemory(next) })
-      .catch(() => {})
+      .catch((err: Error) => { if (!cancelled) setLoadError(err.message) })
     return () => { cancelled = true }
   }, [engine])
 
-  if (!memory) return null
+  if (!memory) return <EngineSettingStatus lang={lang} feature={t('privateMemoryTitle', lang)} error={loadError} />
 
   const promote = async (fact: string) => {
     if (!window.confirm(t('privateMemoryPromoteConfirm', lang))) return
@@ -58,7 +60,7 @@ export function PrivateMemorySection({ lang, engine }: { lang: Language; engine:
           ))}
         </ul>
       )}
-      {error && <p role="alert" className="mt-2 text-xs text-red-300 break-words">{error}</p>}
+      {error && <p role="alert" className="mt-2 text-xs text-[var(--color-error-text)] break-words">{error}</p>}
     </fieldset>
   )
 }

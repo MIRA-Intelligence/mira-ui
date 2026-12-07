@@ -3,6 +3,7 @@ import type { LocalEngineOperation, LocalEnginePhase } from '@/services/desktop'
 import type { RuntimeConfigPayload } from '@/services/runtimeConfig'
 import { serverOrigin, teamServerEndpoints } from '@/lib/teamServerUrl'
 
+export type SettingsTab = 'connection' | 'general' | 'vault' | 'privacy' | 'updates' | 'support'
 export type Theme = 'dark' | 'light'
 export type Language = 'en' | 'zh'
 export type EngineStatus = 'unknown' | 'compatible' | 'incompatible' | 'unreachable' | 'setup_required'
@@ -112,6 +113,7 @@ interface SettingsState {
   // see ".0" upgrades.
   receivePrereleases: boolean
   settingsOpen: boolean
+  settingsTab: SettingsTab
   engineStatus: EngineStatus
   engineMessage: string | null
   engineVersion: string | null
@@ -165,6 +167,7 @@ interface SettingsState {
   setRuntimeConfigError: (message: string | null) => void
   setRuntimeConfigLoaded: (loaded: boolean) => void
   openSettings: () => void
+  setSettingsTab: (tab: SettingsTab) => void
   closeSettings: () => void
 }
 
@@ -554,6 +557,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   sendShortcut: saved.sendShortcut ?? 'enter',
   receivePrereleases: saved.receivePrereleases ?? false,
   settingsOpen: false,
+  settingsTab: 'connection',
   engineStatus: 'unknown',
   engineMessage: null,
   engineVersion: null,
@@ -898,7 +902,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
   setRuntimeConfigError: (message) => set({ runtimeConfigError: message }),
   setRuntimeConfigLoaded: (loaded) => set({ runtimeConfigLoaded: loaded }),
-  openSettings: () => set({ settingsOpen: true }),
+  openSettings: () => set({ settingsOpen: true, settingsTab: 'connection' }),
+  setSettingsTab: (settingsTab) => set({ settingsTab }),
   closeSettings: () => set({ settingsOpen: false }),
 }))
 

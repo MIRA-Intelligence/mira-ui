@@ -102,7 +102,7 @@ export function RemoteInstallDialog() {
         <div className="px-4 py-3 space-y-2 overflow-y-auto text-xs leading-relaxed text-[var(--color-text-secondary)]">
           {install.step === 'offer' && (
             <>
-              <p className="text-amber-300">
+              <p className="text-[var(--color-notice-text)]">
                 {install.reason === 'too_old'
                   ? t('sshInstallReasonTooOld', lang, { host, detail: install.detail || '?' })
                   : t('sshInstallReasonNotFound', lang, { host })}
@@ -116,7 +116,7 @@ export function RemoteInstallDialog() {
                 <>
                   <p className="font-mono break-all">
                     {t('sshInstallPackage', lang, { spec: install.plan.spec })}
-                    {!install.plan.defaultSpec && <span className="ml-1 text-amber-300">{t('sshInstallSpecOverride', lang)}</span>}
+                    {!install.plan.defaultSpec && <span className="ml-1 text-[var(--color-notice-text)]">{t('sshInstallSpecOverride', lang)}</span>}
                   </p>
                   <p className="font-medium text-[var(--color-text-primary)]">{t('sshInstallScriptLabel', lang, { host })}</p>
                   <pre
@@ -135,7 +135,7 @@ export function RemoteInstallDialog() {
             <p role="status">{t('sshInstallReconnecting', lang, { version: install.version ?? '?' })}</p>
           )}
           {install.step === 'failed' && install.error && (
-            <p role="alert" className="text-red-300 break-words">
+            <p role="alert" className="text-[var(--color-error-text)] break-words">
               {errorText(install.error, lang, host, remoteSshMessage(status, lang, host))}
             </p>
           )}

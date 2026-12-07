@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { EngineSettingStatus } from './EngineSettingStatus'
 import { fetchVault, fetchVaultProtection, saveVaultPaths, type VaultProtection, type EngineSettingsTarget } from '@/services/api'
 import { useSettingsStore, type Language } from '@/stores/settingsStore'
 import { t } from '@/i18n'
@@ -18,7 +19,7 @@ const WARNING_KEYS: Record<VaultWarning, Parameters<typeof t>[0]> = {
 export function VaultSection({ lang, engine }: { lang: Language; engine: EngineSettingsTarget }) {
   const deploymentMode = useSettingsStore((s) => s.deploymentMode)
   const [status, setStatus] = useState<VaultStatus | null>(null)
-  const [unsupported, setUnsupported] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [newPath, setNewPath] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -29,12 +30,12 @@ export function VaultSection({ lang, engine }: { lang: Language; engine: EngineS
     let cancelled = false
     fetchVault(engine)
       .then((next) => { if (!cancelled) setStatus(next) })
-      .catch((err: Error) => { if (!cancelled) setUnsupported(err.message === 'unsupported') })
+      .catch((err: Error) => { if (!cancelled) setLoadError(err.message) })
     void fetchVaultProtection(engine).then((next) => { if (!cancelled) setProtection(next) })
     return () => { cancelled = true }
   }, [engine])
 
-  if (unsupported || !status) return null
+  if (!status) return <EngineSettingStatus lang={lang} feature={t('vaultTitle', lang)} error={loadError} />
 
   const save = async (paths: string[]) => {
     setBusy(true)
@@ -70,12 +71,12 @@ export function VaultSection({ lang, engine }: { lang: Language; engine: EngineS
       </legend>
       <p className="text-xs text-[var(--color-text-muted)] mb-3 leading-relaxed">{t('vaultHint', lang)}</p>
       {protection && !protection.complete && (
-        <p role="note" className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
+        <p role="note" className="mb-3 rounded-lg border border-[var(--color-notice-border)] bg-[var(--color-notice-bg)] px-3 py-2 text-xs text-[var(--color-notice-text)]">
           {t('vaultProtectionIncomplete', lang)}
         </p>
       )}
       {remote && (
-        <p className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
+        <p role="note" className="mb-3 rounded-lg border border-[var(--color-notice-border)] bg-[var(--color-notice-bg)] px-3 py-2 text-xs text-[var(--color-notice-text)]">
           {t('vaultRemoteNote', lang)}
         </p>
       )}
@@ -91,14 +92,14 @@ export function VaultSection({ lang, engine }: { lang: Language; engine: EngineS
                   type="button"
                   disabled={busy}
                   onClick={() => remove(root)}
-                  className="shrink-0 text-[10px] text-[var(--color-text-muted)] hover:text-red-400"
+                  className="shrink-0 text-[10px] text-[var(--color-text-muted)] hover:text-[var(--color-error-text)]"
                 >
                   {t('vaultRemove', lang)}
                 </button>
               )}
             </div>
             {root.warnings.map((warning) => (
-              <p key={warning} className="mt-1 text-[11px] text-amber-400 leading-relaxed">
+              <p key={warning} className="mt-1 text-xs text-[var(--color-notice-text)] leading-relaxed">
                 {t(WARNING_KEYS[warning], lang)}
               </p>
             ))}
@@ -112,7 +113,7 @@ export function VaultSection({ lang, engine }: { lang: Language; engine: EngineS
           onKeyDown={(e) => { if (e.key === 'Enter') add(newPath) }}
           placeholder={t('vaultAddPlaceholder', lang)}
           aria-label={t('vaultAddPlaceholder', lang)}
-          className="flex-1 h-8 bg-[var(--color-input-bg,var(--color-bg-primary))] text-[var(--color-text-primary)] text-xs rounded-lg px-3 border border-[var(--color-border)] outline-none focus:border-[var(--color-accent)]"
+          className="min-w-0 flex-1 h-8 bg-[var(--color-input-bg,var(--color-bg-primary))] text-[var(--color-text-primary)] text-xs rounded-lg px-3 border border-[var(--color-border)] outline-none focus:border-[var(--color-accent)]"
         />
         {!remote && window.electronAPI?.selectDirectory && (
           <button type="button" disabled={busy} onClick={() => void choose()}
@@ -139,7 +140,7 @@ export function VaultSection({ lang, engine }: { lang: Language; engine: EngineS
           {t('vaultAllowedRoots', lang, { roots: status.allowed_roots.join(', ') })}
         </p>
       )}
-      {error && <p role="alert" className="mt-2 text-xs text-red-300 break-words">{error}</p>}
+      {error && <p role="alert" className="mt-2 text-xs text-[var(--color-error-text)] break-words">{error}</p>}
     </fieldset>
   )
 }
