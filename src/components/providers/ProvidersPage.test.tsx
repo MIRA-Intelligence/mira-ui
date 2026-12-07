@@ -96,7 +96,7 @@ describe('ProvidersPage', () => {
     expect(screen.getByRole('switch')).toBeDisabled()
     // Testing goes through the engine (and Mira Server's LLM proxy): still allowed.
     fireEvent.click(screen.getByText('Test connection'))
-    await waitFor(() => expect(testProvider).toHaveBeenCalledWith('deepseek', expect.any(Object), expect.any(String)))
+    await waitFor(() => expect(testProvider).toHaveBeenCalledWith('deepseek', expect.any(Object), expect.any(String), expect.any(AbortSignal)))
 
     fireEvent.click(screen.getByText('Save'))
     await waitFor(() => expect(saveProvidersConfig).toHaveBeenCalled())
@@ -123,6 +123,32 @@ describe('ProvidersPage', () => {
     useUiStore.getState().openProviders()
     render(<ProvidersPage />)
     expect(await screen.findByText(/Team settings · Changes here apply to every user/)).toBeInTheDocument()
+  })
+
+  it('lets administrators explicitly save a supported team effort in the team settings', async () => {
+    const team = payload()
+    team.scope = 'team'
+    team.runtime.reasoning_effort_options = ['low', 'ultra']
+    vi.mocked(fetchRuntimeConfig).mockResolvedValue(team)
+    useUiStore.getState().openProviders()
+    render(<ProvidersPage />)
+    await screen.findByText(/Team settings · Changes here apply to every user/)
+    fireEvent.click(screen.getByText('Runtime'))
+    const levels = screen.getByLabelText('Reasoning effort')
+    expect(within(levels).getAllByRole('option').map(option => option.textContent)).toEqual(['Model default', 'low', 'ultra'])
+    fireEvent.change(levels, { target: { value: 'ultra' } })
+    expect(saveProvidersConfig).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Save'))
+    await waitFor(() => expect(vi.mocked(saveProvidersConfig).mock.calls.at(-1)?.[0].runtime?.reasoning_effort).toBe('ultra'))
+  })
+
+  it('keeps a fetched model list available when the follow-up capability refresh fails', async () => {
+    vi.mocked(fetchRuntimeConfig).mockResolvedValueOnce(payload()).mockRejectedValueOnce(new Error('refresh failed'))
+    useUiStore.getState().openProviders()
+    render(<ProvidersPage />)
+    fireEvent.click(await screen.findByText('Fetch from provider'))
+    await screen.findByText('Models loaded. Reasoning levels could not be refreshed.')
+    expect(screen.getByText('deepseek/deepseek-reasoner')).toBeInTheDocument()
   })
 
   it('renders nothing when closed', () => {
@@ -233,7 +259,7 @@ describe('ProvidersPage', () => {
     render(<ProvidersPage />)
     await screen.findByText('Fetch from provider')
     fireEvent.click(screen.getByText('Fetch from provider'))
-    await waitFor(() => expect(fetchProviderModels).toHaveBeenCalledWith('deepseek', { refresh: true, apiUrl: expect.any(String) }))
+    await waitFor(() => expect(fetchProviderModels).toHaveBeenCalledWith('deepseek', { refresh: true, apiUrl: expect.any(String), signal: expect.any(AbortSignal) }))
     // Result shows in the side panel rather than being merged into the curated list.
     expect(await screen.findByText('Available models')).toBeInTheDocument()
     const panelRow = (await screen.findByText('deepseek/deepseek-reasoner')).closest('li')!
@@ -260,7 +286,7 @@ describe('ProvidersPage', () => {
     render(<ProvidersPage />)
     await screen.findByText('Fetch from provider')
     fireEvent.click(screen.getByText('Test connection'))
-    await waitFor(() => expect(testProvider).toHaveBeenCalledWith('deepseek', expect.any(Object), expect.any(String)))
+    await waitFor(() => expect(testProvider).toHaveBeenCalledWith('deepseek', expect.any(Object), expect.any(String), expect.any(AbortSignal)))
   })
 
   it('adds, sets-default, and removes a curated model, and binds a role provider', async () => {

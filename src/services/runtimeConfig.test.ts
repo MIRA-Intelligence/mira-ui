@@ -35,7 +35,7 @@ describe('runtimeConfig service', () => {
   it('fetchRuntimeConfig GETs /config and returns the payload', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ projects_root: '/p' }))
     const out = await fetchRuntimeConfig(API)
-    expect(fetchMock).toHaveBeenCalledWith(`${API}/config`)
+    expect(fetchMock).toHaveBeenCalledWith(`${API}/config`, { signal: undefined })
     expect(out).toEqual({ projects_root: '/p' })
   })
 
@@ -97,14 +97,14 @@ describe('runtimeConfig service', () => {
   it('fetchProviderModels GETs the provider models endpoint and normalizes the result', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ provider: 'deepseek', api_base: 'https://x', models: ['a', 'b'], cached: true }))
     const out = await fetchProviderModels('deepseek', { apiUrl: API })
-    expect(fetchMock).toHaveBeenCalledWith(`${API}/providers/deepseek/models`)
+    expect(fetchMock).toHaveBeenCalledWith(`${API}/providers/deepseek/models`, { signal: undefined })
     expect(out).toEqual({ provider: 'deepseek', api_base: 'https://x', models: ['a', 'b'], cached: true })
   })
 
   it('fetchProviderModels appends refresh=1 when requested', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ models: [] }))
     await fetchProviderModels('openai', { refresh: true, apiUrl: API })
-    expect(fetchMock).toHaveBeenCalledWith(`${API}/providers/openai/models?refresh=1`)
+    expect(fetchMock).toHaveBeenCalledWith(`${API}/providers/openai/models?refresh=1`, { signal: undefined })
   })
 
   it('fetchProviderModels throws the JSON error on failure', async () => {

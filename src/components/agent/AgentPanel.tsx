@@ -7,6 +7,9 @@ import { useUiStore } from '@/stores/uiStore'
 import { useSettingsStore, type Language } from '@/stores/settingsStore'
 import { wsClient } from '@/services/websocket'
 import { fetchSessionHistory } from '@/services/api'
+import { useConnectedEngine } from '@/hooks/useConnectedEngine'
+import { isAdmin } from '@/lib/teamServerProtocol'
+import { useTeamServerStore } from '@/stores/teamServerStore'
 import { saveProvidersConfig } from '@/services/runtimeConfig'
 import { LogEntry } from './LogEntry'
 import { formatTime } from '@/lib/utils'
@@ -110,20 +113,27 @@ function ChatComposer({
   const manualHeight = useRef(40)
   const resizeDragRef = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null)
   const sendShortcut = useSettingsStore((s) => s.sendShortcut ?? 'enter')
-  const apiUrl = useSettingsStore((s) => s.apiUrl)
-  const runtime = useSettingsStore((s) => s.runtimeConfig?.runtime)
+  const engine = useConnectedEngine()?.engine
+  const config = useSettingsStore((s) => s.runtimeConfig)
+  const teamServer = useSettingsStore((s) => s.deploymentMode === 'teamServer')
+  const admin = useTeamServerStore((s) => isAdmin(s.user))
+  const teamScope = config?.scope === 'team' || (teamServer && admin)
+  const runtime = config?.runtime
   const effortOptions = runtime?.reasoning_effort_options
   const preference = runtime?.reasoning_effort
   const selectedEffort = effortOptions
     ? effortOptions.find((effort) => effort === preference) ?? ''
     : preference ?? ''
-  const effortHint = !effortOptions ? t('runtimeReasoningOlderEngine', lang)
+  const effortHint = teamScope ? t('runtimeReasoningTeam', lang)
+    : !effortOptions ? t('runtimeReasoningOlderEngine', lang)
     : effortOptions.length === 0 ? t('runtimeReasoningUnavailable', lang)
     : runtime?.reasoning_effort_source === 'model' ? t('runtimeReasoningFromModel', lang)
     : runtime?.reasoning_effort_source === 'provider' ? t('runtimeReasoningFromProvider', lang) : undefined
   const effortTitle = [t('runtimeReasoning', lang), selectedEffort || t('runtimeReasoningDefault', lang), effortHint].filter(Boolean).join(' · ')
-  const [savingEffort, setSavingEffort] = useState(false)
-  const [effortError, setEffortError] = useState('')
+  const [pendingEffort, setPendingEffort] = useState<AbortSignal | null>(null)
+  const savingEffort = pendingEffort != null && pendingEffort === engine?.signal
+  const [effortFailure, setEffortFailure] = useState<{ signal: AbortSignal; message: string } | null>(null)
+  const effortError = effortFailure && effortFailure.signal === engine?.signal ? effortFailure.message : ''
   const draftPrompt = useUiStore((s) => s.agentDraftPrompt)
   const appMode = useProjectStore((s) => s.appMode)
 
@@ -208,16 +218,23 @@ function ChatComposer({
   }, [availableSkills, input])
 
   const changeEffort = async (value: string) => {
-    setSavingEffort(true)
-    setEffortError('')
+    if (!engine || engine.signal.aborted || teamScope || !runtime) return
+    const { apiUrl, signal } = engine
+    setPendingEffort(signal)
+    setEffortFailure(null)
     try {
-      const result = await saveProvidersConfig({ runtime: { reasoning_effort: value || null } }, apiUrl)
+      const result = await saveProvidersConfig({ runtime: { reasoning_effort: value || null } }, apiUrl, signal)
       const settings = useSettingsStore.getState()
-      if (settings.apiUrl === apiUrl) settings.setRuntimeConfig(result)
+      const current = settings.runtimeConfig
+      if (!signal.aborted && current && current.runtime.provider === result.runtime.provider &&
+          current.runtime.model === result.runtime.model && current.runtime.model === runtime.model &&
+          current.runtime.provider === runtime.provider) {
+        settings.setRuntimeConfig({ ...current, runtime: { ...current.runtime, reasoning_effort: result.runtime.reasoning_effort } })
+      }
     } catch (error) {
-      if (useSettingsStore.getState().apiUrl === apiUrl) setEffortError(String(error))
+      if (!signal.aborted) setEffortFailure({ signal, message: String(error) })
     } finally {
-      setSavingEffort(false)
+      setPendingEffort((pending) => pending === signal ? null : pending)
     }
   }
 
@@ -342,7 +359,7 @@ function ChatComposer({
             <select
               aria-label={t('runtimeReasoning', lang)}
               value={selectedEffort}
-              disabled={!effortOptions?.length || savingEffort}
+              disabled={!engine || teamScope || !effortOptions?.length || savingEffort}
               onChange={(event) => void changeEffort(event.target.value)}
               className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
             >
