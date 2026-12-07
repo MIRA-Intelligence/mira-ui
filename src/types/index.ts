@@ -557,7 +557,7 @@ export interface WsMessage {
 }
 
 export interface WsResponse {
-  type: 'response' | 'progress' | 'tool_call' | 'error' | 'stream_delta' | 'stream_reset' | 'stream_end' | 'stop_ack' | 'skill_fallback_required' | 'skill_loaded' | 'token_usage' | 'turn_started' | 'turn_finished' | 'session_private' | 'outbound_confirm_request'
+  type: 'response' | 'progress' | 'tool_call' | 'error' | 'stream_delta' | 'stream_reset' | 'stream_end' | 'stop_ack' | 'skill_fallback_required' | 'skill_loaded' | 'token_usage' | 'turn_started' | 'turn_finished' | 'session_private' | 'outbound_confirm_request' | 'user_interaction'
   session_id?: string
   content: string
   media?: string[]
@@ -571,6 +571,86 @@ export interface WsResponse {
   attachments?: string[]
   expires_at?: number
 }
+
+export interface UserQuestionOption {
+  label: string
+  value: string
+  description?: string
+}
+
+export interface UserQuestion {
+  id: string
+  header?: string
+  question: string
+  kind: 'single' | 'multi' | 'text'
+  options: UserQuestionOption[]
+  allow_custom?: boolean
+  default?: string | string[]
+  required?: boolean
+}
+
+interface InteractionBase {
+  workflow_run_id?: string
+  interaction_id: string
+  created_at?: number
+  locale?: 'zh' | 'en'
+  context?: string
+  context_markdown?: string
+  attachments?: InteractionAttachment[]
+}
+
+export interface InteractionImageAttachment {
+  type: 'image'
+  url: string
+  alt?: string
+  caption?: string
+}
+
+export type InteractionAttachment = InteractionImageAttachment
+
+export interface AskUserInteraction extends InteractionBase {
+  kind: 'question'
+  questions: UserQuestion[]
+}
+
+export interface McpFormInteraction extends InteractionBase {
+  kind: 'mcp_form'
+  server: string
+  tool: string
+  title?: string
+  description?: string
+  schema: Record<string, unknown>
+  prefill?: Record<string, unknown>
+  annotations?: Record<string, unknown>
+  permission?: 'auto' | 'confirm' | 'blocked'
+}
+
+export interface ConfirmToolInteraction extends InteractionBase {
+  kind: 'confirmation'
+  /** Plain fallback heading; prefer ``labels.title`` when the server ships a manifest. */
+  title?: string
+  /** Prose is rendered by the UI in the user's language, not sent by the engine. */
+  question?: string
+  server?: string
+  tool?: string
+  /** Optional manifest labels, so the card follows the user's language. */
+  labels?: {
+    title?: LocalizedText
+    description?: LocalizedText
+  }
+  /** True when the server marks the tool as destructive. */
+  destructive?: boolean
+  /** Arguments flattened into labelled rows; raw ``arguments`` stays collapsed. */
+  fields?: Array<{
+    name: string
+    label: string
+    value: string
+    primary?: boolean
+  }>
+  arguments?: Record<string, unknown>
+}
+
+export type UserInteractionRequest = AskUserInteraction | McpFormInteraction | ConfirmToolInteraction
 
 /** Why the engine ended a turn (turn_finished.metadata.stop_reason). */
 export type TurnStopReason =
@@ -739,4 +819,87 @@ export interface ProjectFileEntry extends ProjectFileInfo {
   relativePath: string
   /** Set for files outside a project (Quick Chat folders); served by the engine's fs endpoint. */
   absolutePath?: string
+}
+
+export type FileExplorerScope = 'all' | 'project'
+
+/** One tool as the engine sees it, straight from the MCP `inputSchema`. */
+export interface McpToolDefinition {
+  name: string
+  description: string
+  input_schema: Record<string, unknown>
+  annotations?: Record<string, unknown>
+  permission?: 'auto' | 'confirm' | 'blocked'
+}
+
+export interface McpToolsResponse {
+  ok: boolean
+  server: string
+  transport?: string
+  /** The server's configured tool timeout, in seconds. */
+  timeout?: number
+  tools: McpToolDefinition[]
+  error?: string
+  elapsed_ms?: number
+}
+
+export type LocalizedText = { zh?: string; en?: string }
+
+export interface McpUiRole {
+  tool: string
+  primary_fields?: string[]
+  label?: LocalizedText
+}
+
+export interface McpUiToolMeta {
+  label?: LocalizedText
+  description?: LocalizedText
+}
+
+export interface McpUiManifest {
+  schema_version?: number
+  name?: string
+  title?: LocalizedText
+  description?: LocalizedText
+  roles?: Record<string, McpUiRole>
+  tools?: Record<string, McpUiToolMeta>
+  task_explanations?: Record<string, LocalizedText>
+  regions?: Array<{
+    id: string
+    label?: LocalizedText
+    classes?: string[]
+    pattern?: string
+  }>
+  recommendations?: Array<{ pattern: string; tasks: string[] }>
+}
+
+export interface McpManifestResponse {
+  ok: boolean
+  server: string
+  manifest: McpUiManifest | null
+  source?: string | null
+  error?: string
+}
+
+/** Normalized MCP content block; the UI never imports the MCP SDK. */
+export interface McpContentBlock {
+  type: string
+  text?: string
+  mime_type?: string | null
+  data?: string
+  uri?: string
+  name?: string
+  blob?: string
+  raw?: string
+}
+
+export interface McpCallResult {
+  ok: boolean
+  server: string
+  tool: string
+  is_error: boolean
+  content: McpContentBlock[]
+  structured?: unknown
+  elapsed_ms?: number
+  error?: string
 }
