@@ -17,7 +17,7 @@ vi.mock('@/services/engine', () => ({
 }))
 
 import { ProvidersPage } from './ProvidersPage'
-import { fetchRuntimeConfig, saveProvidersConfig, type RuntimeConfigPayload } from '@/services/runtimeConfig'
+import { fetchProviderModels, fetchRuntimeConfig, saveProvidersConfig, type RuntimeConfigPayload } from '@/services/runtimeConfig'
 import { refreshEngineStatus } from '@/services/engine'
 import { t } from '@/i18n'
 import { useAccountStore } from '@/stores/accountStore'
@@ -85,18 +85,21 @@ describe('ProvidersPage: Mira AI', () => {
     vi.restoreAllMocks()
   })
 
-  it('pins Mira AI at the top of the rail', async () => {
+  it('pins Mira AI as the first provider right after Runtime Settings', async () => {
     await openPage()
     const buttons = within(rail()).getAllByRole('button')
-    expect(buttons[0]).toHaveTextContent('Mira AI')
+    expect(buttons[0]).toHaveTextContent(t('modelParamsNav', 'en'))
+    expect(buttons[1]).toHaveTextContent(t('runtimeNav', 'en'))
+    expect(buttons[2]).toHaveTextContent('Mira AI')
+    expect(buttons[2].closest('.mira-ai-rainbow-frame')).not.toBeNull()
     // Only pinned, not repeated in the provider groups.
     expect(within(rail()).getAllByText('Mira AI')).toHaveLength(1)
-    expect(await within(buttons[0]).findByText(t('accountSignIn', 'en'))).toBeInTheDocument()
+    expect(await within(buttons[2]).findByText(t('accountSignIn', 'en'))).toBeInTheDocument()
   })
 
   it('offers sign-in instead of an API key when signed out', async () => {
     await openPage()
-    fireEvent.click(within(rail()).getAllByRole('button')[0])
+    fireEvent.click(within(rail()).getAllByRole('button')[2])
     expect(await screen.findByText(t('accountSignedOutHint', 'en'))).toBeInTheDocument()
     expect(screen.queryByText(t('providersApiKey', 'en'))).not.toBeInTheDocument()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: t('accountSignInMira', 'en') })) })
@@ -107,9 +110,9 @@ describe('ProvidersPage: Mira AI', () => {
     engine.signedIn = true
     await useAccountStore.getState().refresh()
     await openPage()
-    fireEvent.click(within(rail()).getAllByRole('button')[0])
+    fireEvent.click(within(rail()).getAllByRole('button')[2])
     expect(await screen.findByText(t('providersMiraSignedInAs', 'en', { name: 'Ada' }))).toBeInTheDocument()
-    expect(within(rail()).getAllByRole('button')[0]).toHaveTextContent('5,000.00 credits')
+    expect(within(rail()).getAllByRole('button')[2]).toHaveTextContent('5,000.00 credits')
     expect(screen.getByText('Free')).toBeInTheDocument()
     expect(screen.getAllByText('5,000.00 credits').length).toBeGreaterThan(0)
 
@@ -123,15 +126,50 @@ describe('ProvidersPage: Mira AI', () => {
     expect(vi.mocked(saveProvidersConfig).mock.calls.at(-1)![0].runtime).toMatchObject({ provider: 'mira_ai', model: 'mira_ai/qwen3-max' })
   })
 
-  it('opens on Mira AI when it is the primary provider, with a gateway-owned model list', async () => {
+  it('opens on Mira AI when it is the primary provider and supports curating candidate models like other providers', async () => {
     engine.signedIn = true
     await useAccountStore.getState().refresh()
     vi.mocked(fetchRuntimeConfig).mockResolvedValue(payload('mira_ai', 'mira_ai/deepseek-v3.2'))
     await openPage()
     expect(await screen.findByText(t('providersMiraSignedInAs', 'en', { name: 'Ada' }))).toBeInTheDocument()
     const row = screen.getByText('mira_ai/qwen3-max').closest('li')!
-    expect(within(row).queryByText(t('providersRemove', 'en'))).not.toBeInTheDocument()
-    expect(screen.queryByPlaceholderText(t('providersModelPlaceholder', 'en'))).not.toBeInTheDocument()
+    expect(within(row).getByText(t('providersRemove', 'en'))).toBeInTheDocument()
+    expect(screen.getByPlaceholderText(t('providersModelPlaceholder', 'en'))).toBeInTheDocument()
+  })
+
+  it('opens the fetched catalog on the right without auto-adding, and lets the user add allowed models into candidates', async () => {
+    engine.signedIn = true
+    await useAccountStore.getState().refresh()
+    const config = payload('mira_ai', 'mira_ai/deepseek-v3.2')
+    vi.mocked(fetchRuntimeConfig).mockResolvedValue(config)
+    await openPage()
+    const available = 'mira_ai/new-free-model'
+    const locked = 'mira_ai/pro-model'
+    vi.mocked(fetchProviderModels).mockResolvedValue({
+      provider: 'mira_ai',
+      api_base: null,
+      models: [available, locked],
+      model_details: [
+        { id: 'new-free-model', config_model: available, allowed: true },
+        { id: 'pro-model', config_model: locked, allowed: false },
+      ],
+      cached: false,
+    })
+    fireEvent.click(await screen.findByRole('button', { name: t('providersFetchModels', 'en') }))
+    const panel = within(await screen.findByRole('region', { name: t('providersFetchedTitle', 'en') }))
+    // Fetched models are NOT dumped into the left curated list automatically.
+    expect(screen.getAllByText(available)).toHaveLength(1)
+    const lockedRow = within(panel.getByText(locked).closest('li')!)
+    expect(lockedRow.getByText(t('providersOutsidePlan', 'en'))).toBeInTheDocument()
+    expect(lockedRow.queryByRole('button')).toBeNull()
+    // Clicking Add moves the allowed model into the left candidate list.
+    fireEvent.click(within(panel.getByText(available).closest('li')!).getByRole('button', { name: t('providersAddModel', 'en') }))
+    expect(within(panel.getByText(available).closest('li')!).getByText(t('providersAdded', 'en'))).toBeInTheDocument()
+    fireEvent.click(screen.getByText(t('save', 'en')))
+    await waitFor(() => expect(saveProvidersConfig).toHaveBeenCalled())
+    expect(vi.mocked(saveProvidersConfig).mock.calls.at(-1)![0].providers?.mira_ai).toMatchObject({
+      models: ['mira_ai/deepseek-v3.2', 'mira_ai/qwen3-max', available],
+    })
   })
 
   it('reads the config again when the engine switches to Mira AI while open', async () => {

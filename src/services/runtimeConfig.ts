@@ -70,10 +70,20 @@ export interface ModelParamRule {
   params: Record<string, ModelParamValue>
 }
 
+export interface ProviderModelDetail {
+  id: string
+  config_model: string
+  display_name?: string
+  allowed?: boolean
+  tier?: string
+  recommended?: boolean
+}
+
 export interface ProviderModelsResult {
   provider: string
   api_base: string | null
   models: string[]
+  model_details?: ProviderModelDetail[]
   cached: boolean
 }
 
@@ -220,6 +230,7 @@ export async function fetchProviderModels(
     provider: data.provider ?? provider,
     api_base: data.api_base ?? null,
     models: Array.isArray(data.models) ? data.models : [],
+    ...(Array.isArray(data.model_details) ? { model_details: data.model_details } : {}),
     cached: Boolean(data.cached),
   }
 }

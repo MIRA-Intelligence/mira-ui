@@ -216,6 +216,8 @@ export function ProvidersPage() {
   // Models returned by the most recent "Fetch from provider", shown in a side
   // panel so the user can pick which ones to add to the curated list.
   const [fetchedModels, setFetchedModels] = useState<string[]>([])
+  // Subset of fetchedModels explicitly marked `allowed: false` (e.g. outside account plan).
+  const [fetchedLockedModels, setFetchedLockedModels] = useState<Set<string>>(() => new Set())
   // Model id whose role-assignment dropdown is currently open (null = closed).
   const [roleMenu, setRoleMenu] = useState<string | null>(null)
   // Editable form state for the global model-parameter rules.
@@ -226,6 +228,7 @@ export function ProvidersPage() {
   // marked for deletion on the next save.
   const [newProviders, setNewProviders] = useState<Record<string, RuntimeProviderSettings>>({})
   const [deletedProviders, setDeletedProviders] = useState<string[]>([])
+  const fetchSequence = useRef(0)
   const loadTokenRef = useRef(0)
   // Bumped to read the config again while open, keeping the selection.
   const [reloadKey, setReloadKey] = useState(0)
@@ -245,6 +248,7 @@ export function ProvidersPage() {
       setSearch('')
       setNewModel('')
       setFetchedModels([])
+      setFetchedLockedModels(new Set())
       setRoleMenu(null)
     }
     void (async () => {
@@ -378,14 +382,24 @@ export function ProvidersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [providerEntries, search, drafts, payload])
 
+  useEffect(() => {
+    ++fetchSequence.current
+    setFetchingModels(false)
+    setFetchedModels([])
+    setFetchedLockedModels(new Set())
+  }, [apiUrl, providersOpen, accountPhase])
+
   if (!providersOpen) return null
 
   // Switching provider resets the fetched-models panel and any open role menu.
   // Done here rather than in an effect on ``selected``: an effect flushed late
   // could close a role menu the user opened right after the switch.
   const selectProvider = (name: string | null) => {
+    ++fetchSequence.current
+    setFetchingModels(false)
     setSelected(name)
     setFetchedModels([])
+    setFetchedLockedModels(new Set())
     setRoleMenu(null)
   }
 
@@ -484,25 +498,25 @@ export function ProvidersPage() {
   }
 
   const handleFetchModels = async (name: string) => {
+    const request = ++fetchSequence.current
     setFetchingModels(true)
     setFeedback(null)
     try {
       const result = await fetchProviderModels(name, { refresh: true, apiUrl })
-      if (payload?.providers[name]?.is_account) {
-        // Mira AI lists what the gateway allows the account; reload to show it.
-        reloadingRef.current = true
-        setReloadKey((key) => key + 1)
-        setFeedback({ text: t('providersFetchSuccess', lang, { count: result.models.length }), error: false })
-        return
+      if (request !== fetchSequence.current) return
+      const locked = new Set<string>()
+      for (const detail of result.model_details ?? []) {
+        if (detail.allowed === false && detail.config_model) locked.add(detail.config_model)
       }
-      // Show the fetched models in the side panel rather than merging them into
-      // the curated list directly; the user picks which ones to add.
       setFetchedModels(result.models)
+      setFetchedLockedModels(locked)
       setFeedback({ text: t('providersFetchSuccess', lang, { count: result.models.length }), error: false })
     } catch (error) {
-      setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
+      if (request === fetchSequence.current) {
+        setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
+      }
     } finally {
-      setFetchingModels(false)
+      if (request === fetchSequence.current) setFetchingModels(false)
     }
   }
 
@@ -555,7 +569,7 @@ export function ProvidersPage() {
       const existing = current[name]?.models ?? []
       const merged = [...existing]
       for (const m of fetchedModels) {
-        if (!merged.includes(m)) merged.push(m)
+        if (!fetchedLockedModels.has(m) && !merged.includes(m)) merged.push(m)
       }
       return { ...current, [name]: { ...current[name], models: merged } }
     })
@@ -743,26 +757,6 @@ export function ProvidersPage() {
             />
           </div>
           <div className="flex-1 overflow-y-auto p-2 space-y-3">
-            {miraEntry && (
-              <button
-                type="button"
-                onClick={() => selectProvider(MIRA_AI_PROVIDER)}
-                className={cn(
-                  'w-full flex items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors border border-[var(--color-border)]',
-                  selected === MIRA_AI_PROVIDER ? 'bg-[var(--color-bg-hover)]' : 'hover:bg-[var(--color-bg-hover)]/60',
-                )}
-              >
-                <ProviderIcon provider={MIRA_AI_PROVIDER} displayName={miraEntry[1].display_name} size={22} />
-                <span className="text-sm text-[var(--color-text-primary)] truncate flex-1">{miraEntry[1].display_name}</span>
-                {accountPhase === 'signedIn' && accountBalance !== null ? (
-                  <span className={cn('text-[10px] tabular-nums shrink-0', accountBalance < 0 ? 'text-red-400' : 'text-[var(--color-text-muted)]')}>
-                    {t('accountCreditsValue', lang, { amount: formatCredits(accountBalance) })}
-                  </span>
-                ) : accountPhase === 'signedOut' ? (
-                  <span className="text-[10px] text-[var(--color-accent)] shrink-0">{t('accountSignIn', lang)}</span>
-                ) : null}
-              </button>
-            )}
             <button
               type="button"
               onClick={() => selectProvider(MODEL_PARAMS_VIEW)}
@@ -785,6 +779,30 @@ export function ProvidersPage() {
               <span aria-hidden className="flex h-[22px] w-[22px] items-center justify-center text-base leading-none">🎛</span>
               <span className="text-sm text-[var(--color-text-primary)] truncate flex-1">{t('runtimeNav', lang)}</span>
             </button>
+            {miraEntry && (
+              <div className="mira-ai-rainbow-frame">
+                <button
+                  type="button"
+                  onClick={() => selectProvider(MIRA_AI_PROVIDER)}
+                  className={cn(
+                    'w-full flex items-center gap-2.5 rounded-[0.52rem] px-2 py-2 text-left transition-colors',
+                    selected === MIRA_AI_PROVIDER
+                      ? 'bg-[var(--color-bg-hover)]'
+                      : 'bg-[var(--color-bg-secondary)] hover:bg-[var(--color-bg-hover)]/80',
+                  )}
+                >
+                  <ProviderIcon provider={MIRA_AI_PROVIDER} displayName={miraEntry[1].display_name} size={22} />
+                  <span className="text-sm font-medium text-[var(--color-text-primary)] truncate flex-1">{miraEntry[1].display_name}</span>
+                  {accountPhase === 'signedIn' && accountBalance !== null ? (
+                    <span className={cn('text-[10px] tabular-nums shrink-0', accountBalance < 0 ? 'text-red-400' : 'text-[var(--color-text-muted)]')}>
+                      {t('accountCreditsValue', lang, { amount: formatCredits(accountBalance) })}
+                    </span>
+                  ) : accountPhase === 'signedOut' ? (
+                    <span className="text-[10px] text-[var(--color-accent)] shrink-0">{t('accountSignIn', lang)}</span>
+                  ) : null}
+                </button>
+              </div>
+            )}
             <ProviderGroup
               title={t('providersGroupEnabled', lang)}
               entries={filtered.enabled}
@@ -1078,7 +1096,7 @@ export function ProvidersPage() {
                             )}
                           </div>
 
-                          {!teamManaged && !accountManaged && (
+                          {!teamManaged && (
                             <button
                               type="button"
                               onClick={() => removeModel(selected, model)}
@@ -1093,7 +1111,7 @@ export function ProvidersPage() {
                   </ul>
                 )}
 
-                {!teamManaged && !accountManaged && (
+                {!teamManaged && (
                 <div className="flex items-center gap-2">
                   <input
                     value={newModel}
@@ -1163,23 +1181,28 @@ export function ProvidersPage() {
           {/* Fetched models render in the blank space to the right of the
               detail/active columns, instead of pushing content down. */}
           {selected && fetchedModels.length > 0 && (
-            <div className="flex-1 min-w-0 flex max-h-[70vh] flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] lg:sticky lg:top-0">
+            <div role="region" aria-label={t('providersFetchedTitle', lang)} className="flex-1 min-w-0 flex max-h-[70vh] flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] lg:sticky lg:top-0">
               <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--color-border)]">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-[var(--color-text-primary)] truncate">{t('providersFetchedTitle', lang)}</p>
                   <p className="text-[11px] text-[var(--color-text-muted)]">{t('providersFetchedCount', lang, { count: fetchedModels.length })}</p>
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
+                  {fetchedModels.some((m) => !fetchedLockedModels.has(m)) && (
+                    <button
+                      type="button"
+                      onClick={() => addAllFetched(selected)}
+                      className="text-[11px] text-[var(--color-accent)] hover:underline"
+                    >
+                      {t('providersAddAll', lang)}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => addAllFetched(selected)}
-                    className="text-[11px] text-[var(--color-accent)] hover:underline"
-                  >
-                    {t('providersAddAll', lang)}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFetchedModels([])}
+                    onClick={() => {
+                      setFetchedModels([])
+                      setFetchedLockedModels(new Set())
+                    }}
                     aria-label={t('cancel', lang)}
                     className="text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors text-base leading-none"
                   >
@@ -1190,13 +1213,16 @@ export function ProvidersPage() {
               <ul className="flex-1 overflow-y-auto p-2 space-y-1">
                 {fetchedModels.map((model) => {
                   const added = (drafts[selected]?.models ?? []).includes(model)
+                  const locked = fetchedLockedModels.has(model)
                   return (
                     <li
                       key={model}
                       className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-[var(--color-bg-hover)]/60"
                     >
                       <span className="text-xs font-mono text-[var(--color-text-primary)] truncate">{model}</span>
-                      {added ? (
+                      {locked ? (
+                        <span className="text-[10px] text-[var(--color-text-muted)] shrink-0">{t('providersOutsidePlan', lang)}</span>
+                      ) : added ? (
                         <span className="text-[10px] text-[var(--color-text-muted)] shrink-0">{t('providersAdded', lang)}</span>
                       ) : (
                         <button
