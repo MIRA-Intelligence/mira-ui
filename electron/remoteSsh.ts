@@ -551,23 +551,54 @@ export function getFreePort(preferred?: number | null): Promise<number> {
   return preferred ? listen(preferred).catch(() => listen(0)) : listen(0)
 }
 
-export async function waitForPort(port: number, timeoutMs: number, intervalMs = 200): Promise<boolean> {
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+export async function waitForPort(
+  port: number,
+  timeoutMs: number,
+  intervalMs = 200,
+  signal?: AbortSignal,
+): Promise<boolean> {
   const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
+  while (Date.now() < deadline && !signal?.aborted) {
     const open = await new Promise<boolean>((resolve) => {
       const socket = net.connect({ host: '127.0.0.1', port })
-      const done = (value: boolean) => { socket.destroy(); resolve(value) }
+      let settled = false
+      const done = (value: boolean) => {
+        if (settled) return
+        settled = true
+        signal?.removeEventListener('abort', onAbort)
+        socket.destroy()
+        resolve(value)
+      }
+      const onAbort = () => done(false)
+      signal?.addEventListener('abort', onAbort, { once: true })
       socket.once('connect', () => done(true))
       socket.once('error', () => done(false))
       socket.setTimeout(intervalMs * 5, () => done(false))
     })
     if (open) return true
-    await new Promise((resolve) => setTimeout(resolve, intervalMs))
+    if (signal?.aborted) return false
+    await abortableDelay(intervalMs, signal)
   }
   return false
 }
 
 export interface SshChild {
+  pid?: number
   // Only for processes spawned with { stdin: true } (the install script).
   stdin?: NodeJS.WritableStream | null
   stdout?: NodeJS.ReadableStream | null
@@ -577,11 +608,16 @@ export interface SshChild {
   once(event: 'error', listener: (error: Error) => void): unknown
 }
 
-export async function waitForFile(file: string, timeoutMs: number, intervalMs = 100): Promise<boolean> {
+export async function waitForFile(
+  file: string,
+  timeoutMs: number,
+  intervalMs = 100,
+  signal?: AbortSignal,
+): Promise<boolean> {
   const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
+  while (Date.now() < deadline && !signal?.aborted) {
     if (existsSync(file)) return true
-    await new Promise((resolve) => setTimeout(resolve, intervalMs))
+    await abortableDelay(intervalMs, signal)
   }
   return false
 }
@@ -600,8 +636,8 @@ export interface RemoteSshDeps {
   // `env` is added to the inherited environment (askpass variables).
   spawn: (command: string, args: string[], env?: Record<string, string>, options?: { stdin?: boolean }) => SshChild
   getFreePort: (preferred?: number | null) => Promise<number>
-  waitForPort: (port: number, timeoutMs: number) => Promise<boolean>
-  waitForFile: (file: string, timeoutMs: number) => Promise<boolean>
+  waitForPort: (port: number, timeoutMs: number, signal?: AbortSignal) => Promise<boolean>
+  waitForFile: (file: string, timeoutMs: number, signal?: AbortSignal) => Promise<boolean>
   log: (event: string, fields: Record<string, string | number | boolean | null>) => void
   setTimer: (callback: () => void, ms: number) => unknown
   clearTimer: (handle: unknown) => void
@@ -649,8 +685,8 @@ export function defaultRemoteSshDeps(log: RemoteSshDeps['log']): RemoteSshDeps {
       env: env ? { ...process.env, ...env } : process.env,
     }),
     getFreePort,
-    waitForPort,
-    waitForFile,
+    waitForPort: (port, timeoutMs, signal) => waitForPort(port, timeoutMs, 200, signal),
+    waitForFile: (file, timeoutMs, signal) => waitForFile(file, timeoutMs, 100, signal),
     log,
     setTimer: (callback, ms) => setTimeout(callback, ms),
     clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
@@ -806,7 +842,8 @@ export class RemoteSshManager {
     const installation = this.installation
     if (!installation) return false
     installation.cancelled = true
-    installation.child?.kill()
+    this.abort?.abort()
+    if (installation.child) this.killChild(installation.child)
     return true
   }
 
@@ -834,6 +871,19 @@ export class RemoteSshManager {
   dispose(): void {
     this.stop()
     this.listeners.clear()
+    this.outputListeners.clear()
+  }
+
+  private killChild(child: SshChild): void {
+    if (this.deps.platform !== 'win32' && typeof child.pid === 'number' && child.pid > 0) {
+      try {
+        process.kill(-child.pid, 'SIGTERM')
+        return
+      } catch {
+        // Fall back to direct child.kill() if not a process group leader or already exited.
+      }
+    }
+    try { child.kill() } catch { /* ignore */ }
   }
 
   private stop(): void {
@@ -848,9 +898,9 @@ export class RemoteSshManager {
     }
     const tunnel = this.tunnel
     this.tunnel = null
-    tunnel?.kill()
+    if (tunnel) this.killChild(tunnel)
     this.dropMaster()
-    for (const child of this.children) child.kill()
+    for (const child of this.children) this.killChild(child)
     this.children.clear()
   }
 
@@ -859,19 +909,27 @@ export class RemoteSshManager {
     this.master = null
     this.controlPath = null
     this.forward = null
-    master?.kill()
+    if (master) this.killChild(master)
   }
 
   private update(patch: Partial<RemoteSshStatus>): void {
     this.state = { ...this.state, ...patch }
     const snapshot = this.status()
-    for (const listener of this.listeners) listener(snapshot)
+    for (const listener of this.listeners) {
+      try { listener(snapshot) } catch { /* isolate failing listeners */ }
+    }
   }
 
   private establish(generation: number, resuming = false): Promise<RemoteSshStatus> {
-    const run = this.connectOnce(generation, resuming).finally(() => {
-      if (this.pending === run) this.pending = null
-    })
+    const run = this.connectOnce(generation, resuming)
+      .catch((error) => {
+        if (generation !== this.generation) return this.status()
+        const message = error instanceof Error ? error.message : String(error)
+        return this.fail(generation, 'ssh_failed', message || 'SSH connection failed.')
+      })
+      .finally(() => {
+        if (this.pending === run) this.pending = null
+      })
     this.pending = run
     return run
   }
@@ -950,7 +1008,16 @@ export class RemoteSshManager {
       })
     })
     // The control socket appears only after a successful login.
-    const ready = await Promise.race([this.deps.waitForFile(controlPath, this.deps.loginTimeoutMs), exited])
+    const waitAbort = new AbortController()
+    let ready: boolean
+    try {
+      ready = await Promise.race([
+        this.deps.waitForFile(controlPath, this.deps.loginTimeoutMs, waitAbort.signal),
+        exited,
+      ])
+    } finally {
+      waitAbort.abort()
+    }
     if (generation !== this.generation) return this.status()
     if (!ready) {
       if (this.master === master) this.dropMaster()
@@ -1031,7 +1098,16 @@ export class RemoteSshManager {
       tunnel.once('error', () => resolve(false))
     })
     const readyTimeout = this.deps.tunnelReadyTimeoutMs + (mode.interactive ? this.deps.loginTimeoutMs : 0)
-    const ready = await Promise.race([this.deps.waitForPort(localPort, readyTimeout), exited])
+    const waitAbort = new AbortController()
+    let ready: boolean
+    try {
+      ready = await Promise.race([
+        this.deps.waitForPort(localPort, readyTimeout, waitAbort.signal),
+        exited,
+      ])
+    } finally {
+      waitAbort.abort()
+    }
     if (generation !== this.generation) return this.status()
     if (!ready) {
       this.tunnel = null
@@ -1107,6 +1183,10 @@ export class RemoteSshManager {
       return
     }
     const delay = RECONNECT_DELAYS_MS[Math.min(attempt - 1, RECONNECT_DELAYS_MS.length - 1)]
+    if (this.retryTimer !== null) {
+      this.deps.clearTimer(this.retryTimer)
+      this.retryTimer = null
+    }
     this.update({ phase: 'reconnecting', attempt, error })
     this.retryTimer = this.deps.setTimer(() => {
       this.retryTimer = null

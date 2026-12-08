@@ -128,4 +128,19 @@ describe('appState', () => {
     expect(await getAutoCheckUpdates()).toBe(true)
     expect(await getSkippedVersions()).toEqual(['1.0.0'])
   })
+
+  it('serializes concurrent mutations so parallel setters never clobber each other', async () => {
+    await Promise.all([
+      setLastDeploymentMode('remoteSsh'),
+      setSkippedVersions(['0.5.0', '0.5.1']),
+      setAutoCheckUpdates(false),
+      setSshMiraPath('gpu-node', '/opt/mira/bin/mira'),
+    ])
+
+    const state = await readAppState()
+    expect(state.lastDeploymentMode).toBe('remoteSsh')
+    expect(state.skippedVersions).toEqual(['0.5.0', '0.5.1'])
+    expect(state.autoCheckUpdates).toBe(false)
+    expect(state.sshMiraPaths['gpu-node']).toBe('/opt/mira/bin/mira')
+  })
 })

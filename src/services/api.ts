@@ -675,21 +675,29 @@ function normalizeProjectFileRows(raw: unknown): ProjectFileInfo[] {
   return rows
 }
 
+async function readResponseErrorBody(resp: Response): Promise<string | undefined> {
+  try {
+    const raw = (await resp.text()).trim()
+    if (!raw) return undefined
+    try {
+      const data = JSON.parse(raw) as { error?: unknown } | null
+      if (data && typeof data === 'object' && typeof data.error === 'string') {
+        return data.error
+      }
+      return raw
+    } catch {
+      return raw
+    }
+  } catch {
+    return undefined
+  }
+}
+
 export async function fetchProjectFilesResult(sessionId: string): Promise<FetchProjectFilesResult> {
   try {
     const resp = await fetch(`${getApiUrl()}/projects/${encodeURIComponent(sessionId)}/files`)
     if (!resp.ok) {
-      let error: string | undefined
-      try {
-        const data = await resp.json()
-        error = typeof data?.error === 'string' ? data.error : undefined
-      } catch {
-        try {
-          error = (await resp.text()).trim() || undefined
-        } catch {
-          error = undefined
-        }
-      }
+      const error = await readResponseErrorBody(resp)
       return { ok: false, status: resp.status, error }
     }
     const data = await resp.json()
@@ -739,13 +747,7 @@ async function postUploadForm(url: string, files: File[], failure: string): Prom
   }
   const resp = await fetch(url, { method: 'POST', body: formData })
   if (!resp.ok) {
-    let msg = ''
-    try {
-      const data = await resp.json()
-      msg = typeof data?.error === 'string' ? data.error : JSON.stringify(data)
-    } catch {
-      msg = await resp.text()
-    }
+    const msg = await readResponseErrorBody(resp)
     throw new Error(msg || failure)
   }
   return resp.json()
@@ -788,13 +790,7 @@ export async function validateDataPath(path: string, purpose?: 'experiment_input
     body: JSON.stringify({ path, ...(purpose ? { purpose } : {}) }),
   })
   if (!resp.ok) {
-    let msg = ''
-    try {
-      const data = await resp.json()
-      msg = typeof data?.error === 'string' ? data.error : JSON.stringify(data)
-    } catch {
-      msg = await resp.text()
-    }
+    const msg = await readResponseErrorBody(resp)
     return { ok: false, error: msg || 'validation request failed' }
   }
   const data = await resp.json()

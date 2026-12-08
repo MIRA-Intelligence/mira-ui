@@ -1,5 +1,5 @@
 import { useSettingsStore } from '@/stores/settingsStore'
-import { withEngineAuth } from './engineAuth'
+import { refreshManagedEngineTokens, withEngineAuth } from './engineAuth'
 import type { WorkflowSocketMessage } from '@/types'
 
 type Handler = (message: WorkflowSocketMessage) => void
@@ -22,6 +22,7 @@ function workflowWsUrl(): string {
 
 class WorkflowWebSocketClient {
   private socket: WebSocket | null = null
+  private connectionGen = 0
   private handlers = new Set<Handler>()
   private projectId: string | null = null
   private cursor: CursorProvider = () => 0
@@ -42,11 +43,19 @@ class WorkflowWebSocketClient {
 
   stop(): void {
     this.enabled = false
+    this.connectionGen += 1
     this.projectId = null
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
     this.reconnectTimer = null
-    this.socket?.close()
-    this.socket = null
+    if (this.socket) {
+      const old = this.socket
+      this.socket = null
+      old.onopen = null
+      old.onmessage = null
+      old.onclose = null
+      old.onerror = null
+      old.close()
+    }
   }
 
   onMessage(handler: Handler): () => void {
@@ -57,17 +66,24 @@ class WorkflowWebSocketClient {
   private connect(): void {
     if (!this.enabled || !this.projectId) return
     if (this.socket?.readyState === WebSocket.OPEN || this.socket?.readyState === WebSocket.CONNECTING) return
+    const generation = ++this.connectionGen
+    let socket: WebSocket
     try {
-      this.socket = new WebSocket(withEngineAuth(workflowWsUrl()))
+      socket = new WebSocket(withEngineAuth(workflowWsUrl()))
+      this.socket = socket
     } catch {
       this.scheduleReconnect()
       return
     }
-    this.socket.onopen = () => {
+    const isCurrent = () => this.socket === socket && this.connectionGen === generation
+
+    socket.onopen = () => {
+      if (!isCurrent()) return
       this.reconnectDelay = 1_000
       this.sendSubscription()
     }
-    this.socket.onmessage = (event) => {
+    socket.onmessage = (event) => {
+      if (!isCurrent()) return
       try {
         const message = JSON.parse(event.data) as WorkflowSocketMessage
         this.handlers.forEach((handler) => handler(message))
@@ -78,11 +94,15 @@ class WorkflowWebSocketClient {
         }))
       }
     }
-    this.socket.onclose = () => {
+    socket.onclose = () => {
+      if (!isCurrent()) return
       this.socket = null
       this.scheduleReconnect()
     }
-    this.socket.onerror = () => this.socket?.close()
+    socket.onerror = () => {
+      if (!isCurrent()) return
+      socket.close()
+    }
   }
 
   private sendSubscription(): void {
@@ -99,8 +119,10 @@ class WorkflowWebSocketClient {
 
   private scheduleReconnect(): void {
     if (!this.enabled || this.reconnectTimer) return
+    void refreshManagedEngineTokens()
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
+      if (!this.enabled) return
       this.connect()
     }, this.reconnectDelay)
     this.reconnectDelay = Math.min(this.reconnectDelay * 2, 30_000)

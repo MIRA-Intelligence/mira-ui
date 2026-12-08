@@ -1156,4 +1156,29 @@ describe('RemoteSshManager install', () => {
     expect(h.envs[h.children.indexOf(child)]).toMatchObject({ SSH_ASKPASS: '/askpass.sh' })
     await vi.waitFor(() => expect(h.manager.status().phase).toBe('connected'))
   })
+
+  it('aborts waitForFile and waitForPort immediately when AbortSignal fires', async () => {
+    const { waitForFile, waitForPort } = await import('./remoteSsh')
+    const ac = new AbortController()
+    const started = Date.now()
+    setTimeout(() => ac.abort(), 30)
+    const [fileOk, portOk] = await Promise.all([
+      waitForFile('/nonexistent-mira-qa-path-for-abort', 30_000, 100, ac.signal),
+      waitForPort(1, 30_000, 200, ac.signal),
+    ])
+    expect(fileOk).toBe(false)
+    expect(portOk).toBe(false)
+    expect(Date.now() - started).toBeLessThan(1500)
+  })
+
+  it('converts infrastructure throws in establish() into error state instead of unhandled rejection', async () => {
+    const h = muxHarness({
+      attach: [],
+    })
+    h.deps.openAskpass = async () => { throw new Error('askpass socket failed') }
+    const status = await h.manager.connect('lab')
+    expect(status.phase).toBe('error')
+    expect(status.error?.code).toBe('ssh_failed')
+    expect(status.error?.message).toContain('askpass socket failed')
+  })
 })
