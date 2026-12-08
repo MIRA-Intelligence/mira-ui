@@ -8,6 +8,7 @@ const tabs = [
   ['general', 'general'],
   ['vault', 'vaultTitle'],
   ['privacy', 'settingsPrivacy'],
+  ['mesh', 'settingsMesh'],
   ['updates', 'appUpdatesTitle'],
   ['support', 'settingsSupport'],
 ] as const

@@ -3,7 +3,7 @@ import type { LocalEngineOperation, LocalEnginePhase } from '@/services/desktop'
 import type { RuntimeConfigPayload } from '@/services/runtimeConfig'
 import { serverOrigin, teamServerEndpoints } from '@/lib/teamServerUrl'
 
-export type SettingsTab = 'connection' | 'general' | 'vault' | 'privacy' | 'updates' | 'support'
+export type SettingsTab = 'connection' | 'mesh' | 'general' | 'vault' | 'privacy' | 'updates' | 'support'
 export type Theme = 'dark' | 'light'
 export type Language = 'en' | 'zh'
 export type EngineStatus = 'unknown' | 'compatible' | 'incompatible' | 'unreachable' | 'setup_required'

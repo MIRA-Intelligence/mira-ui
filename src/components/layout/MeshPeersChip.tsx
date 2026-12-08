@@ -15,6 +15,7 @@ export function MeshPeersChip() {
   const lang = useSettingsStore((s) => s.language)
   const apiUrl = useSettingsStore((s) => s.apiUrl)
   const openSettings = useSettingsStore((s) => s.openSettings)
+  const setSettingsTab = useSettingsStore((s) => s.setSettingsTab)
   const wsConnected = useAgentStore((s) => s.connected)
 
   const [status, setStatus] = useState<MeshStatus | null>(null)
@@ -245,6 +246,7 @@ export function MeshPeersChip() {
                 type="button"
                 onClick={() => {
                   setOpen(false)
+                  setSettingsTab('mesh')
                   openSettings()
                 }}
                 className="text-[11px] text-[var(--color-accent)] hover:underline"

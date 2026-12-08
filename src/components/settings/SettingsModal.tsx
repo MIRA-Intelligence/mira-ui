@@ -797,7 +797,6 @@ export function SettingsModal() {
               </div>
             </div>
           </Section>
-          <LanMeshSection lang={curLang} />
         </SettingsPanel>
         <SettingsPanel id="general">
           <div>
@@ -902,6 +901,9 @@ export function SettingsModal() {
         </SettingsPanel>
         <SettingsPanel id="privacy">
           <EnginePrivacySettings page="privacy" lang={curLang} />
+        </SettingsPanel>
+        <SettingsPanel id="mesh">
+          <LanMeshSection lang={curLang} />
         </SettingsPanel>
         {window.electronAPI && (
           <SettingsPanel id="updates">
