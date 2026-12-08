@@ -15,6 +15,7 @@ import { useUiStore } from '@/stores/uiStore'
 import { SettingsPanel, SettingsTabs, navigateTabs } from './SettingsTabs'
 import { EnginePrivacySettings } from './EnginePrivacySettings'
 import { EngineLifecycleControls } from './EngineLifecycleControls'
+import { LanMeshSection } from './LanMeshSection'
 import { exportDiagnostics, recordDiagnostic } from '@/services/diagnostics'
 import { isUnencryptedRemoteEndpoint, sshTunnelSuggestion } from '@/lib/connectionSecurity'
 import { connectRemoteSsh, disconnectRemoteSsh, hasRemoteSshBridge, listSshHosts } from '@/services/remoteSsh'
@@ -204,7 +205,7 @@ export function SettingsModal() {
       if (!preserveEdits) setWorkspaceEdited(false)
       const endpoints = {
         apiUrl: targetApiUrl,
-        wsUrl: mode === 'localBundle' ? LOCAL_WS_URL : (seedRef.current.wsUrl || draft.wsUrl),
+        wsUrl: mode === 'localBundle' ? LOCAL_WS_URL : (draft.wsUrl || seedRef.current.wsUrl),
       }
       setDraft((current) => {
         // Background "refresh on open" preserves edits the user may have already
@@ -900,6 +901,9 @@ export function SettingsModal() {
         </SettingsPanel>
         <SettingsPanel id="privacy">
           <EnginePrivacySettings page="privacy" lang={curLang} />
+        </SettingsPanel>
+        <SettingsPanel id="mesh">
+          <LanMeshSection lang={curLang} />
         </SettingsPanel>
         {window.electronAPI && (
           <SettingsPanel id="updates">

@@ -3,7 +3,7 @@ import type { LocalEngineOperation, LocalEnginePhase } from '@/services/desktop'
 import type { RuntimeConfigPayload } from '@/services/runtimeConfig'
 import { serverOrigin, teamServerEndpoints } from '@/lib/teamServerUrl'
 
-export type SettingsTab = 'connection' | 'general' | 'vault' | 'privacy' | 'updates' | 'support'
+export type SettingsTab = 'connection' | 'mesh' | 'general' | 'vault' | 'privacy' | 'updates' | 'support'
 export type Theme = 'dark' | 'light'
 export type Language = 'en' | 'zh'
 export type EngineStatus = 'unknown' | 'compatible' | 'incompatible' | 'unreachable' | 'setup_required'
@@ -716,9 +716,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       }
       const profiles = profilesWithCurrent(state)
       const selected = selectProfile(profiles, state.deploymentMode, apiUrl, wsUrl, DEFAULT_WORKSPACE_PATH, state.sshHost)
-      // A Remote-SSH profile keeps its identity (the host) while the tunnel
-      // endpoint moves, so adopt the new URLs instead of the stored ones.
-      const profile = state.deploymentMode === 'remoteSsh'
+      // Adopt the caller's updated endpoints even when a profile already exists
+      // under the same key (e.g. fixing a typo in wsUrl for remoteManual or a
+      // changing local tunnel port for remoteSsh), while keeping its workspace
+      // and runtime metadata intact.
+      const profile = selected.apiUrl !== apiUrl || selected.wsUrl !== wsUrl
         ? { ...selected, apiUrl, wsUrl, updatedAt: Date.now() }
         : selected
       return {
