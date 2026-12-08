@@ -234,11 +234,47 @@ describe('Electron single-instance lifecycle', () => {
     expect(openHandler({ url: 'https://account.mira-intelligence.com/device?code=ABCD-EFGH' })).toEqual({ action: 'deny' })
     expect(electronMock.shell.openExternal).toHaveBeenCalledWith('https://account.mira-intelligence.com/device?code=ABCD-EFGH')
     electronMock.shell.openExternal.mockClear()
-    expect(openHandler({ url: 'file:///etc/passwd' })).toEqual({ action: 'deny' })
-    expect(openHandler({ url: 'slack://open' })).toEqual({ action: 'deny' })
+    for (const url of ['file:///etc/passwd', 'smb://server/share', 'ms-msdt:/id', 'javascript:alert(1)', 'slack://open']) {
+      expect(openHandler({ url })).toEqual({ action: 'deny' })
+    }
     expect(electronMock.shell.openExternal).not.toHaveBeenCalled()
     const { logDesktopEvent } = await import('./diagnostics')
     expect(logDesktopEvent).toHaveBeenCalledWith('shell.open_external_refused',{ scheme: 'file' },undefined,'WARNING')
+  })
+
+  it('restricts local engine and file dialog IPC handlers to the main window top-level frame', async () => {
+    const { getLastDeploymentMode } = await import('./appState')
+    vi.mocked(getLastDeploymentMode).mockResolvedValue('teamServer')
+    electronMock.app.whenReady.mockReturnValueOnce(Promise.resolve())
+    Object.assign(electronMock.app, { getPath: vi.fn(() => '/home/test') })
+    await import('./main')
+    await vi.waitFor(() => expect(electronMock.windows).toHaveLength(1))
+
+    const handlers = new Map(vi.mocked(electronMock.ipcMain.handle).mock.calls as Array<[string, (...args: unknown[]) => unknown]>)
+    const window = electronMock.windows[0] as unknown as { webContents: { mainFrame?: object } }
+    const mainFrame = {}
+    window.webContents.mainFrame = mainFrame
+    const subframe = { sender: window.webContents, senderFrame: {} }
+    const otherWindow = { sender: {}, senderFrame: mainFrame }
+
+    for (const channel of [
+      'engine:bootstrap',
+      'engine:bootstrap-state',
+      'engine:status',
+      'engine:start',
+      'engine:stop',
+      'engine:restart',
+      'engine:doctor',
+      'engine:install-service',
+      'engine:repair-service',
+      'engine:upgrade',
+      'engine:set-mode-hint',
+      'dialog:select-data-path',
+      'project:select-directory',
+    ]) {
+      await expect(handlers.get(channel)?.(subframe, 'mira-engine')).rejects.toThrow(/Invalid .* sender/)
+      await expect(handlers.get(channel)?.(otherWindow, 'mira-engine')).rejects.toThrow(/Invalid .* sender/)
+    }
   })
 
   it('marks a clean shutdown when Windows ends the session', async () => {

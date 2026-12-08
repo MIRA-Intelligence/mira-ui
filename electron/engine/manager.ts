@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'child_process'
 import { logDesktopEvent } from '../diagnostics'
 import { randomUUID } from 'crypto'
-import { access, mkdir, readFile, unlink, writeFile } from 'fs/promises'
+import { access, mkdir, readFile, rename, unlink, writeFile } from 'fs/promises'
 import { constants as fsConstants } from 'fs'
 import { app } from 'electron'
 import { tmpdir } from 'os'
@@ -130,6 +130,20 @@ async function isExecutable(candidate: string): Promise<boolean> {
   }
 }
 
+const UPGRADE_PACKAGE_SPEC_RE =
+  /^mira-engine(?:(?:==|>=|<=|~=|!=|>|<)[0-9][A-Za-z0-9._-]*(?:,(?:==|>=|<=|~=|!=|>|<)[0-9][A-Za-z0-9._-]*)*)?$/
+
+export function validateUpgradePackageSpec(raw: unknown): string {
+  if (raw === undefined || raw === null) return 'mira-engine'
+  if (typeof raw !== 'string') throw new Error('Invalid upgrade package specification')
+  const trimmed = raw.trim()
+  if (!trimmed) return 'mira-engine'
+  if (!UPGRADE_PACKAGE_SPEC_RE.test(trimmed)) {
+    throw new Error('Invalid upgrade package specification')
+  }
+  return trimmed
+}
+
 async function resolveExecutable(): Promise<string | null> {
   for (const bundled of bundledEngineCandidates()) {
     if (await isExecutable(bundled)) {
@@ -140,6 +154,17 @@ async function resolveExecutable(): Promise<string | null> {
   const fromEnv = process.env.MIRA_ENGINE_PATH?.trim()
   if (fromEnv && await isExecutable(fromEnv)) {
     return fromEnv
+  }
+
+  const exeName = engineExecutableName()
+  const pathEnv = process.env.PATH || ''
+  for (const dir of pathEnv.split(path.delimiter)) {
+    const trimmed = dir.trim()
+    if (!trimmed) continue
+    const candidate = path.join(trimmed, exeName)
+    if (await isExecutable(candidate)) {
+      return candidate
+    }
   }
 
   return null
@@ -217,6 +242,7 @@ function defaultState(): EngineBootstrapState {
 export class LocalEngineManager {
   private state: EngineBootstrapState = defaultState()
   private bootstrapPromise: Promise<EngineBootstrapState> | null = null
+  private repairPromise: Promise<EngineBootstrapState> | null = null
   private windowsBootstrapFailures: number[] = []
   private windowsBootstrapCooldownUntil = 0
 
@@ -263,18 +289,24 @@ export class LocalEngineManager {
     this.windowsBootstrapCooldownUntil = 0
   }
 
+  private miraHomeDir(): string {
+    const fromEnv = process.env.MIRA_HOME?.trim()
+    if (fromEnv) return fromEnv
+    return path.join(app.getPath('home'), '.mira')
+  }
+
   private configPath(): string {
     const fromEnv = process.env.MIRA_CONFIG_PATH?.trim()
     if (fromEnv) return fromEnv
-    return path.join(app.getPath('home'), '.mira', 'config.json')
+    return path.join(this.miraHomeDir(), 'config.json')
   }
 
   private defaultWorkspacePath(): string {
-    return path.join(app.getPath('home'), '.mira', 'workspace')
+    return path.join(this.miraHomeDir(), 'workspace')
   }
 
   private defaultLogPath(): string {
-    return path.join(app.getPath('home'), '.mira', 'logs', 'agent-service.log')
+    return path.join(this.miraHomeDir(), 'logs', 'agent-service.log')
   }
 
   private async ensureBundleRuntimeConfig(): Promise<{ ok: true; configPath: string } | { ok: false; message: string; error: string }> {
@@ -349,20 +381,20 @@ export class LocalEngineManager {
       uiChannel.allowFrom = ['*']
       changed = true
     }
-    if (!Array.isArray(uiChannel.corsOrigins) || uiChannel.corsOrigins.length === 0) {
-      uiChannel.corsOrigins = ['*']
-      changed = true
-    }
 
     if (!changed) {
       return { ok: true, configPath }
     }
 
+    const dir = path.dirname(configPath)
+    const tmpPath = path.join(dir, `.${path.basename(configPath)}.${randomUUID()}.tmp`)
     try {
-      await mkdir(path.dirname(configPath), { recursive: true })
-      await writeFile(configPath, `${JSON.stringify(root, null, 2)}\n`, 'utf8')
+      await mkdir(dir, { recursive: true })
+      await writeFile(tmpPath, `${JSON.stringify(root, null, 2)}\n`, 'utf8')
+      await rename(tmpPath, configPath)
       return { ok: true, configPath }
     } catch (error) {
+      await unlink(tmpPath).catch(() => {})
       const nodeError = error as NodeJS.ErrnoException
       return {
         ok: false,
@@ -534,7 +566,7 @@ export class LocalEngineManager {
 
     return new Promise((resolve) => {
       const child = spawn(executablePath, args, {
-        shell: process.platform === 'win32' && executablePath === engineExecutableName(),
+        shell: false,
         env: { ...process.env, MIRA_DIAGNOSTIC_REQUEST_ID: requestId },
         windowsHide: true,
       })
@@ -543,19 +575,36 @@ export class LocalEngineManager {
       let stderr = ''
       let settled = false
       let timedOut = false
+      let killGrace: ReturnType<typeof setTimeout> | null = null
       const finish = (result: EngineCommandResult) => {
         if (settled) return
         settled = true
         clearTimeout(timeout)
+        if (killGrace) {
+          clearTimeout(killGrace)
+          killGrace = null
+        }
         logDesktopEvent('engine.command_finished', { operation, request_id: requestId, code: result.code,
           timed_out: timedOut, duration_ms: Date.now() - startedAt }, undefined, result.ok ? 'INFO' : 'ERROR')
         resolve(result)
       }
+      const timeoutMs = options?.timeoutMs ?? COMMAND_TIMEOUT_MS
       const timeout = setTimeout(() => {
         timedOut = true
         logDesktopEvent('engine.command_timeout', { operation, request_id: requestId }, undefined, 'ERROR')
-        child.kill('SIGTERM')
-      }, options?.timeoutMs ?? COMMAND_TIMEOUT_MS)
+        try { child.kill('SIGTERM') } catch { /* ignore */ }
+        killGrace = setTimeout(() => {
+          try { child.kill('SIGKILL') } catch { /* ignore */ }
+          finish({
+            ok: false,
+            code: 1,
+            stdout: stdout.trim(),
+            stderr: `${stderr}\nCommand timed out after ${timeoutMs}ms`.trim(),
+            command,
+            executablePath: resolvedExecutable,
+          })
+        }, 1_500)
+      }, timeoutMs)
 
       child.stdout.on('data', (chunk) => {
         stdout = (stdout + chunk.toString()).slice(-262144)
@@ -577,7 +626,7 @@ export class LocalEngineManager {
       child.on('close', (code) => {
         clearTimeout(timeout)
         finish({
-          ok: code === 0,
+          ok: !timedOut && code === 0,
           code: code ?? 1,
           stdout: stdout.trim(),
           stderr: stderr.trim(),
@@ -754,8 +803,9 @@ export class LocalEngineManager {
     return this.runCommand(this.installServiceArgs(port))
   }
 
-  async upgrade(packageName = 'mira-engine'): Promise<EngineCommandResult> {
-    return this.runCommand(['upgrade', '--package', packageName], { timeoutMs: 180_000 })
+  async upgrade(packageName?: unknown): Promise<EngineCommandResult> {
+    const validated = validateUpgradePackageSpec(packageName)
+    return this.runCommand(['upgrade', '--package', validated], { timeoutMs: 180_000 })
   }
 
   private async probeHealth(port = DEFAULT_PORT, timeoutMs = HEALTH_FAST_PATH_TIMEOUT_MS): Promise<{
@@ -1036,6 +1086,19 @@ export class LocalEngineManager {
   }
 
   async repairLocalEngineService(): Promise<EngineBootstrapState> {
+    if (this.repairPromise) {
+      return this.repairPromise
+    }
+    this.repairPromise = this.runRepairLocalEngineService().finally(() => {
+      this.repairPromise = null
+    })
+    return this.repairPromise
+  }
+
+  private async runRepairLocalEngineService(): Promise<EngineBootstrapState> {
+    if (this.bootstrapPromise) {
+      await this.bootstrapPromise.catch(() => {})
+    }
     this.clearWindowsBootstrapFailures()
     this.setState({
       phase: 'repairing',
@@ -1044,11 +1107,22 @@ export class LocalEngineManager {
       error: null,
     })
 
+    const ensuredConfig = await this.ensureBundleRuntimeConfig()
+    if (!ensuredConfig.ok) {
+      this.recordWindowsBootstrapFailure()
+      return this.setState({
+        phase: 'error',
+        operation: 'repair',
+        message: ensuredConfig.message,
+        error: ensuredConfig.error,
+      })
+    }
+
     const status = await this.status()
     const port = status.payload?.port ?? DEFAULT_PORT
     const healthUrl = `http://${DEFAULT_HOST}:${port}/health`
 
-    const install = await this.installService(port)
+    const install = await this.runInstallServiceWithRetry(port)
     if (!install.ok) {
       const failureDetail = await this.commandFailureDetail(
         install,
@@ -1065,6 +1139,24 @@ export class LocalEngineManager {
         serviceRunning: false,
         healthUrl,
         error: failureDetail,
+      })
+    }
+
+    // On macOS, launchd bootstrap may already have started the repaired service.
+    const quickHealth = process.platform === 'darwin'
+      ? await this.probeHealth(port, 1_500)
+      : { ok: false, version: null, engineSha256: null, engineShaAtBoot: null, engineExecutable: null, feedbackConfigSha256: null }
+    if (quickHealth.ok) {
+      this.clearWindowsBootstrapFailures()
+      return this.setState({
+        phase: 'ready',
+        operation: null,
+        message: 'Local engine service is healthy.',
+        serviceInstalled: true,
+        serviceRunning: true,
+        version: quickHealth.version,
+        healthUrl,
+        error: null,
       })
     }
 
@@ -1095,6 +1187,7 @@ export class LocalEngineManager {
 
     const health = await this.waitForHealth(port, status.payload?.log_file)
     if (!health.ok) {
+      this.recordWindowsBootstrapFailure()
       return this.setState({
         phase: 'error',
         operation: 'repair',
@@ -1107,6 +1200,7 @@ export class LocalEngineManager {
       })
     }
 
+    this.clearWindowsBootstrapFailures()
     return this.setState({
       phase: 'ready',
       operation: null,
