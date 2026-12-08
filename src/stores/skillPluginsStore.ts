@@ -64,7 +64,7 @@ export const useSkillPluginsStore = create<SkillPluginsState>((set, get) => ({
   load: async (sessionId) => {
     set({ loading: true, error: null })
     try {
-      const plugins = await fetchSkillPlugins(sessionId)
+      const plugins = await fetchSkillPluginsOrThrow(sessionId)
       set({ plugins, loading: false })
     } catch (err) {
       set({ loading: false, error: parseError(err) })

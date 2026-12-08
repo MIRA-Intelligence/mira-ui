@@ -593,7 +593,14 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   }, [connected, loadSkillPlugins])
 
   const wasStreaming = useRef(false)
+  const prevStreamTarget = useRef<string | null>(null)
   useEffect(() => {
+    const targetKey = `${selectedTaskId ?? ''}:${selectedWorkflowRunId ?? ''}`
+    if (prevStreamTarget.current !== targetKey) {
+      prevStreamTarget.current = targetKey
+      wasStreaming.current = isStreaming
+      return
+    }
     if (
       wasStreaming.current
       && !isStreaming
@@ -780,15 +787,19 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       ? { workflow_selection: { run_id: candidate.runId, item_id: candidate.itemId, label: candidate.label, artifact_ids: candidate.artifactIds } }
       : {}
     if (workflowRun?.status === 'created') {
-      void workflowState.commandRun(sessionId, workflowRun.run_id, 'enqueue').then(() => {
-        wsClient.send({
-          type: 'message', content: text, session_id: sessionId, user_id: 'ui_user',
-          loop_mode: appMode, stream: useSettingsStore.getState().streamResponses,
-          mode: currentMode, agent_profile: currentAgentProfile,
-          turn_id: turnId, selected_skill_ids: selectedSkills, ...knowledge, ...privacy,
-          workflow_run_id: workflowRun.run_id, workflow_module_type: workflowRun.module_type,
+      void workflowState.commandRun(sessionId, workflowRun.run_id, 'enqueue')
+        .then(() => {
+          wsClient.send({
+            type: 'message', content: text, session_id: sessionId, user_id: 'ui_user',
+            loop_mode: appMode, stream: useSettingsStore.getState().streamResponses,
+            mode: currentMode, agent_profile: currentAgentProfile,
+            turn_id: turnId, selected_skill_ids: selectedSkills, ...knowledge, ...privacy,
+            workflow_run_id: workflowRun.run_id, workflow_module_type: workflowRun.module_type,
+          })
         })
-      })
+        .catch(() => {
+          useAgentStore.getState().markSessionIdle(conversationId ?? sessionId)
+        })
       return
     }
     wsClient.send({
@@ -815,44 +826,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   }
 
   const handleResend = (content: string) => {
-    if (!composerSessionId || !sessionId) return
-
-    useAgentStore.getState().addLog(conversationId ?? sessionId, {
-      id: `user-${Date.now()}`,
-      timestamp: new Date().toISOString(),
-      content,
-      type: 'response',
-      metadata: { _user: true },
-    })
-    if (connected) {
-      useAgentStore.getState().markSessionPending(conversationId ?? sessionId)
-    }
-
-    const { mode: currentMode, agentProfile: currentAgentProfile } = useProjectStore.getState()
-    const workflowState = useWorkflowStore.getState()
-    const workflowRunId = appMode === 'project'
-      ? workflowState.selectedRunByProject[sessionId]
-      : null
-    const workflowRun = appMode === 'project'
-      ? workflowState.snapshots[sessionId]?.runs.find((run) => run.run_id === workflowRunId)
-      : undefined
-    wsClient.send({
-      type: 'message',
-      content,
-      session_id: sessionId,
-      user_id: 'ui_user',
-      loop_mode: appMode,
-      stream: useSettingsStore.getState().streamResponses,
-      ...privacyField(sessionId),
-      ...(appMode === 'project' && {
-        mode: currentMode,
-        agent_profile: currentAgentProfile,
-        ...(workflowRun && {
-          workflow_run_id: workflowRun.run_id,
-          workflow_module_type: workflowRun.module_type,
-        }),
-      }),
-    })
+    handleSend(content)
   }
 
   const handleStop = () => {
@@ -879,7 +853,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
 
   const handleSkillFallback = (approved: boolean, skillIds: string[]) => {
     if (!sessionId) return
-    if (approved) useAgentStore.getState().markSessionPending(sessionId)
+    if (approved) useAgentStore.getState().markSessionPending(conversationId ?? sessionId)
     wsClient.send({
       type: 'skill_fallback_response',
       content: '',

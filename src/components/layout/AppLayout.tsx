@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { TopBar } from './TopBar'
 import { StatusBar } from './StatusBar'
+import { PaneErrorBoundary } from './PaneErrorBoundary'
 import { TeamAdminBanner } from './TeamAdminBanner'
 import { PipelineProgress } from '@/components/pipeline/PipelineProgress'
 import { ProjectQueue } from '@/components/queue/ProjectQueue'
@@ -226,7 +227,9 @@ export function AppLayout() {
             isChat && !centerCollapsed ? 'min-w-[280px]' : 'min-w-0',
           )}
         >
-          {isChat ? <ChatMainPlaceholder /> : <TaskDetail />}
+          <PaneErrorBoundary name={isChat ? 'chat-home' : 'project-detail'}>
+            {isChat ? <ChatMainPlaceholder /> : <TaskDetail />}
+          </PaneErrorBoundary>
         </div>
 
         {/* Quick Chat: click collapses the home pane, drag resizes the workbench. */}
@@ -275,7 +278,9 @@ export function AppLayout() {
               style={{ width: workbenchWidth }}
             >
               <div className="h-full" style={{ width: isChat ? '100%' : agentPanelWidth }}>
-                <AgentWorkspacePanel />
+                <PaneErrorBoundary name="agent-workspace">
+                  <AgentWorkspacePanel />
+                </PaneErrorBoundary>
               </div>
             </div>
           </>

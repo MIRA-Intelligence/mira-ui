@@ -208,9 +208,13 @@ function KnowledgeBaseView({ detail, lang }: { detail: KnowledgeBaseDetail; lang
   // Poll while sources are queued or indexing so status badges stay live.
   useEffect(() => {
     if (!ingesting) return
+    let inFlight = false
     const id = setInterval(() => {
-      void loadDetail(detail.id)
-      void loadBases()
+      if (inFlight) return
+      inFlight = true
+      void Promise.all([loadDetail(detail.id), loadBases()]).finally(() => {
+        inFlight = false
+      })
     }, POLL_MS)
     return () => clearInterval(id)
   }, [ingesting, detail.id, loadDetail, loadBases])

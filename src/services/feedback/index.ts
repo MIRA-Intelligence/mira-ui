@@ -110,8 +110,16 @@ export async function submitFeedback(
     if (errorMessage === 'not_configured') {
       return { ok: false, channel: null, error: 'not_configured', queued: false }
     }
-    if (payload) enqueue(payload, errorMessage)
-    return { ok: false, channel: activeAdapterId, error: errorMessage, queued: true }
+    let queued = false
+    if (payload) {
+      try {
+        enqueue(payload, errorMessage)
+        queued = true
+      } catch {
+        queued = false
+      }
+    }
+    return { ok: false, channel: activeAdapterId, error: errorMessage, queued }
   }
 }
 
@@ -131,20 +139,18 @@ export function pendingQueueLength(): number {
   return queueLength()
 }
 
-// Promo / "join our group" link shown at the bottom of the feedback form.
-// Falls back to a placeholder so the promo block always renders even when the
-// backend relay has no public invite URL configured.
-const DEFAULT_INVITE_PLACEHOLDER =
-  'https://applink.feishu.cn/client/chat/chatter/add_by_link?link_token=PLACEHOLDER'
-
-export function getInviteUrl(override?: FeedbackChannelConfig | null): string {
+export function getInviteUrl(override?: FeedbackChannelConfig | null): string | null {
   void override
-  return DEFAULT_INVITE_PLACEHOLDER
+  return null
 }
 
-export async function fetchInviteUrl(): Promise<string> {
-  const config = await fetchFeedbackConfig()
-  return config.inviteUrl ?? DEFAULT_INVITE_PLACEHOLDER
+export async function fetchInviteUrl(): Promise<string | null> {
+  try {
+    const config = await fetchFeedbackConfig()
+    return config.inviteUrl ?? null
+  } catch {
+    return null
+  }
 }
 
 export type { FeedbackChannelConfig, FeedbackPayload, FeedbackSubmitOutcome }

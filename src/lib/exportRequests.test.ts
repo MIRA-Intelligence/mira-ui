@@ -62,6 +62,6 @@ describe('buildExportMessage', () => {
     expect(message).toContain('Conclusion')
     expect(message).toContain('figures')
     expect(message).toContain('tables')
-    expect(message).toContain('mira_engine/skills/documents/docx/SKILL.md')
+    expect(message).toContain('mira_engine/skills/builtin_skills/documents/docx/SKILL.md')
   })
 })

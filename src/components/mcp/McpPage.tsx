@@ -710,18 +710,37 @@ function BundleInstallForm({ lang, locked, onInstalled }: { lang: Lang; locked: 
   const [inputs, setInputs] = useState<Record<string, string>>({})
   const [job, setJob] = useState<McpBundleJob | null>(null)
   const logRef = useRef<HTMLPreElement>(null)
+  const stagedTokenRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    stagedTokenRef.current = plan && !job ? plan.token : null
+  }, [plan, job])
+
+  useEffect(() => () => {
+    if (stagedTokenRef.current) {
+      void discardMcpBundle(stagedTokenRef.current).catch(() => {})
+      stagedTokenRef.current = null
+    }
+  }, [])
 
   // Follow a running job; it keeps going on the engine if this dialog closes.
   useEffect(() => {
     if (!job || job.state !== 'running') return
+    let cancelled = false
     const timer = setTimeout(async () => {
       try {
-        setJob(await fetchMcpBundleJob(job.id))
+        const next = await fetchMcpBundleJob(job.id)
+        if (!cancelled) setJob(next)
       } catch (err) {
-        setJob({ ...job, state: 'failed', error: err instanceof Error ? err.message : String(err) })
+        if (!cancelled) {
+          setJob({ ...job, state: 'failed', error: err instanceof Error ? err.message : String(err) })
+        }
       }
     }, 1000)
-    return () => clearTimeout(timer)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [job])
 
   useEffect(() => {
