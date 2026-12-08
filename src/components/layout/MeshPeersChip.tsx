@@ -202,18 +202,27 @@ export function MeshPeersChip() {
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden />
                           <span className="font-medium truncate">{peer.display_name || peer.node_id}</span>
                         </div>
-                        <span
-                          className={cn(
-                            'shrink-0 rounded px-1.5 py-0.5 text-[10px]',
-                            peer.capabilities.accept_inbound
-                              ? 'bg-emerald-500/15 text-emerald-400'
-                              : 'bg-slate-500/15 text-[var(--color-text-muted)]',
+                        <div className="flex items-center gap-1 shrink-0">
+                          {peer.transport && (
+                            <span className="rounded px-1.5 py-0.5 text-[10px] bg-sky-500/15 text-sky-400">
+                              {peer.transport === 'relay'
+                                ? (peer.e2ee ? 'Relay · E2EE' : 'Relay')
+                                : 'LAN'}
+                            </span>
                           )}
-                        >
-                          {peer.capabilities.accept_inbound
-                            ? (zh ? '可执行指令' : 'Executable')
-                            : (zh ? '仅出站' : 'Outbound only')}
-                        </span>
+                          <span
+                            className={cn(
+                              'rounded px-1.5 py-0.5 text-[10px]',
+                              peer.capabilities.accept_inbound
+                                ? 'bg-emerald-500/15 text-emerald-400'
+                                : 'bg-slate-500/15 text-[var(--color-text-muted)]',
+                            )}
+                          >
+                            {peer.capabilities.accept_inbound
+                              ? (zh ? '可执行指令' : 'Executable')
+                              : (zh ? '仅出站' : 'Outbound only')}
+                          </span>
+                        </div>
                       </div>
                       <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--color-text-muted)]">
                         <span className="font-mono truncate">{peer.node_id}</span>

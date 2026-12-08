@@ -222,6 +222,33 @@ export function LanMeshSection({ lang }: { lang: Language }) {
           <label className="flex items-center justify-between gap-2 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-2 cursor-pointer sm:col-span-2">
             <div className="min-w-0">
               <span className="text-xs text-[var(--color-text-primary)] block">
+                {zh ? '登录 MIRA 账号自动组网（CVM 中继 · 端到端加密）' : 'MIRA Account Auto-Join (CVM Relay · E2EE)'}
+              </span>
+              <span className="text-[10px] text-[var(--color-text-muted)] block">
+                {status.relay?.signed_in
+                  ? (status.relay.connected
+                    ? (zh
+                      ? `已通过账号中继在线${status.relay.account_email ? ` (${status.relay.account_email})` : ''}，中继仅盲转发密文`
+                      : `Connected via account relay${status.relay.account_email ? ` (${status.relay.account_email})` : ''}; relay sees only E2EE ciphertext`)
+                    : (zh
+                      ? `账号中继状态：${status.relay.state}${status.relay.last_error ? ` (${status.relay.last_error})` : ''}`
+                      : `Account relay state: ${status.relay.state}${status.relay.last_error ? ` (${status.relay.last_error})` : ''}`))
+                  : (zh
+                    ? '登录同一 MIRA Account 的设备跨网自动互联；离线服务器仍可通过下方局域网配对加入'
+                    : 'Devices signed into the same MIRA Account auto-connect across networks; offline servers still join via LAN pairing below')}
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={status.relay ? Boolean(status.relay.auto_join) : true}
+              onChange={(e) => void applyConfig({ account_auto_join: e.target.checked })}
+              aria-label={zh ? '登录 MIRA 账号自动组网' : 'MIRA Account Auto-Join'}
+            />
+          </label>
+          <label className="flex items-center justify-between gap-2 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-2 cursor-pointer sm:col-span-2">
+            <div className="min-w-0">
+              <span className="text-xs text-[var(--color-text-primary)] block">
                 {zh ? '允许受控远程访问本机 Vault（强制私密对话 + 断网沙箱）' : 'Allow Controlled Remote Vault Access (private + offline sandbox)'}
               </span>
               <span className="text-[10px] text-[var(--color-text-muted)] block">

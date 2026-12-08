@@ -10,6 +10,17 @@ export interface MeshHubStatus {
   urls?: string[]
 }
 
+export interface MeshRelayStatus {
+  auto_join: boolean
+  signed_in: boolean
+  account_email?: string
+  connected: boolean
+  state: string
+  url?: string
+  e2ee_required?: boolean
+  last_error?: string
+}
+
 export interface MeshStatus {
   enabled: boolean
   node_id: string
@@ -25,6 +36,7 @@ export interface MeshStatus {
   peer_count: number
   remote_peer_count: number
   hub: MeshHubStatus
+  relay?: MeshRelayStatus
 }
 
 export interface MeshPeerCapabilities {
@@ -32,6 +44,7 @@ export interface MeshPeerCapabilities {
   accept_inbound: boolean
   allow_vault?: boolean
   offline_sandbox_available?: boolean
+  e2ee_pubkey?: string
   platform: string
   hostname: string
   workspace: string
@@ -46,6 +59,8 @@ export interface MeshPeer {
   node_id: string
   display_name: string
   is_self?: boolean
+  transport?: 'lan' | 'relay'
+  e2ee?: boolean
   capabilities: MeshPeerCapabilities
   connected_at: number
   last_seen: number
@@ -80,6 +95,8 @@ export interface MeshConfigPatch {
   hub_port?: number
   allow_inbound_tools?: boolean
   allow_vault_access?: boolean
+  account_auto_join?: boolean
+  relay_url?: string
   allowed_callers?: string[]
   tags?: string[]
   display_name?: string
