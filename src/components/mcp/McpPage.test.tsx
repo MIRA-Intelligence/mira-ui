@@ -104,6 +104,19 @@ describe('McpPage', () => {
     vi.mocked(fetchMcpOverview).mockResolvedValue(overview())
   })
 
+  it('keeps an existing official TotalSegmentator configuration as a single installed server', async () => {
+    const name = 'TotalSegmentator'
+    vi.mocked(fetchMcpOverview).mockResolvedValue(overview({
+      servers: [server({ name, catalog_id: '', command: 'totseg_mcp' })],
+      catalog: [entry({ id: name, name })],
+    }))
+    render(<McpPage />)
+    const card = await screen.findByRole('button', { name })
+    expect(within(card).getByText('Ready')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: /Available/ }))
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+  })
+
   it('shows installed and installable servers as a grid of cards', async () => {
     render(<McpPage />)
     expect(await screen.findByRole('button', { name: 'arXiv' })).toBeInTheDocument()
@@ -357,6 +370,36 @@ describe('McpPage', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Read bundle' }))
       expect(await within(dialog).findByRole('alert')).toHaveTextContent('no MCP server entry point found')
     })
+  })
+
+  it('marks remote servers as third party and says how private conversations call each kind', async () => {
+    vi.mocked(fetchMcpOverview).mockResolvedValue(overview({
+      servers: [
+        server(),
+        server({ name: 'hosted', catalog_id: '', description: null, transport: 'streamableHttp', command: '', args: [],
+          url: 'https://paper2agent-tissue-mcp.hf.space/mcp' }),
+        server({ name: 'tissue', catalog_id: '', description: null, command: '/m/tissue/.venv/bin/python', bundle: true }),
+      ],
+    }))
+    render(<McpPage />)
+    const hosted = await screen.findByRole('button', { name: 'hosted' })
+    expect(within(hosted).getByText('Remote · third party')).toBeInTheDocument()
+    expect(within(screen.getByRole('button', { name: 'tissue' })).queryByText('Remote · third party')).not.toBeInTheDocument()
+    expect(within(screen.getByRole('button', { name: 'GitHub' })).getByText('Remote · third party')).toBeInTheDocument()
+
+    fireEvent.click(hosted)
+    let dialog = await screen.findByRole('dialog', { name: 'hosted' })
+    expect(within(dialog).getByText(/goes to paper2agent-tissue-mcp\.hf\.space/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Cancel' })[0])
+
+    fireEvent.click(screen.getByRole('button', { name: 'tissue' }))
+    dialog = await screen.findByRole('dialog', { name: 'tissue' })
+    expect(within(dialog).getByText(/supported sandbox.*runs offline.*regular server require approval/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Cancel' })[0])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Time' }))
+    dialog = await screen.findByRole('dialog', { name: 'Time' })
+    expect(within(dialog).getByText(/may still use the network/)).toBeInTheDocument()
   })
 
   it('surfaces load errors', async () => {

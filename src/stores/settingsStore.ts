@@ -3,6 +3,7 @@ import type { LocalEngineOperation, LocalEnginePhase } from '@/services/desktop'
 import type { RuntimeConfigPayload, RuntimeSetupCode } from '@/services/runtimeConfig'
 import { serverOrigin, teamServerEndpoints } from '@/lib/teamServerUrl'
 
+export type SettingsTab = 'connection' | 'general' | 'vault' | 'privacy' | 'mesh' | 'account' | 'updates' | 'support'
 export type Theme = 'dark' | 'light'
 export type Language = 'en' | 'zh'
 export type EngineStatus = 'unknown' | 'compatible' | 'incompatible' | 'unreachable' | 'setup_required'
@@ -112,6 +113,7 @@ interface SettingsState {
   // see ".0" upgrades.
   receivePrereleases: boolean
   settingsOpen: boolean
+  settingsTab: SettingsTab
   engineStatus: EngineStatus
   engineMessage: string | null
   // Why the engine reported setup_required (missing_runtime, missing_api_key,
@@ -169,6 +171,7 @@ interface SettingsState {
   setRuntimeConfigError: (message: string | null) => void
   setRuntimeConfigLoaded: (loaded: boolean) => void
   openSettings: () => void
+  setSettingsTab: (tab: SettingsTab) => void
   closeSettings: () => void
 }
 
@@ -558,6 +561,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   sendShortcut: saved.sendShortcut ?? 'enter',
   receivePrereleases: saved.receivePrereleases ?? false,
   settingsOpen: false,
+  settingsTab: 'connection',
   engineStatus: 'unknown',
   engineMessage: null,
   engineSetupCode: null,
@@ -717,9 +721,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       }
       const profiles = profilesWithCurrent(state)
       const selected = selectProfile(profiles, state.deploymentMode, apiUrl, wsUrl, DEFAULT_WORKSPACE_PATH, state.sshHost)
-      // A Remote-SSH profile keeps its identity (the host) while the tunnel
-      // endpoint moves, so adopt the new URLs instead of the stored ones.
-      const profile = state.deploymentMode === 'remoteSsh'
+      // Adopt the caller's updated endpoints even when a profile already exists
+      // under the same key (e.g. fixing a typo in wsUrl for remoteManual or a
+      // changing local tunnel port for remoteSsh), while keeping its workspace
+      // and runtime metadata intact.
+      const profile = selected.apiUrl !== apiUrl || selected.wsUrl !== wsUrl
         ? { ...selected, apiUrl, wsUrl, updatedAt: Date.now() }
         : selected
       return {
@@ -906,7 +912,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
   setRuntimeConfigError: (message) => set({ runtimeConfigError: message }),
   setRuntimeConfigLoaded: (loaded) => set({ runtimeConfigLoaded: loaded }),
-  openSettings: () => set({ settingsOpen: true }),
+  openSettings: () => set({ settingsOpen: true, settingsTab: 'connection' }),
+  setSettingsTab: (settingsTab) => set({ settingsTab }),
   closeSettings: () => set({ settingsOpen: false }),
 }))
 

@@ -7,6 +7,9 @@ import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { useChatStore } from '@/stores/chatStore'
 import { SkillHistoryChip } from './SkillHistoryChip'
+import { SendLogChip } from './SendLogChip'
+import { MeshPeersChip } from './MeshPeersChip'
+import type { DataTerms } from '@/services/runtimeConfig'
 import { useTokenUsageStore, type TokenUsage } from '@/stores/tokenUsageStore'
 import { TeamServerUserMenu } from './TeamServerUserMenu'
 import { requestTeamServerLogin, useTeamServerStore } from '@/stores/teamServerStore'
@@ -123,10 +126,12 @@ export function StatusBar() {
         {skillSessionId && <SkillHistoryChip key={`${apiUrl}:${workspace}:${skillSessionId}`} sessionId={skillSessionId} />}
         {skillSessionId && <TokenChip key={`tokens:${apiUrl}:${workspace}:${skillSessionId}`} tokensUsed={tokenUsage?.total_tokens ?? usage?.tokensUsed ?? null}
           maxTokens={tokenUsage ? null : usage?.maxTokens ?? null} snapshot={tokenUsage} lang={lang} />}
+        {skillSessionId && <SendLogChip key={`sendlog:${apiUrl}:${workspace}:${skillSessionId}`} sessionId={skillSessionId} />}
         <SystemMessageSlot />
 
         <div className="flex items-stretch gap-0.5 shrink-0">
           <TeamServerUserMenu />
+          <MeshPeersChip />
           <EngineChip
             label={engineChipLabel}
             status={engineStatus}
@@ -136,7 +141,8 @@ export function StatusBar() {
             statusLabel={t(engineStatusKey(engineStatus, localEnginePhase), lang)}
           />
           {modelLabel ? (
-            <ModelChip model={modelLabel} provider={runtimeConfig?.runtime?.provider ?? null} />
+            <ModelChip model={modelLabel} provider={runtimeConfig?.runtime?.provider ?? null}
+              terms={runtimeConfig?.runtime?.data_terms ?? null} lang={lang} />
           ) : (
             <Chip
               title={t('noModelConfigured', lang)}
@@ -245,10 +251,35 @@ function EngineChip({
   )
 }
 
-function ModelChip({ model, provider }: { model: string; provider: string | null }) {
-  const tooltip = provider ? `${provider} · ${model}` : model
+export function dataTermsLabel(terms: DataTerms, lang: ReturnType<typeof useSettingsStore.getState>['language']): string {
+  if (terms.training === 'local') return t('dataTermsLocal', lang)
+  if (terms.training === 'no') {
+    if (terms.retention_days === 0) return t('dataTermsNoTrainingNoRetention', lang)
+    if (terms.retention_days != null) return t('dataTermsNoTrainingRetention', lang, { days: terms.retention_days })
+    return t('dataTermsNoTraining', lang)
+  }
+  if (terms.training === 'yes') return t('dataTermsTraining', lang)
+  if (terms.training === 'depends') return t('dataTermsDepends', lang)
+  return t('dataTermsUnknown', lang)
+}
+
+function ModelChip({ model, provider, terms, lang }: {
+  model: string
+  provider: string | null
+  terms: DataTerms | null
+  lang: ReturnType<typeof useSettingsStore.getState>['language']
+}) {
+  const termsLabel = terms ? dataTermsLabel(terms, lang) : null
+  const tooltip = [
+    provider ? `${provider} · ${model}` : model,
+    termsLabel,
+    terms?.note,
+    terms?.origin === 'config' ? t('dataTermsFromConfig', lang) : null,
+    terms?.source,
+  ].filter(Boolean).join('\n')
+  const risky = terms && (terms.training === 'unknown' || terms.training === 'yes' || terms.training === 'depends')
   return (
-    <Chip title={tooltip}>
+    <Chip title={tooltip} className={terms ? 'max-w-[320px]' : undefined}>
       <svg
         width="10"
         height="10"
@@ -264,6 +295,13 @@ function ModelChip({ model, provider }: { model: string; provider: string | null
         <path d="M12 2a3 3 0 0 0-3 3v0a3 3 0 0 0-3 3v0a3 3 0 0 0-3 3v0a3 3 0 0 0 3 3v0a3 3 0 0 0 3 3v0a3 3 0 0 0 3 3v0a3 3 0 0 0 3-3v0a3 3 0 0 0 3-3v0a3 3 0 0 0 3-3v0a3 3 0 0 0-3-3v0a3 3 0 0 0-3-3v0a3 3 0 0 0-3-3z" />
       </svg>
       <span className="truncate">{model}</span>
+      {termsLabel && (
+        <span data-testid="data-terms-badge"
+          className={cn('shrink-0 rounded px-1 text-[10px]',
+            risky ? 'bg-amber-500/15 text-amber-500' : 'bg-emerald-500/15 text-emerald-500')}>
+          {termsLabel}
+        </span>
+      )}
     </Chip>
   )
 }

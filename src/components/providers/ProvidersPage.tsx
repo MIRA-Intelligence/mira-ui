@@ -1,3 +1,4 @@
+import { useConnectedEngine, type ConnectedEngine } from '@/hooks/useConnectedEngine'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useUiStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -10,7 +11,6 @@ import {
   type ModelParamRule,
   type ModelParamValue,
   type ProviderUpdate,
-  type ReasoningEffort,
   type RuntimeConfigPayload,
   type RuntimeProviderSettings,
   type TeamRole,
@@ -57,13 +57,11 @@ const MODEL_PARAMS_VIEW = '__model_params__'
 // Sentinel "provider" id selecting the agent runtime settings editor.
 const RUNTIME_VIEW = '__runtime__'
 
-const REASONING_OPTIONS: Exclude<ReasoningEffort, null>[] = ['low', 'medium', 'high', 'adaptive']
-
 // Editable form state for the agent runtime knobs (reasoning / temperature /
 // tool iterations / workspace restriction). Persisted to whichever engine the
 // UI is connected to, so local and remote behave identically.
 interface RuntimeForm {
-  reasoningEffort: ReasoningEffort
+  reasoningEffort: string | null
   maxToolIterations: string
   autoMaxRounds: string
   restrictToWorkspace: boolean
@@ -191,10 +189,14 @@ function buildActive(payload: RuntimeConfigPayload): ActiveDraft {
 }
 
 export function ProvidersPage() {
-  const providersOpen = useUiStore((s) => s.providersOpen)
+  const open = useUiStore((s) => s.providersOpen)
+  const binding = useConnectedEngine(true)
+  return open ? <ProviderEditor key={binding?.generation ?? 0} engine={binding?.engine ?? null} /> : null
+}
+
+function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   const closeProviders = useUiStore((s) => s.closeProviders)
   const lang = useSettingsStore((s) => s.language)
-  const apiUrl = useSettingsStore((s) => s.apiUrl)
   const setRuntimeConfig = useSettingsStore((s) => s.setRuntimeConfig)
   const deploymentMode = useSettingsStore((s) => s.deploymentMode)
   // The engine's primary provider as the rest of the app knows it.
@@ -228,18 +230,20 @@ export function ProvidersPage() {
   // marked for deletion on the next save.
   const [newProviders, setNewProviders] = useState<Record<string, RuntimeProviderSettings>>({})
   const [deletedProviders, setDeletedProviders] = useState<string[]>([])
-  const fetchSequence = useRef(0)
-  const loadTokenRef = useRef(0)
+  const selectionVersion = useRef(0)
   // Bumped to read the config again while open, keeping the selection.
   const [reloadKey, setReloadKey] = useState(0)
   const reloadingRef = useRef(false)
   const previousPhaseRef = useRef(accountPhase)
 
   const teamCapable = payload?.runtime.supervisor_provider !== undefined
+  // Capabilities describe the persisted route. Save a new route before editing its levels.
+  const teamEffortOptions = payload?.scope === 'team' && active?.provider === payload.runtime.provider &&
+    active.model === payload.runtime.model ? payload.runtime.reasoning_effort_options : undefined
 
   useEffect(() => {
-    if (!providersOpen) return
-    const token = ++loadTokenRef.current
+    if (!engine) return
+    let activeRequest = true
     const keepSelection = reloadingRef.current
     reloadingRef.current = false
     setLoading(true)
@@ -253,8 +257,8 @@ export function ProvidersPage() {
     }
     void (async () => {
       try {
-        const data = await fetchRuntimeConfig(apiUrl)
-        if (loadTokenRef.current !== token) return
+        const data = await fetchRuntimeConfig(engine.apiUrl, engine.signal)
+        if (!activeRequest || engine.signal.aborted) return
         setPayload(data)
         setDrafts(buildDrafts(data))
         setNewProviders({})
@@ -272,17 +276,18 @@ export function ProvidersPage() {
           ? current
           : initial ? initial[0] : null))
       } catch (error) {
-        if (loadTokenRef.current !== token) return
+        if (!activeRequest || engine.signal.aborted) return
         setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
       } finally {
-        if (loadTokenRef.current === token) setLoading(false)
+        if (activeRequest && !engine.signal.aborted) setLoading(false)
       }
     })()
-  }, [providersOpen, apiUrl, reloadKey])
+    return () => { activeRequest = false }
+  }, [engine, reloadKey])
 
   useEffect(() => {
-    if (providersOpen) void useAccountStore.getState().refresh()
-  }, [providersOpen])
+    if (engine) void useAccountStore.getState().refresh()
+  }, [engine])
 
   // Signing in or out changes what the engine reports for Mira AI, and the
   // engine may switch the primary provider to it (sign-in during setup,
@@ -291,16 +296,16 @@ export function ProvidersPage() {
   useEffect(() => {
     const previous = previousPhaseRef.current
     previousPhaseRef.current = accountPhase
-    if (!providersOpen) return
+    if (!engine) return
     const signedInOrOut = (previous === 'signedOut' && accountPhase === 'signedIn')
       || (previous === 'signedIn' && accountPhase === 'signedOut')
     if (!signedInOrOut) return
     reloadingRef.current = true
     setReloadKey((key) => key + 1)
-  }, [accountPhase, providersOpen])
+  }, [accountPhase, engine])
 
   useEffect(() => {
-    if (!providersOpen || !payload || !storeProvider || storeProvider === payload.runtime.provider) return
+    if (!engine || !payload || !storeProvider || storeProvider === payload.runtime.provider) return
     reloadingRef.current = true
     setReloadKey((key) => key + 1)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -383,19 +388,17 @@ export function ProvidersPage() {
   }, [providerEntries, search, drafts, payload])
 
   useEffect(() => {
-    ++fetchSequence.current
+    ++selectionVersion.current
     setFetchingModels(false)
     setFetchedModels([])
     setFetchedLockedModels(new Set())
-  }, [apiUrl, providersOpen, accountPhase])
-
-  if (!providersOpen) return null
+  }, [engine, accountPhase])
 
   // Switching provider resets the fetched-models panel and any open role menu.
   // Done here rather than in an effect on ``selected``: an effect flushed late
   // could close a role menu the user opened right after the switch.
   const selectProvider = (name: string | null) => {
-    ++fetchSequence.current
+    ++selectionVersion.current
     setFetchingModels(false)
     setSelected(name)
     setFetchedModels([])
@@ -498,12 +501,14 @@ export function ProvidersPage() {
   }
 
   const handleFetchModels = async (name: string) => {
-    const request = ++fetchSequence.current
+    if (!engine || engine.signal.aborted) return
+    const version = selectionVersion.current
+    const currentSelection = () => !engine.signal.aborted && version === selectionVersion.current
     setFetchingModels(true)
     setFeedback(null)
     try {
-      const result = await fetchProviderModels(name, { refresh: true, apiUrl })
-      if (request !== fetchSequence.current) return
+      const result = await fetchProviderModels(name, { refresh: true, ...engine })
+      if (!currentSelection()) return
       const locked = new Set<string>()
       for (const detail of result.model_details ?? []) {
         if (detail.allowed === false && detail.config_model) locked.add(detail.config_model)
@@ -511,16 +516,35 @@ export function ProvidersPage() {
       setFetchedModels(result.models)
       setFetchedLockedModels(locked)
       setFeedback({ text: t('providersFetchSuccess', lang, { count: result.models.length }), error: false })
-    } catch (error) {
-      if (request === fetchSequence.current) {
-        setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
+      const beforeRefresh = useSettingsStore.getState().runtimeConfig
+      try {
+        const refreshed = await fetchRuntimeConfig(engine.apiUrl, engine.signal)
+        if (!currentSelection()) return
+        const withLevels = (current: RuntimeConfigPayload | null) => {
+          if (!current || current.scope !== refreshed.scope || current.runtime.provider !== refreshed.runtime.provider ||
+              current.runtime.model !== refreshed.runtime.model) return current
+          return { ...current, runtime: { ...current.runtime,
+            reasoning_effort_options: refreshed.runtime.reasoning_effort_options,
+            reasoning_effort_source: refreshed.runtime.reasoning_effort_source,
+          } }
+        }
+        setPayload(current => current === payload ? withLevels(current) : current)
+        if (useSettingsStore.getState().runtimeConfig === beforeRefresh) {
+          const updated = beforeRefresh ? withLevels(beforeRefresh) : refreshed
+          if (updated !== beforeRefresh) setRuntimeConfig(updated)
+        }
+      } catch {
+        if (currentSelection()) setFeedback({ text: t('providersEffortRefreshFailed', lang), error: true })
       }
+    } catch (error) {
+      if (currentSelection()) setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
     } finally {
-      if (request === fetchSequence.current) setFetchingModels(false)
+      if (currentSelection()) setFetchingModels(false)
     }
   }
 
   const handleTest = async (name: string) => {
+    if (!engine || engine.signal.aborted) return
     const draft = drafts[name]
     setTesting(true)
     setFeedback(null)
@@ -531,8 +555,9 @@ export function ProvidersPage() {
           ...(draft?.apiKey.trim() ? { api_key: draft.apiKey.trim() } : {}),
           api_base: draft?.apiBase.trim() || null,
         },
-        apiUrl,
+        engine.apiUrl, engine.signal,
       )
+      if (engine.signal.aborted) return
       setFeedback({
         text: result.ok
           ? t('providersTestSuccess', lang, { count: result.model_count ?? 0 })
@@ -576,6 +601,7 @@ export function ProvidersPage() {
   }
 
   const handleSave = async () => {
+    if (!engine || engine.signal.aborted) return
     if (!payload || !active) return
     const invalid = providerEntries.map(([name]) => [name, nameErrorFor(name)] as const).find(([, error]) => error)
     if (invalid) {
@@ -636,7 +662,10 @@ export function ProvidersPage() {
         if (!Number.isInteger(maxRounds) || maxRounds < 1) {
           throw new Error(t('runtimeMaxRoundsInvalid', lang))
         }
-        runtime.reasoning_effort = runtimeForm.reasoningEffort
+        if (teamEffortOptions && runtimeForm.reasoningEffort !== payload.runtime.reasoning_effort &&
+            (runtimeForm.reasoningEffort === null || teamEffortOptions.includes(runtimeForm.reasoningEffort))) {
+          runtime.reasoning_effort = runtimeForm.reasoningEffort
+        }
         runtime.max_tool_iterations = maxIter
         runtime.auto_max_rounds = maxRounds
         runtime.restrict_to_workspace = runtimeForm.restrictToWorkspace
@@ -648,8 +677,9 @@ export function ProvidersPage() {
           providers: providerUpdates,
           ...(rulesChanged ? { model_params: nextRules } : {}),
         },
-        apiUrl,
+        engine.apiUrl, engine.signal,
       )
+      if (engine.signal.aborted) return
       setRuntimeConfig(result)
       setPayload(result)
       setDrafts(buildDrafts(result))
@@ -727,10 +757,10 @@ export function ProvidersPage() {
         <div className="flex items-center gap-3">
           <button
             onClick={() => void handleSave()}
-            disabled={saving || loading}
+            disabled={!engine || !payload || saving || loading}
             className={cn(
               'px-4 py-2 text-sm rounded-lg bg-[var(--color-accent)] text-white font-medium transition-colors',
-              saving || loading ? 'opacity-60 cursor-not-allowed' : 'hover:bg-[var(--color-accent)]/80',
+              !engine || !payload || saving || loading ? 'opacity-60 cursor-not-allowed' : 'hover:bg-[var(--color-accent)]/80',
             )}
           >
             {saving ? `${t('save', lang)}...` : t('save', lang)}
@@ -858,7 +888,7 @@ export function ProvidersPage() {
               <ModelParamsEditor forms={ruleForms} setForms={setRuleForms} lang={lang} />
             )
           ) : selected === RUNTIME_VIEW ? (
-            <RuntimeSettingsEditor form={runtimeForm} setForm={setRuntimeForm} lang={lang} />
+            <RuntimeSettingsEditor form={runtimeForm} setForm={setRuntimeForm} lang={lang} teamEffortOptions={teamEffortOptions} teamScope={payload?.scope === 'team'} />
           ) : (
           <div className="flex items-start gap-8">
           <div className="w-full max-w-2xl space-y-8">
@@ -1401,8 +1431,12 @@ function RuntimeSettingsEditor({
   form,
   setForm,
   lang,
+  teamEffortOptions,
+  teamScope,
 }: {
   form: RuntimeForm | null
+  teamEffortOptions?: string[]
+  teamScope: boolean
   setForm: React.Dispatch<React.SetStateAction<RuntimeForm | null>>
   lang: Parameters<typeof t>[1]
 }) {
@@ -1418,22 +1452,20 @@ function RuntimeSettingsEditor({
         <p className="text-[11px] text-[var(--color-text-muted)] mt-1 leading-relaxed">{t('runtimeHint', lang)}</p>
       </div>
 
-      <div>
-        <FieldLabel text={t('runtimeReasoning', lang)} />
-        <select
-          value={form.reasoningEffort ?? ''}
-          onChange={(e) => update({ reasoningEffort: e.target.value ? (e.target.value as Exclude<ReasoningEffort, null>) : null })}
-          className={inputClass}
-        >
-          <option value="">{t('runtimeReasoningDisabled', lang)}</option>
-          {REASONING_OPTIONS.map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
-      </div>
-
+      {teamScope && (
+        <label className="block">
+          <FieldLabel text={t('runtimeReasoning', lang)} />
+          <select
+            className={inputClass}
+            value={teamEffortOptions?.includes(form.reasoningEffort ?? '') ? form.reasoningEffort ?? '' : ''}
+            disabled={!teamEffortOptions?.length}
+            onChange={(event) => update({ reasoningEffort: event.target.value || null })}
+          >
+            <option value="">{t('runtimeReasoningDefault', lang)}</option>
+            {teamEffortOptions?.map(level => <option key={level} value={level}>{level}</option>)}
+          </select>
+        </label>
+      )}
       <div>
         <FieldLabel text={t('runtimeMaxIter', lang)} />
         <input

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/services/desktop', () => ({
@@ -97,6 +97,106 @@ describe('SettingsModal remote runtime config', () => {
     })
   })
 
+  it('keeps edits while navigating and applies Save or Cancel across tabs', async () => {
+    useSettingsStore.setState({ sendShortcut: 'enter' })
+    vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+    render(<SettingsModal />)
+    const tab = (name: string) => screen.getByRole('tab', { name })
+    fireEvent.keyDown(tab('Connection'), { key: 'ArrowRight' })
+    expect(tab('General')).toHaveFocus()
+    fireEvent.click(screen.getByRole('button', { name: 'Shift+Enter to send' }))
+    fireEvent.click(tab('Support'))
+    expect(screen.getByRole('button', { name: 'Open feedback form' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Shift+Enter to send' })).toBeNull()
+    expect(useSettingsStore.getState().sendShortcut).toBe('enter')
+    fireEvent.click(tab('General'))
+    expect(screen.getByRole('button', { name: 'Shift+Enter to send' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    act(() => useSettingsStore.getState().openSettings())
+    expect(tab('Connection')).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(tab('General'))
+    expect(screen.getByRole('button', { name: 'Enter to send' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Shift+Enter to send' }))
+    fireEvent.click(tab('Support'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(useSettingsStore.getState().sendShortcut).toBe('shift_enter')
+    expect(useSettingsStore.getState().settingsOpen).toBe(false)
+    expect(probeEngineCompatibility).not.toHaveBeenCalled()
+  })
+
+  it('preserves Vault input and an in-flight write while other tabs are open', async () => {
+    vi.mocked(fetchRuntimeConfig).mockResolvedValue(runtimePayload('/old/workspace'))
+    const vault = { paths: [], roots: [], allowed_roots: [], platform: 'linux' }
+    let completeWrite!: (response: Response) => void
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/vault')) {
+        if (init?.method === 'PUT') return new Promise<Response>((resolve) => { completeWrite = resolve })
+        return Response.json(vault)
+      }
+      return Response.json({})
+    })
+    try {
+      openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+      render(<SettingsModal />)
+      const go = (name: string) => fireEvent.click(screen.getByRole('tab', { name }))
+      expect(fetchMock).not.toHaveBeenCalled()
+      go('Vault')
+      const path = await screen.findByRole('textbox', { name: /Absolute folder path/ })
+      fireEvent.change(path, { target: { value: '/example/notes' } })
+      go('Support')
+      go('Vault')
+      expect(path).toHaveValue('/example/notes')
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+      go('General')
+      await act(async () => completeWrite(Response.json({
+        ...vault, paths: ['/example/notes'],
+        roots: [{ path: '/example/notes', source: '/example/notes', warnings: [] }],
+      })))
+      go('Vault')
+      expect(screen.getByText('/example/notes')).toBeVisible()
+      expect(path).toHaveValue('')
+      expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1)
+    } finally {
+      fetchMock.mockRestore()
+    }
+  })
+
+  it('loads App Updates once when its desktop tab is first visited', async () => {
+    const before = window.electronAPI
+    const getAppVersion = vi.fn().mockResolvedValue('1.2.3')
+    vi.stubGlobal('electronAPI', { getAppVersion })
+    try {
+      vi.mocked(fetchRuntimeConfig).mockResolvedValue(runtimePayload('/old/workspace'))
+      openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+      render(<SettingsModal />)
+      expect(getAppVersion).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('tab', { name: 'App Updates' }))
+      expect(await screen.findByText('1.2.3')).toBeVisible()
+      fireEvent.click(screen.getByRole('tab', { name: 'Support' }))
+      expect(screen.getByText('1.2.3')).not.toBeVisible()
+      fireEvent.click(screen.getByRole('tab', { name: 'App Updates' }))
+      expect(getAppVersion).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.stubGlobal('electronAPI', before)
+    }
+  })
+
+  it('returns to Connection for invalid drafts saved from another tab', async () => {
+    vi.mocked(fetchRuntimeConfig).mockResolvedValue(runtimePayload('/old/workspace'))
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+    render(<SettingsModal />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    fireEvent.change(screen.getByDisplayValue('https://old.example/api'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    fireEvent.click(screen.getByRole('button', { name: '中文' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(screen.getByRole('tab', { name: '连接' })).toHaveAttribute('aria-selected', 'true'))
+    expect(useSettingsStore.getState().language).toBe('en')
+    expect(useSettingsStore.getState().settingsOpen).toBe(true)
+  })
+
   it('does not restart a stopped local engine when opening or saving settings', async () => {
     vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
     useSettingsStore.setState({ deploymentMode: 'localBundle', localEnginePhase: 'idle', settingsOpen: true })
@@ -159,15 +259,15 @@ describe('SettingsModal remote runtime config', () => {
     // parameters are shown.
     expect(screen.getByRole('tab', { name: /Direct URL/ })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'Local' })).toHaveAttribute('aria-selected', 'false')
-    expect(screen.getByRole('tabpanel')).toHaveTextContent('API URL')
+    expect(screen.getByRole('tabpanel', { name: /Direct URL/ })).toHaveTextContent('API URL')
     expect(screen.queryByText('Repair service')).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Local' }))
     expect(screen.getByRole('tab', { name: 'Local' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('tabpanel')).toHaveTextContent('Phase:')
-    expect(screen.getByRole('tabpanel')).not.toHaveTextContent('API URL')
+    expect(screen.getByRole('tabpanel', { name: 'Local' })).toHaveTextContent('Phase:')
+    expect(screen.getByRole('tabpanel', { name: 'Local' })).not.toHaveTextContent('API URL')
     // Without the desktop bridges (browser build) only Local and Direct URL are
     // offered; the legacy engine maintenance buttons are gone.
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+    expect(within(screen.getByRole('tablist', { name: 'Deployment mode' })).getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
       'Local', 'Direct URL(deprecated)',
     ])
     for (const legacy of ['Repair service', 'Run doctor', 'Upgrade local engine', 'Refresh config']) {
@@ -359,13 +459,14 @@ describe('SettingsModal remote runtime config', () => {
       useAccountStore.getState().reset()
     })
 
-    it('shows the Account section before Connection once the engine answered', async () => {
+    it('shows the Account tab and panel once the engine answered', async () => {
       vi.mocked(fetchRuntimeConfig).mockResolvedValue(runtimePayload('/w'))
       useSettingsStore.setState({ deploymentMode: 'localBundle', settingsOpen: true })
       useAccountStore.setState({ phase: 'signedOut', refresh: vi.fn(async () => {}) })
       render(<SettingsModal />)
-      const legends = screen.getAllByRole('group').map((group) => group.querySelector('legend')?.textContent)
-      expect(legends.slice(0, 2)).toEqual(['Account', 'Connection'])
+      const accountTab = screen.getByRole('tab', { name: 'Account' })
+      expect(accountTab).toBeInTheDocument()
+      fireEvent.click(accountTab)
       expect(screen.getByRole('button', { name: 'Sign in with Mira (free credits)' })).toBeInTheDocument()
       await waitFor(() => expect(fetchRuntimeConfig).toHaveBeenCalled())
     })

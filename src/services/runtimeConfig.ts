@@ -1,7 +1,8 @@
 import { useSettingsStore } from '@/stores/settingsStore'
 
 export type RuntimeProviderName = string
-export type ReasoningEffort = 'low' | 'medium' | 'high' | 'adaptive' | null
+// Model catalogues can introduce effort values without an Engine or UI release.
+export type ReasoningEffort = string | null
 export type RuntimeSetupCode = 'missing_runtime' | 'unknown_provider' | 'missing_api_base' | 'missing_api_key'
 
 export interface RuntimeProviderSettings {
@@ -93,6 +94,15 @@ export interface ProviderTestResult {
   model_count?: number
 }
 
+export interface DataTerms {
+  provider: string
+  training: 'no' | 'yes' | 'depends' | 'unknown' | 'local'
+  retention_days: number | null
+  note: string
+  source: string
+  origin: 'builtin' | 'config' | 'local' | 'unknown'
+}
+
 export interface RuntimeConfigPayload {
   projects_root: string
   config_path: string
@@ -108,7 +118,11 @@ export interface RuntimeConfigPayload {
     workspace_resolved?: string
     provider: string
     model: string
+    /** What the primary model's provider does with what Mira sends (older engines omit it). */
+    data_terms?: DataTerms | null
     reasoning_effort: ReasoningEffort
+    reasoning_effort_options?: string[]
+    reasoning_effort_source?: 'provider' | 'model' | 'unknown'
     temperature: number | null
     max_tool_iterations: number
     auto_max_rounds: number
@@ -149,11 +163,12 @@ async function readRuntimeConfigError(resp: Response, fallback: string): Promise
   return errorMessage || fallback
 }
 
-async function postRuntimeConfig(body: unknown, apiUrl?: string): Promise<RuntimeConfigPayload> {
+async function postRuntimeConfig(body: unknown, apiUrl?: string, signal?: AbortSignal): Promise<RuntimeConfigPayload> {
   const resp = await fetch(`${resolveApiUrl(apiUrl)}/config`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   })
   if (!resp.ok) {
     throw new Error(await readRuntimeConfigError(resp, 'Failed to save runtime config'))
@@ -161,8 +176,8 @@ async function postRuntimeConfig(body: unknown, apiUrl?: string): Promise<Runtim
   return await resp.json() as RuntimeConfigPayload
 }
 
-export async function fetchRuntimeConfig(apiUrl?: string): Promise<RuntimeConfigPayload> {
-  const resp = await fetch(`${resolveApiUrl(apiUrl)}/config`)
+export async function fetchRuntimeConfig(apiUrl?: string, signal?: AbortSignal): Promise<RuntimeConfigPayload> {
+  const resp = await fetch(`${resolveApiUrl(apiUrl)}/config`, { signal })
   if (!resp.ok) {
     throw new Error(await resp.text() || 'Failed to fetch runtime config')
   }
@@ -202,8 +217,8 @@ export async function saveProvidersConfig(payload: {
   } & RuntimeRoleBindings>
   providers?: Partial<Record<string, ProviderUpdate>>
   model_params?: ModelParamRule[]
-}, apiUrl?: string): Promise<RuntimeConfigPayload> {
-  return postRuntimeConfig(payload, apiUrl)
+}, apiUrl?: string, signal?: AbortSignal): Promise<RuntimeConfigPayload> {
+  return postRuntimeConfig(payload, apiUrl, signal)
 }
 
 // Persist the full set of model-parameter rules (replace semantics). The
@@ -217,11 +232,11 @@ export async function saveModelParams(
 
 export async function fetchProviderModels(
   provider: string,
-  options?: { refresh?: boolean; apiUrl?: string },
+  options?: { refresh?: boolean; apiUrl?: string; signal?: AbortSignal },
 ): Promise<ProviderModelsResult> {
   const base = resolveApiUrl(options?.apiUrl)
   const query = options?.refresh ? '?refresh=1' : ''
-  const resp = await fetch(`${base}/providers/${encodeURIComponent(provider)}/models${query}`)
+  const resp = await fetch(`${base}/providers/${encodeURIComponent(provider)}/models${query}`, { signal: options?.signal })
   if (!resp.ok) {
     throw new Error(await readRuntimeConfigError(resp, 'Failed to fetch provider models'))
   }
@@ -239,11 +254,13 @@ export async function testProvider(
   provider: string,
   credentials?: { api_key?: string; api_base?: string | null },
   apiUrl?: string,
+  signal?: AbortSignal,
 ): Promise<ProviderTestResult> {
   const resp = await fetch(`${resolveApiUrl(apiUrl)}/providers/${encodeURIComponent(provider)}/test`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(credentials ?? {}),
+    signal,
   })
   if (!resp.ok) {
     throw new Error(await readRuntimeConfigError(resp, 'Failed to test provider'))

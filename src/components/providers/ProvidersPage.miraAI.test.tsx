@@ -21,6 +21,7 @@ import { fetchProviderModels, fetchRuntimeConfig, saveProvidersConfig, type Runt
 import { refreshEngineStatus } from '@/services/engine'
 import { t } from '@/i18n'
 import { useAccountStore } from '@/stores/accountStore'
+import { useTeamServerStore } from '@/stores/teamServerStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUiStore } from '@/stores/uiStore'
 import { MockMiraAccountEngine, mockRuntimePayload } from '@/test/mockMiraAccountEngine'
@@ -81,6 +82,7 @@ describe('ProvidersPage: Mira AI', () => {
   afterEach(async () => {
     await useAccountStore.getState().cancelLogin()
     useAccountStore.getState().reset()
+    useTeamServerStore.setState({ phase: 'signedOut', origin: null, user: null })
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -196,7 +198,18 @@ describe('ProvidersPage: Mira AI', () => {
   })
 
   it('is not offered in Team server mode', async () => {
-    useSettingsStore.setState({ deploymentMode: 'teamServer' })
+    const origin = 'https://team.example'
+    useTeamServerStore.setState({
+      phase: 'signedIn',
+      origin,
+      user: { name: 'ada', displayName: 'Ada', roles: ['user'] },
+    })
+    useSettingsStore.setState({
+      deploymentMode: 'teamServer',
+      serverUrl: origin,
+      apiUrl: `${origin}/api`,
+      wsUrl: 'wss://team.example/ws',
+    })
     await openPage()
     expect(screen.queryByText('Mira AI')).not.toBeInTheDocument()
   })

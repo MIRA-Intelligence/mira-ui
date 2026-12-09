@@ -1,7 +1,11 @@
-import { act, render, screen, fireEvent } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentPanel } from './AgentPanel'
+import type { RuntimeConfigPayload } from '@/services/runtimeConfig'
+import * as runtimeConfig from '@/services/runtimeConfig'
+import { IDLE_REMOTE_SSH_STATUS, tunnelEndpoints } from '@/services/remoteSsh'
+import { useRemoteSshStore } from '@/stores/remoteSshStore'
 import { wsClient } from '@/services/websocket'
 import { useAgentStore } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
@@ -52,6 +56,99 @@ describe('AgentPanel keyboard behavior', () => {
         ],
       },
     })
+  })
+
+  it('shows the current route’s effort levels and uses model default for an incompatible preference', () => {
+    const setLevels = (options: RuntimeConfigPayload['runtime']['reasoning_effort_options']) =>
+      act(() => useSettingsStore.setState({
+        runtimeConfig: {
+          runtime: { reasoning_effort: 'xhigh', reasoning_effort_options: options },
+        } as RuntimeConfigPayload,
+      }))
+    setLevels(['low', 'medium', 'high', 'xhigh'])
+    render(<AgentPanel />)
+    const picker = screen.getByRole('combobox', { name: 'Reasoning effort' })
+    expect(picker).toHaveValue('xhigh')
+    expect(screen.queryByRole('option', { name: 'adaptive' })).toBeNull()
+    setLevels(['low', 'high', 'max'])
+    expect(picker).toHaveValue('')
+    expect(screen.getByRole('option', { name: 'max' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'xhigh' })).toBeNull()
+    setLevels([])
+    expect(picker).toBeDisabled()
+    expect(screen.getByRole('option', { name: 'Model default' })).toBeInTheDocument()
+    setLevels(undefined)
+    expect(picker).toBeDisabled()
+    expect(picker).toHaveValue('xhigh')
+  })
+
+  it('saves a provider-reported level to the active engine and clears it on Model default', async () => {
+    const config = {
+      runtime: { reasoning_effort: null, reasoning_effort_options: ['low', 'ultra'], reasoning_effort_source: 'provider' },
+    } as RuntimeConfigPayload
+    useSettingsStore.setState({ runtimeConfig: config })
+    const save = vi.spyOn(runtimeConfig, 'saveProvidersConfig').mockImplementation(async ({ runtime }) => ({
+      ...config,
+      runtime: { ...config.runtime, reasoning_effort: runtime?.reasoning_effort ?? null },
+    }))
+    render(<AgentPanel />)
+    const picker = screen.getByRole('combobox', { name: 'Reasoning effort' })
+    const apiUrl = useSettingsStore.getState().apiUrl
+    const control = picker.closest('label')
+    expect(control).toHaveAttribute('title', 'Reasoning effort · Model default · Levels reported by the provider for this model.')
+    expect(control?.querySelector('span[aria-hidden="true"]')).toBeNull()
+    fireEvent.change(picker, { target: { value: 'ultra' } })
+    await waitFor(() => expect(picker).toHaveValue('ultra'))
+    expect(control?.querySelector('span[aria-hidden="true"]')).toHaveTextContent('ultra')
+    expect(save).toHaveBeenNthCalledWith(1, { runtime: { reasoning_effort: 'ultra' } }, apiUrl, expect.any(AbortSignal))
+    fireEvent.change(picker, { target: { value: '' } })
+    await waitFor(() => expect(picker).toHaveValue(''))
+    expect(control?.querySelector('span[aria-hidden="true"]')).toBeNull()
+    expect(save).toHaveBeenNthCalledWith(2, { runtime: { reasoning_effort: null } }, apiUrl, expect.any(AbortSignal))
+    expect(useSettingsStore.getState().runtimeConfig?.runtime.reasoning_effort).toBeNull()
+  })
+
+  it('keeps team-wide effort read-only in the composer', () => {
+    useSettingsStore.setState({ runtimeConfig: {
+      scope: 'team',
+      runtime: { reasoning_effort: 'high', reasoning_effort_options: ['low', 'high'] },
+    } as RuntimeConfigPayload })
+    const save = vi.spyOn(runtimeConfig, 'saveProvidersConfig')
+    render(<AgentPanel />)
+    const picker = screen.getByRole('combobox', { name: 'Reasoning effort' })
+    expect(picker).toBeDisabled()
+    expect(picker.closest('label')?.title).toContain('Change the team default in Providers')
+    fireEvent.change(picker, { target: { value: 'low' } })
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('ignores an old effort save after another SSH engine takes the same local port', async () => {
+    const port = 40123
+    const { apiUrl } = tunnelEndpoints(port)
+    const config = { runtime: { model: 'same-model', provider: 'custom', reasoning_effort: null,
+      reasoning_effort_options: ['low', 'high'] } } as RuntimeConfigPayload
+    const remote = useRemoteSshStore.getState()
+    const first = { ...IDLE_REMOTE_SSH_STATUS, phase: 'connected' as const, host: 'first', localPort: port }
+    remote.setStatus(first)
+    useSettingsStore.setState({ deploymentMode: 'remoteSsh', apiUrl, sshHost: 'first', sshManuallyDisconnected: false, runtimeConfig: config })
+    let resolveSave!: (result: RuntimeConfigPayload) => void
+    const save = vi.spyOn(runtimeConfig, 'saveProvidersConfig').mockImplementation(
+      () => new Promise(resolve => { resolveSave = resolve }),
+    )
+    render(<AgentPanel />)
+    const picker = screen.getByRole('combobox', { name: 'Reasoning effort' })
+    fireEvent.change(picker, { target: { value: 'high' } })
+    const signal = save.mock.calls[0][2]!
+    expect(signal.aborted).toBe(false)
+    act(() => {
+      useSettingsStore.setState({ sshHost: 'second', runtimeConfig: config })
+      remote.setStatus({ ...first, host: 'second' })
+    })
+    expect(signal.aborted).toBe(true)
+    expect(picker).toBeEnabled()
+    await act(async () => resolveSave({ ...config, runtime: { ...config.runtime, reasoning_effort: 'high' } }))
+    expect(picker).toHaveValue('')
+    act(() => remote.setStatus(IDLE_REMOTE_SSH_STATUS))
   })
 
   it('explains a turn that hit the tool-call limit and offers to continue', () => {
@@ -148,6 +245,16 @@ describe('AgentPanel keyboard behavior', () => {
     expect(screen.getByRole('button', { name: 'Drag upward to expand the input' })).toHaveClass('cursor-ns-resize')
   })
 
+  it('fits wrapped text up to the height limit and shrinks when the message is shortened', () => {
+    render(<AgentPanel />)
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement
+    vi.spyOn(textarea, 'scrollHeight', 'get').mockImplementation(() => textarea.value.length > 20 ? 300 : 40)
+    fireEvent.change(textarea, { target: { value: 'one long line that wraps across the composer' } })
+    expect(textarea.style.height).toBe('240px')
+    fireEvent.change(textarea, { target: { value: 'short' } })
+    expect(textarea.style.height).toBe('40px')
+  })
+
   it('fills the Quick Chat composer from a home prompt without sending it', () => {
     const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
     useProjectStore.setState({ appMode: 'normal' })
@@ -157,6 +264,77 @@ describe('AgentPanel keyboard behavior', () => {
     expect(screen.getByRole('textbox')).toHaveValue('Help outline a research question')
     expect(useUiStore.getState().agentDraftPrompt).toBeNull()
     expect(sendSpy.mock.calls.filter(([payload]) => payload.type === 'message')).toHaveLength(0)
+  })
+
+  it('renders interaction cards inside the scrollable message stream', () => {
+    useAgentStore.getState().addUserInteraction('PRJ-0001', {
+      interaction_id: 'int-inline',
+      kind: 'question',
+      locale: 'en',
+      questions: [{
+        id: 'task',
+        question: 'Which task?',
+        kind: 'single',
+        options: [{ label: 'MR total', value: 'total_mr' }],
+        allow_custom: true,
+        required: true,
+      }],
+    })
+
+    render(<AgentPanel />)
+
+    const stream = screen.getByTestId('agent-message-stream')
+    expect(within(stream).getByText('Your input is needed')).toBeInTheDocument()
+    expect(within(stream).getByRole('button', { name: /MR total/ })).toBeInTheDocument()
+  })
+
+  it('keeps preceding conversation visible when a tall interaction card appears', () => {
+    const rect = (top: number): DOMRect => ({
+      top,
+      bottom: top + 100,
+      left: 0,
+      right: 400,
+      width: 400,
+      height: 100,
+      x: 0,
+      y: top,
+      toJSON: () => ({}),
+    } as DOMRect)
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const testId = this.getAttribute('data-testid')
+      if (testId === 'agent-message-stream') return rect(100)
+      if (testId === 'interaction-anchor') return rect(900)
+      return rect(0)
+    })
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback: FrameRequestCallback) => {
+      callback(0)
+      return 1
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+
+    render(<AgentPanel />)
+    const stream = screen.getByTestId('agent-message-stream')
+    Object.defineProperty(stream, 'scrollHeight', { configurable: true, value: 3000 })
+    Object.defineProperty(stream, 'clientHeight', { configurable: true, value: 500 })
+    stream.scrollTop = 800
+
+    act(() => {
+      useAgentStore.getState().addUserInteraction('PRJ-0001', {
+        interaction_id: 'int-anchor',
+        kind: 'question',
+        locale: 'en',
+        questions: [{
+          id: 'task',
+          question: 'Which task?',
+          kind: 'single',
+          options: [{ label: 'MR total', value: 'total_mr' }],
+          required: true,
+        }],
+      })
+    })
+
+    expect(screen.getByTestId('interaction-anchor')).toBeInTheDocument()
+    expect(stream.scrollTop).toBe(1450)
   })
 
   it('supports the legacy Shift+Enter send shortcut', () => {

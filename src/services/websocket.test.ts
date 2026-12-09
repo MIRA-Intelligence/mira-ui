@@ -52,7 +52,7 @@ describe('wsClient', () => {
     wsClient.connect()
 
     const socket = MockWebSocket.instances.at(-1)
-    expect(socket?.url).toBe('ws://127.0.0.1:18790/ws?turn_events=1')
+    expect(socket?.url).toBe('ws://127.0.0.1:18790/ws?turn_events=1&interactions=1')
     socket?.emitOpen()
 
     const statuses: boolean[] = []

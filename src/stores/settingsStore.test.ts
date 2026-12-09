@@ -194,6 +194,19 @@ describe('settingsStore', () => {
     expect(state.workspacePath).toBe('/remote/workspace')
   })
 
+  it('updates wsUrl on an existing remoteManual profile when apiUrl is unchanged', () => {
+    const store = useSettingsStore.getState()
+    store.setDeploymentMode('remoteManual')
+    store.setConnectionEndpoints('http://127.0.0.1:18890/api', 'ws://127.0.0.1: 18890/ws')
+    store.setRuntimeConfig(runtimePayload('/demo/workspace', '/demo/config.json'))
+
+    store.setConnectionEndpoints('http://127.0.0.1:18890/api', 'ws://127.0.0.1:18890/ws')
+    const state = useSettingsStore.getState()
+    expect(state.wsUrl).toBe('ws://127.0.0.1:18890/ws')
+    expect(state.engineProfiles[state.activeEngineKey]?.wsUrl).toBe('ws://127.0.0.1:18890/ws')
+    expect(state.workspacePath).toBe('/demo/workspace')
+  })
+
   it('stores remote engine tokens per origin and clears an auth rejection', () => {
     const store = useSettingsStore.getState()
     store.setEngineAuthRejected(true)

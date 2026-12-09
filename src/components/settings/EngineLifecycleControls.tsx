@@ -108,7 +108,7 @@ export function EngineLifecycleControls({ busy, onBusyChange }: { busy: boolean;
         <p>{zh ? '已安装' : 'Installed'}: {value(status?.installed)} · {zh ? '运行中' : 'Running'}: {value(status?.running)} · {zh ? '健康' : 'Healthy'}: {value(status?.healthy)}</p>
         {status?.pid && <p>PID: {status.pid}</p>}
         {status?.config_path && <p className="break-all">{zh ? '配置' : 'Config'}: {status.config_path}</p>}
-        {status?.endpoint_gateway && <p className="text-amber-300 break-all">{zh ? '端口仍有 gateway 响应' : 'Gateway responding on endpoint'}: {status.endpoint_gateway.endpoint} · {status.endpoint_gateway.config_path}</p>}
+        {status?.endpoint_gateway && <p className="text-[var(--color-notice-text)] break-all">{zh ? '端口仍有 gateway 响应' : 'Gateway responding on endpoint'}: {status.endpoint_gateway.endpoint} · {status.endpoint_gateway.config_path}</p>}
       </div>}
       <div className="flex flex-wrap gap-2">
         {(['start', 'stop', 'restart', 'status'] as const).map((action) => <button key={action}
@@ -120,10 +120,10 @@ export function EngineLifecycleControls({ busy, onBusyChange }: { busy: boolean;
       </div>
       {confirm && <div role="alertdialog" aria-label={zh ? '确认引擎操作' : 'Confirm engine action'} className="rounded-md border border-amber-500/40 p-3 text-xs space-y-2">
         <p>{zh ? '这将断开连接并可能中断正在进行的调研或实验，任务不保证自动恢复。确认继续？' : 'This will disconnect the UI and may interrupt research or experiments. Tasks may not resume automatically. Continue?'}</p>
-        <button disabled={busy} className="mr-4 text-amber-300" onClick={() => void run(confirm)}>{zh ? '确认' : 'Confirm'}</button>
+        <button disabled={busy} className="mr-4 text-[var(--color-notice-text)]" onClick={() => void run(confirm)}>{zh ? '确认' : 'Confirm'}</button>
         <button disabled={busy} onClick={() => setConfirm(null)}>{zh ? '取消' : 'Cancel'}</button>
       </div>}
-      {message && <p role={error ? 'alert' : 'status'} className={`text-xs whitespace-pre-wrap break-words ${error ? 'text-red-300' : 'text-[var(--color-text-muted)]'}`}>{message}</p>}
+      {message && <p role={error ? 'alert' : 'status'} className={`text-xs whitespace-pre-wrap break-words ${error ? 'text-[var(--color-error-text)]' : 'text-[var(--color-text-muted)]'}`}>{message}</p>}
     </div>
   )
 }

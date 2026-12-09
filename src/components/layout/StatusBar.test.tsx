@@ -344,12 +344,12 @@ describe('StatusBar', () => {
   })
 
   it('explains a rejected engine token and links to settings in remote mode', () => {
-    useSettingsStore.setState({ deploymentMode: 'remoteManual', engineAuthRejected: true, settingsOpen: false })
+    useSettingsStore.setState({ deploymentMode: 'remoteManual', engineAuthRejected: true, settingsOpen: false, settingsTab: 'vault' })
     render(<StatusBar />)
 
     expect(screen.getByText(/token is missing or invalid/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Open settings' }))
-    expect(useSettingsStore.getState().settingsOpen).toBe(true)
+    expect(useSettingsStore.getState()).toMatchObject({ settingsOpen: true, settingsTab: 'connection' })
   })
 
   describe('Team server', () => {
