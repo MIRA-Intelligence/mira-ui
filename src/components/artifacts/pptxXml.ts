@@ -70,8 +70,27 @@ function resolveRelTarget(relsPath: string, target: string): string {
 }
 
 function relationshipTarget(relsXml: string, typeSuffix: string): string | null {
-  const match = new RegExp(`<Relationship[^>]*Type="[^"]*${typeSuffix}"[^>]*Target="([^"]+)"`).exec(relsXml)
-  return match ? match[1] : null
+  const doc = parseXml(relsXml)
+  if (doc) {
+    for (const rel of Array.from(doc.getElementsByTagName('Relationship'))) {
+      const type = rel.getAttribute('Type') || ''
+      if (type.endsWith(typeSuffix)) {
+        const target = rel.getAttribute('Target')
+        if (target) return target
+      }
+    }
+  }
+  const tagRegex = /<Relationship\b([^>]*)\/?>/g
+  let tagMatch: RegExpExecArray | null
+  while ((tagMatch = tagRegex.exec(relsXml)) !== null) {
+    const attrs = tagMatch[1]
+    const typeMatch = /\bType="([^"]+)"/.exec(attrs)
+    const targetMatch = /\bTarget="([^"]+)"/.exec(attrs)
+    if (typeMatch && targetMatch && typeMatch[1].endsWith(typeSuffix)) {
+      return targetMatch[1]
+    }
+  }
+  return null
 }
 
 function relsPathFor(xmlPath: string): string {
@@ -80,24 +99,16 @@ function relsPathFor(xmlPath: string): string {
 }
 
 /**
- * Loads a pptx, hands every slide/layout/master document (with its inheritance
- * ancestors) to `transform`, and repacks only the parts it changed. Returns the
- * original buffer when nothing changed or when the input is not a readable zip,
- * so callers can chain patches without copying bytes needlessly.
+ * Applies one or more slide/layout/master document transforms to an already
+ * loaded JSZip instance without repacking between passes. Returns true if any
+ * XML file in the zip was modified.
  */
-export async function mapSlidePackage(
-  buffer: ArrayBuffer,
-  transform: (target: SlideDocument) => number,
-): Promise<ArrayBuffer> {
-  let zip: JSZip
-  try {
-    zip = await JSZip.loadAsync(buffer)
-  } catch {
-    return buffer
-  }
-
+export async function mapSlideZip(
+  zip: JSZip,
+  transforms: ((target: SlideDocument) => number)[],
+): Promise<boolean> {
   const targets = Object.keys(zip.files).filter((path) => SLIDE_XML.test(path) && !zip.files[path].dir)
-  if (targets.length === 0) return buffer
+  if (targets.length === 0) return false
 
   const docs = new Map<string, Document | null>()
   const rawTexts = new Map<string, string>()
@@ -143,13 +154,38 @@ export async function mapSlidePackage(
   for (const path of targets) {
     const doc = await readDoc(path)
     if (!doc) continue
-    if (transform({ path, doc, ancestors: await ancestorsOf(path) }) === 0) continue
+    const ancestors = await ancestorsOf(path)
+    let docPatched = 0
+    for (const transform of transforms) {
+      docPatched += transform({ path, doc, ancestors })
+    }
+    if (docPatched === 0) continue
     const declaration = XML_DECL.exec(rawTexts.get(path) ?? '')
     const serialized = new XMLSerializer().serializeToString(doc)
     zip.file(path, declaration ? `${declaration[0]}${serialized}` : serialized)
     changed = true
   }
 
+  return changed
+}
+
+/**
+ * Loads a pptx, hands every slide/layout/master document (with its inheritance
+ * ancestors) to `transform`, and repacks only the parts it changed. Returns the
+ * original buffer when nothing changed or when the input is not a readable zip,
+ * so callers can chain patches without copying bytes needlessly.
+ */
+export async function mapSlidePackage(
+  buffer: ArrayBuffer,
+  transform: (target: SlideDocument) => number,
+): Promise<ArrayBuffer> {
+  let zip: JSZip
+  try {
+    zip = await JSZip.loadAsync(buffer)
+  } catch {
+    return buffer
+  }
+  const changed = await mapSlideZip(zip, [transform])
   if (!changed) return buffer
   return zip.generateAsync({ type: 'arraybuffer' })
 }

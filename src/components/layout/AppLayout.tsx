@@ -146,6 +146,7 @@ export function AppLayout() {
   const setSidebarWidth = useUiStore((s) => s.setSidebarWidth)
   const agentPanelWidth = useUiStore((s) => s.agentPanelWidth)
   const setAgentPanelWidth = useUiStore((s) => s.setAgentPanelWidth)
+  const persistPanelWidths = useUiStore((s) => s.persistPanelWidths)
   const setSidebarCollapsed = useUiStore((s) => s.setSidebarCollapsed)
   const setAgentPanelCollapsed = useUiStore((s) => s.setAgentPanelCollapsed)
   const chatCenterCollapsed = useUiStore((s) => s.chatCenterCollapsed)
@@ -202,8 +203,11 @@ export function AppLayout() {
             setSidebarCollapsed(false)
             setResizing(true)
           }}
-          onEnd={() => setResizing(false)}
-          onMove={(clientX) => setSidebarWidth(clientX)}
+          onEnd={() => {
+            setResizing(false)
+            persistPanelWidths()
+          }}
+          onMove={(clientX) => setSidebarWidth(clientX, false)}
           className="border-r border-[var(--color-border)]"
           ariaLabel={t('toggleSidebar', lang)}
         >
@@ -240,8 +244,11 @@ export function AppLayout() {
               setChatCenterCollapsed(false)
               setResizing(true)
             }}
-            onEnd={() => setResizing(false)}
-            onMove={(clientX) => setAgentPanelWidth(window.innerWidth - clientX)}
+            onEnd={() => {
+              setResizing(false)
+              persistPanelWidths()
+            }}
+            onMove={(clientX) => setAgentPanelWidth(window.innerWidth - clientX, false)}
             className="border-l border-[var(--color-border)]"
             ariaLabel={t('toggleChatCenter', lang)}
           >
@@ -258,8 +265,11 @@ export function AppLayout() {
                   setAgentPanelCollapsed(false)
                   setResizing(true)
                 }}
-                onEnd={() => setResizing(false)}
-                onMove={(clientX) => setAgentPanelWidth(window.innerWidth - clientX)}
+                onEnd={() => {
+                  setResizing(false)
+                  persistPanelWidths()
+                }}
+                onMove={(clientX) => setAgentPanelWidth(window.innerWidth - clientX, false)}
                 className="border-l border-[var(--color-border)]"
                 ariaLabel={t('toggleAgentPanel', lang)}
               >

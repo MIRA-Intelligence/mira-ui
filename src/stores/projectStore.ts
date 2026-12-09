@@ -553,6 +553,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   deleteTask: async (id, deleteFiles = false) => {
     await deleteProject(id, { deleteFiles })
     await clearAgentLogs(id)
+    _lastApplied.delete(id)
     useWorkflowStore.getState().removeProject(id)
     const { tasks, selectedTaskId } = get()
     const filtered = tasks.filter((t) => t.id !== id)
@@ -584,6 +585,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   resetWorkspaceState: () => {
+    _lastApplied.clear()
     useWorkflowStore.getState().clear()
     set({
       tasks: [],
@@ -771,10 +773,19 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     })
 
     const tasksToRefresh = options?.refreshAll ? merged : newTasks
-    await Promise.all(tasksToRefresh.map(async (task) => {
-      await get().refreshPlan(task.id)
-    }))
+    const concurrency = 4
+    let cursor = 0
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, tasksToRefresh.length) }, async () => {
+        while (cursor < tasksToRefresh.length) {
+          const task = tasksToRefresh[cursor]
+          cursor += 1
+          await get().refreshPlan(task.id)
+        }
+      }),
+    )
     await Promise.all(removedTaskIds.map(async (projectId) => {
+      _lastApplied.delete(projectId)
       await clearAgentLogs(projectId)
     }))
   },

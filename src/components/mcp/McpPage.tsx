@@ -1,6 +1,7 @@
 import { ServerEditorDialog, draftFromEntry, draftPayload } from './ServerEditorDialog'
 import { McpToolRunner } from './McpToolRunner'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { useUiStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useMcpStore } from '@/stores/mcpStore'
@@ -111,7 +112,17 @@ export function McpPage() {
   const close = useUiStore((s) => s.closeMcp)
   const lang = useSettingsStore((s) => s.language)
   const apiUrl = useSettingsStore((s) => s.apiUrl)
-  const { servers, catalog, locked, loaded, error, clearError, load } = useMcpStore()
+  const { servers, catalog, locked, loaded, error, clearError, load } = useMcpStore(
+    useShallow((s) => ({
+      servers: s.servers,
+      catalog: s.catalog,
+      locked: s.locked,
+      loaded: s.loaded,
+      error: s.error,
+      clearError: s.clearError,
+      load: s.load,
+    })),
+  )
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Selection | null>(null)

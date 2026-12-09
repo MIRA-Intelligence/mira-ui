@@ -1,20 +1,31 @@
 import { useProjectStore } from '@/stores/projectStore'
 import { useShallow } from 'zustand/react/shallow'
 import { useChatStore } from '@/stores/chatStore'
-import { useSettingsStore } from '@/stores/settingsStore'
+import { useSettingsStore, type Language } from '@/stores/settingsStore'
 import { useTimer } from '@/hooks/useTimer'
 import { t } from '@/i18n'
 import { FeedbackButton } from '@/components/feedback/FeedbackButton'
 import { AccountMenu } from '@/components/account/AccountMenu'
 import type { CSSProperties } from 'react'
 
+function UptimeClock({ lang }: { lang: Language }) {
+  const engineStartedAt = useSettingsStore((s) => s.engineStartedAt)
+  const { formatted } = useTimer(engineStartedAt)
+  return (
+    <div
+      className="font-mono text-xl tracking-wider text-[var(--color-text-secondary)] tabular-nums"
+      title={t('engineUptimeTooltip', lang)}
+    >
+      T+ {formatted}
+    </div>
+  )
+}
+
 export function TopBar() {
   const { appMode, tasks, selectedTaskId } = useProjectStore(useShallow((s) => ({ appMode: s.appMode, tasks: s.tasks, selectedTaskId: s.selectedTaskId })))
   const activeChatId = useChatStore((s) => s.activeChatId)
   const chats = useChatStore((s) => s.chats)
   const lang = useSettingsStore((s) => s.language)
-  const engineStartedAt = useSettingsStore((s) => s.engineStartedAt)
-  const { formatted } = useTimer(engineStartedAt)
   const isMacDesktop = typeof window !== 'undefined' && window.electronAPI?.platform === 'darwin'
   const dragStyle = isMacDesktop ? ({ WebkitAppRegion: 'drag' } as CSSProperties) : undefined
 
@@ -39,12 +50,7 @@ export function TopBar() {
       <div className="flex items-center gap-3 min-w-[140px] justify-end">
         <AccountMenu />
         <FeedbackButton />
-        <div
-          className="font-mono text-xl tracking-wider text-[var(--color-text-secondary)] tabular-nums"
-          title={t('engineUptimeTooltip', lang)}
-        >
-          T+ {formatted}
-        </div>
+        <UptimeClock lang={lang} />
       </div>
     </header>
   )

@@ -124,7 +124,7 @@ interface UiState {
   systemMessages: SystemMessage[]
   toggleSidebar: () => void
   setSidebarCollapsed: (v: boolean) => void
-  setSidebarWidth: (px: number) => void
+  setSidebarWidth: (px: number, persist?: boolean) => void
   toggleChatCenter: () => void
   setChatCenterCollapsed: (v: boolean) => void
   /** Show the agent workbench and let the home pane follow the chat (chat mode). */
@@ -132,8 +132,9 @@ interface UiState {
   bumpChatFiles: () => void
   toggleAgentPanel: () => void
   setAgentPanelCollapsed: (v: boolean) => void
-  setAgentPanelWidth: (px: number) => void
-  setResourcePanelWidth: (px: number) => void
+  setAgentPanelWidth: (px: number, persist?: boolean) => void
+  setResourcePanelWidth: (px: number, persist?: boolean) => void
+  persistPanelWidths: () => void
   setWorkbenchTab: (tab: WorkbenchTab) => void
   setChatCenterPreviewFile: (file: ProjectFileEntry | null) => void
   setAgentDraftPrompt: (text: string | null) => void
@@ -165,7 +166,7 @@ function nextSystemMessageId(): string {
   return `sysmsg-${Date.now().toString(36)}-${systemMessageCounter}`
 }
 
-export const useUiStore = create<UiState>((set) => ({
+export const useUiStore = create<UiState>((set, get) => ({
   sidebarCollapsed: false,
   chatCenterCollapsed: false,
   chatCenterAuto: true,
@@ -200,22 +201,28 @@ export const useUiStore = create<UiState>((set) => ({
       chatCenterPreviewFile: null,
     })
   },
-  setSidebarWidth: (px) => {
+  setSidebarWidth: (px, persist = true) => {
     const w = clamp(px, SIDEBAR_WIDTH.min, SIDEBAR_WIDTH.max)
-    saveWidth(SIDEBAR_WIDTH_KEY, w)
+    if (persist) saveWidth(SIDEBAR_WIDTH_KEY, w)
     set({ sidebarWidth: w })
   },
   toggleAgentPanel: () => set((s) => ({ agentPanelCollapsed: !s.agentPanelCollapsed })),
   setAgentPanelCollapsed: (v) => set({ agentPanelCollapsed: v }),
-  setAgentPanelWidth: (px) => {
+  setAgentPanelWidth: (px, persist = true) => {
     const w = clamp(px, AGENT_PANEL_WIDTH.min, AGENT_PANEL_WIDTH.max)
-    saveWidth(AGENT_PANEL_WIDTH_KEY, w)
+    if (persist) saveWidth(AGENT_PANEL_WIDTH_KEY, w)
     set({ agentPanelWidth: w })
   },
-  setResourcePanelWidth: (px) => {
+  setResourcePanelWidth: (px, persist = true) => {
     const w = clamp(px, RESOURCE_PANEL_WIDTH.min, RESOURCE_PANEL_WIDTH.max)
-    saveWidth(RESOURCE_PANEL_WIDTH_KEY, w)
+    if (persist) saveWidth(RESOURCE_PANEL_WIDTH_KEY, w)
     set({ resourcePanelWidth: w })
+  },
+  persistPanelWidths: () => {
+    const { sidebarWidth, agentPanelWidth, resourcePanelWidth } = get()
+    saveWidth(SIDEBAR_WIDTH_KEY, sidebarWidth)
+    saveWidth(AGENT_PANEL_WIDTH_KEY, agentPanelWidth)
+    saveWidth(RESOURCE_PANEL_WIDTH_KEY, resourcePanelWidth)
   },
   setWorkbenchTab: (tab) => {
     saveWorkbenchTab(tab)

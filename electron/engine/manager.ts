@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'child_process'
 import { logDesktopEvent } from '../diagnostics'
 import { randomUUID } from 'crypto'
-import { access, mkdir, readFile, rename, unlink, writeFile } from 'fs/promises'
+import { access, mkdir, open, readFile, rename, unlink, writeFile, type FileHandle } from 'fs/promises'
 import { constants as fsConstants } from 'fs'
 import { app } from 'electron'
 import { tmpdir } from 'os'
@@ -406,11 +406,26 @@ export class LocalEngineManager {
 
   private async readLogTail(logPath?: string | null, maxLines = 60): Promise<string> {
     const target = logPath?.trim() || this.defaultLogPath()
+    const maxBytes = 64 * 1024
+    let fh: FileHandle | null = null
     try {
-      const raw = await readFile(target, 'utf8')
+      fh = await open(target, 'r')
+      const info = await fh.stat()
+      if (info.size === 0) return ''
+      const readSize = Math.min(info.size, maxBytes)
+      const offset = info.size - readSize
+      const buf = Buffer.alloc(readSize)
+      const { bytesRead } = await fh.read(buf, 0, readSize, offset)
+      let raw = buf.subarray(0, bytesRead).toString('utf8')
+      if (offset > 0) {
+        const nl = raw.indexOf('\n')
+        if (nl >= 0) raw = raw.slice(nl + 1)
+      }
       return raw.split(/\r?\n/).filter(Boolean).slice(-maxLines).join('\n')
     } catch {
       return ''
+    } finally {
+      if (fh) await fh.close().catch(() => {})
     }
   }
 

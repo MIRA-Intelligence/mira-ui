@@ -268,6 +268,16 @@ function RunControls({
   )
 }
 
+function RunActivityBanner({ runId }: { runId: string }) {
+  const activity = useWorkflowStore((state) => state.activityByRun[runId])
+  if (!activity) return null
+  return (
+    <div className="truncate rounded-md bg-[var(--color-accent)]/8 px-3 py-2 text-xs text-[var(--color-accent)]">
+      {activity}
+    </div>
+  )
+}
+
 export function WorkflowWorkspace() {
   const projectId = useProjectStore((state) => state.selectedTaskId)
   const task = useProjectStore((state) => state.tasks.find((item) => item.id === state.selectedTaskId))
@@ -282,7 +292,6 @@ export function WorkflowWorkspace() {
   const loading = useWorkflowStore((state) => projectId ? state.loadingByProject[projectId] : false)
   const error = useWorkflowStore((state) => projectId ? state.errorByProject[projectId] : null)
   const selectedRunId = useWorkflowStore((state) => projectId ? state.selectedRunByProject[projectId] : null)
-  const activityByRun = useWorkflowStore((state) => state.activityByRun)
   const createRun = useWorkflowStore((state) => state.createRun)
   const selectRun = useWorkflowStore((state) => state.selectRun)
   const candidateSelections = useWorkflowStore((state) => (
@@ -1036,11 +1045,7 @@ export function WorkflowWorkspace() {
                     </div>
                   </div>
 
-                  {activityByRun[selectedRun.run_id] && (
-                    <div className="truncate rounded-md bg-[var(--color-accent)]/8 px-3 py-2 text-xs text-[var(--color-accent)]">
-                      {activityByRun[selectedRun.run_id]}
-                    </div>
-                  )}
+                  <RunActivityBanner runId={selectedRun.run_id} />
 
                   <div className="grid grid-cols-2 gap-3 text-xs">
                     <div className="rounded-lg bg-[var(--color-bg-tertiary)] p-3">

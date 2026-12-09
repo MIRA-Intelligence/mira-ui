@@ -49,7 +49,17 @@ export function ProjectQueue() {
     }
   }
   const { chats, activeChatId, workspaceKey, createChat, selectChat, renameChat, deleteChats } = useChatStore(useShallow((s) => ({ chats: s.chats, activeChatId: s.activeChatId, workspaceKey: s.workspaceKey, createChat: s.createChat, selectChat: s.selectChat, renameChat: s.renameChat, deleteChats: s.deleteChats })))
-  const { folders, assignments, loaded: organizationLoaded, createFolder, renameFolder, deleteFolder, moveItem } = useOrganizationStore()
+  const { folders, assignments, loaded: organizationLoaded, createFolder, renameFolder, deleteFolder, moveItem } = useOrganizationStore(
+    useShallow((s) => ({
+      folders: s.folders,
+      assignments: s.assignments,
+      loaded: s.loaded,
+      createFolder: s.createFolder,
+      renameFolder: s.renameFolder,
+      deleteFolder: s.deleteFolder,
+      moveItem: s.moveItem,
+    })),
+  )
   const isChatActive = appMode === 'normal'
 
   // The rail tabs are the two primary app-mode entry points. Their visible
@@ -144,33 +154,41 @@ export function ProjectQueue() {
   const projectFolders = useMemo(() => sortedFolders.filter((folder) => !folder.kind || folder.kind === 'project'), [sortedFolders])
   const folderIds = useMemo(() => new Set(folders.map((folder) => folder.id)), [folders])
 
-  const itemMatches = (title: string) => !normalizedSearch || title.toLocaleLowerCase().includes(normalizedSearch)
-  const chatGroups = chatFolders.map((folder) => {
-    const all = chats
-      .filter((chat) => assignments.chat[chat.id] === folder.id)
+  const { chatGroups, projectGroups, uncategorizedChats, uncategorizedProjects } = useMemo(() => {
+    const itemMatches = (title: string) => !normalizedSearch || title.toLocaleLowerCase().includes(normalizedSearch)
+    const nextChatGroups = chatFolders.map((folder) => {
+      const all = chats
+        .filter((chat) => assignments.chat[chat.id] === folder.id)
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+      const items = folder.name.toLocaleLowerCase().includes(normalizedSearch) ? all : all.filter((chat) => itemMatches(chat.title))
+      return { folder, items }
+    })
+    const nextProjectGroups = projectFolders.map((folder) => {
+      const all = tasks
+        .filter((task) => assignments.project[task.id] === folder.id)
+        .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
+      const items = folder.name.toLocaleLowerCase().includes(normalizedSearch) ? all : all.filter((task) => itemMatches(task.label))
+      return { folder, items }
+    })
+    const nextUncategorizedChats = chats
+      .filter((chat) => {
+        const folderId = assignments.chat[chat.id]
+        return (!folderId || !folderIds.has(folderId)) && itemMatches(chat.title)
+      })
       .sort((a, b) => b.updatedAt - a.updatedAt)
-    const items = folder.name.toLocaleLowerCase().includes(normalizedSearch) ? all : all.filter((chat) => itemMatches(chat.title))
-    return { folder, items }
-  })
-  const projectGroups = projectFolders.map((folder) => {
-    const all = tasks
-      .filter((task) => assignments.project[task.id] === folder.id)
+    const nextUncategorizedProjects = tasks
+      .filter((task) => {
+        const folderId = assignments.project[task.id]
+        return (!folderId || !folderIds.has(folderId)) && itemMatches(task.label)
+      })
       .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
-    const items = folder.name.toLocaleLowerCase().includes(normalizedSearch) ? all : all.filter((task) => itemMatches(task.label))
-    return { folder, items }
-  })
-  const uncategorizedChats = chats
-    .filter((chat) => {
-      const folderId = assignments.chat[chat.id]
-      return (!folderId || !folderIds.has(folderId)) && itemMatches(chat.title)
-    })
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-  const uncategorizedProjects = tasks
-    .filter((task) => {
-      const folderId = assignments.project[task.id]
-      return (!folderId || !folderIds.has(folderId)) && itemMatches(task.label)
-    })
-    .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
+    return {
+      chatGroups: nextChatGroups,
+      projectGroups: nextProjectGroups,
+      uncategorizedChats: nextUncategorizedChats,
+      uncategorizedProjects: nextUncategorizedProjects,
+    }
+  }, [assignments, chatFolders, chats, folderIds, normalizedSearch, projectFolders, tasks])
 
   // Shift ranges follow rendered order, never hidden/collapsed rows.
   const visibleChatIds = [

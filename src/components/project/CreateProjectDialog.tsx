@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useShallow } from 'zustand/react/shallow'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSettingsStore, type Language } from '@/stores/settingsStore'
 import { useUiStore, type PromotionRequest } from '@/stores/uiStore'
@@ -22,7 +23,14 @@ export function CreateProjectDialog({ onClose, promotion }: {
   // Quick Chat promotion: attach the conversation, then open this workflow's start dialog.
   promotion?: PromotionRequest
 }) {
-  const { language: lang, workspacePath, runtimeConfig, deploymentMode } = useSettingsStore()
+  const { language: lang, workspacePath, runtimeConfig, deploymentMode } = useSettingsStore(
+    useShallow((s) => ({
+      language: s.language,
+      workspacePath: s.workspacePath,
+      runtimeConfig: s.runtimeConfig,
+      deploymentMode: s.deploymentMode,
+    })),
+  )
   const createProjectShell = useProjectStore((s) => s.createProjectShell)
   const location = runtimeConfig?.project_location
   const customDirAllowed = location?.custom_dir_allowed ?? true

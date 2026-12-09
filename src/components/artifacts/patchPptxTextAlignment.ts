@@ -55,7 +55,7 @@ function applyAlgn(doc: Document, para: Element, value: string): void {
   para.insertBefore(created, para.firstChild)
 }
 
-function patchDocument({ doc, ancestors }: SlideDocument): number {
+export function patchPptxTextAlignmentDocument({ doc, ancestors }: SlideDocument): number {
   let patched = 0
   for (const shape of Array.from(doc.getElementsByTagName('p:sp'))) {
     const txBody = firstByTag(shape, 'p:txBody')
@@ -79,5 +79,5 @@ function patchDocument({ doc, ancestors }: SlideDocument): number {
  * library paints what PowerPoint shows.
  */
 export function patchPptxTextAlignment(buffer: ArrayBuffer): Promise<ArrayBuffer> {
-  return mapSlidePackage(buffer, patchDocument)
+  return mapSlidePackage(buffer, patchPptxTextAlignmentDocument)
 }

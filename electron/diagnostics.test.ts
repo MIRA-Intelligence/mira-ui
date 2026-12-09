@@ -72,4 +72,16 @@ describe('persistent desktop diagnostics', () => {
     expect(readFileSync(path.join(directory,'important.txt'),'utf8')).toBe('keep')
     expect(readdirSync(directory).filter((name)=>/^\d\.dmp$/.test(name))).toHaveLength(2)
   })
+
+  it('batches async renderer diagnostics without losing entries before exportBundle', async () => {
+    const instance = new DesktopDiagnostics(directory, 'test')
+    for (let i = 0; i < 10; i += 1) {
+      instance.appendAsync('renderer', { event: 'ui.telemetry', level: 'INFO', fields: { count: i }, timestamp: new Date().toISOString() })
+    }
+    const destination = path.join(directory, 'async-diagnostics.zip')
+    await instance.exportBundle(destination)
+    const logContent = readFileSync(instance.logPath, 'utf8')
+    expect(logContent).toContain('"event":"ui.telemetry"')
+    expect(logContent).toContain('"count":9')
+  })
 })

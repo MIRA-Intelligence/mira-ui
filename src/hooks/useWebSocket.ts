@@ -300,10 +300,17 @@ export function useWebSocket() {
             operation: 'bootstrap',
           })
           const bootstrapPromise = bootstrapLocalEngine()
+          let pollInFlight = false
           bootstrapPoll = setInterval(() => {
-            void getBootstrapState().then((snapshot) => {
-              if (!disposed && snapshot) applyLocalState(snapshot)
-            })
+            if (pollInFlight) return
+            pollInFlight = true
+            void getBootstrapState()
+              .then((snapshot) => {
+                if (!disposed && snapshot) applyLocalState(snapshot)
+              })
+              .finally(() => {
+                pollInFlight = false
+              })
           }, 500)
           const localState = await bootstrapPromise
           clearBootstrapPoll()
