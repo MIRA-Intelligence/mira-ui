@@ -314,6 +314,7 @@ export function useWebSocket() {
           message: probe.status === 'compatible' ? null : probe.message,
           version: probe.version,
           uptimeSeconds: probe.uptimeSeconds,
+          setupCode: probe.setupCode,
         })
 
         if (probe.status !== 'compatible') {

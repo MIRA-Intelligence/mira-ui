@@ -22,11 +22,15 @@ import { OutboundConfirmDialog } from '@/components/agent/OutboundConfirmDialog'
 import { RemoteInstallDialog } from '@/components/settings/RemoteInstallDialog'
 import { TeamServerLoginDialog } from '@/components/settings/TeamServerLoginDialog'
 import { FeedbackDialog } from '@/components/feedback/FeedbackDialog'
+import { MiraAccountDialog } from '@/components/account/MiraAccountDialog'
+import { MiraSwitchPrompt } from '@/components/account/MiraSwitchPrompt'
+import { RedeemDialog } from '@/components/account/RedeemDialog'
 import { useUiStore } from '@/stores/uiStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useWebSocket } from '@/hooks/useWebSocket'
 import { useTurnSync } from '@/hooks/useTurnSync'
 import { useUpdateCheck } from '@/hooks/useUpdateCheck'
+import { useAccountSync } from '@/hooks/useAccountSync'
 import { useWorkflowWebSocket } from '@/hooks/useWorkflowWebSocket'
 import { cn } from '@/lib/utils'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -167,6 +171,7 @@ export function AppLayout() {
   useWorkflowWebSocket()
   useTurnSync()
   useUpdateCheck()
+  useAccountSync()
 
   return (
     <div className="h-screen flex flex-col">
@@ -291,6 +296,9 @@ export function AppLayout() {
       <McpPage />
       {promotion && <CreateProjectDialog key={promotion.chatId} promotion={promotion} onClose={closePromotion} />}
       <FeedbackDialog />
+      <MiraAccountDialog />
+      <RedeemDialog />
+      <MiraSwitchPrompt />
     </div>
   )
 }

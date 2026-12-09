@@ -30,6 +30,8 @@ import {
   teamServerFailureMessage,
 } from '@/services/teamServer'
 import { requestTeamServerLogin, useTeamServerStore } from '@/stores/teamServerStore'
+import { useAccountStore } from '@/stores/accountStore'
+import { AccountPanel } from '@/components/account/AccountPanel'
 
 const LOCAL_API_URL = 'http://127.0.0.1:18790/api'
 const LOCAL_WS_URL = 'ws://127.0.0.1:18790/ws'
@@ -155,6 +157,9 @@ export function SettingsModal() {
   const remoteSshStatus = useRemoteSshStore((s) => s.status)
   const [sshHosts, setSshHosts] = useState<string[]>([])
   const openProviders = useUiStore((s) => s.openProviders)
+  // Mira Account belongs to the connected engine; not offered in Team server mode.
+  const accountPhase = useAccountStore((s) => s.phase)
+  const showAccount = store.deploymentMode !== 'teamServer' && (accountPhase === 'signedIn' || accountPhase === 'signedOut')
   const showEngineWarning = store.engineStatus === 'incompatible' || store.engineStatus === 'unreachable' || store.engineStatus === 'setup_required' || store.localEnginePhase === 'error'
 
   const [draft, setDraft] = useState<SettingsDraft>(() => createDraft(store))
@@ -391,6 +396,7 @@ export function SettingsModal() {
       message: probe.status === 'compatible' ? null : probe.message,
       version: probe.version,
       uptimeSeconds: probe.uptimeSeconds,
+      setupCode: probe.setupCode,
     })
     // The project list only changes when the workspace root moves; skip the
     // expensive per-project plan/contract refetch otherwise.
@@ -582,7 +588,7 @@ export function SettingsModal() {
             ✕
           </button>
         </div>
-        <SettingsTabs lang={curLang} />
+        <SettingsTabs lang={curLang} showAccount={showAccount} />
         <SettingsPanel id="connection">
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] overflow-hidden">
             <DeploymentModeTabs mode={draft.deploymentMode} onChange={handleSwitchMode} lang={curLang} />
@@ -905,6 +911,13 @@ export function SettingsModal() {
         <SettingsPanel id="mesh">
           <LanMeshSection lang={curLang} />
         </SettingsPanel>
+        {showAccount && (
+          <SettingsPanel id="account">
+            <Section title={t('accountTitle', curLang)}>
+              <AccountPanel lang={curLang} />
+            </Section>
+          </SettingsPanel>
+        )}
         {window.electronAPI && (
           <SettingsPanel id="updates">
 

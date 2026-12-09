@@ -21,6 +21,10 @@ import { cn } from '@/lib/utils'
 import { FullScreenPage } from '@/components/layout/FullScreenPage'
 import { ProviderIcon } from './ProviderIcon'
 import { providerDescription, providerDocsUrl, providerNotice } from './catalog'
+import { MiraAIProviderCard } from '@/components/account/MiraAIProviderCard'
+import { MIRA_AI_PROVIDER, useAccountStore } from '@/stores/accountStore'
+import { formatCredits } from '@/services/account'
+import { refreshEngineStatus } from '@/services/engine'
 
 interface ProviderDraft {
   apiKey: string
@@ -194,6 +198,11 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   const closeProviders = useUiStore((s) => s.closeProviders)
   const lang = useSettingsStore((s) => s.language)
   const setRuntimeConfig = useSettingsStore((s) => s.setRuntimeConfig)
+  const deploymentMode = useSettingsStore((s) => s.deploymentMode)
+  // The engine's primary provider as the rest of the app knows it.
+  const storeProvider = useSettingsStore((s) => s.runtimeConfig?.runtime.provider ?? null)
+  const accountPhase = useAccountStore((s) => s.phase)
+  const accountBalance = useAccountStore((s) => s.account?.me?.balance.units ?? null)
 
   const [payload, setPayload] = useState<RuntimeConfigPayload | null>(null)
   const [drafts, setDrafts] = useState<Record<string, ProviderDraft>>({})
@@ -209,6 +218,8 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   // Models returned by the most recent "Fetch from provider", shown in a side
   // panel so the user can pick which ones to add to the curated list.
   const [fetchedModels, setFetchedModels] = useState<string[]>([])
+  // Subset of fetchedModels explicitly marked `allowed: false` (e.g. outside account plan).
+  const [fetchedLockedModels, setFetchedLockedModels] = useState<Set<string>>(() => new Set())
   // Model id whose role-assignment dropdown is currently open (null = closed).
   const [roleMenu, setRoleMenu] = useState<string | null>(null)
   // Editable form state for the global model-parameter rules.
@@ -220,6 +231,10 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   const [newProviders, setNewProviders] = useState<Record<string, RuntimeProviderSettings>>({})
   const [deletedProviders, setDeletedProviders] = useState<string[]>([])
   const selectionVersion = useRef(0)
+  // Bumped to read the config again while open, keeping the selection.
+  const [reloadKey, setReloadKey] = useState(0)
+  const reloadingRef = useRef(false)
+  const previousPhaseRef = useRef(accountPhase)
 
   const teamCapable = payload?.runtime.supervisor_provider !== undefined
   // Capabilities describe the persisted route. Save a new route before editing its levels.
@@ -229,12 +244,17 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   useEffect(() => {
     if (!engine) return
     let activeRequest = true
+    const keepSelection = reloadingRef.current
+    reloadingRef.current = false
     setLoading(true)
-    setFeedback(null)
-    setSearch('')
-    setNewModel('')
-    setFetchedModels([])
-    setRoleMenu(null)
+    if (!keepSelection) {
+      setFeedback(null)
+      setSearch('')
+      setNewModel('')
+      setFetchedModels([])
+      setFetchedLockedModels(new Set())
+      setRoleMenu(null)
+    }
     void (async () => {
       try {
         const data = await fetchRuntimeConfig(engine.apiUrl, engine.signal)
@@ -246,10 +266,15 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
         setActive(buildActive(data))
         setRuleForms(rulesToForms(data.model_params ?? []))
         setRuntimeForm(buildRuntimeForm(data))
-        const firstEnabled = Object.entries(data.providers)
-          .filter(([name]) => name !== 'auto')
-          .sort((a, b) => Number(b[1].enabled) - Number(a[1].enabled))[0]
-        setSelected(firstEnabled ? firstEnabled[0] : null)
+        const teamServer = useSettingsStore.getState().deploymentMode === 'teamServer'
+        const visible = Object.entries(data.providers)
+          .filter(([name]) => name !== 'auto' && !(teamServer && name === MIRA_AI_PROVIDER))
+        // Open on the provider in use (e.g. Mira AI after sign-in), else the first enabled one.
+        const primary = visible.find(([name]) => name === data.runtime.provider)
+        const initial = primary ?? [...visible].sort((a, b) => Number(b[1].enabled) - Number(a[1].enabled))[0]
+        setSelected((current) => (keepSelection && current && (current in data.providers || current.startsWith('__'))
+          ? current
+          : initial ? initial[0] : null))
       } catch (error) {
         if (!activeRequest || engine.signal.aborted) return
         setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
@@ -258,7 +283,33 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
       }
     })()
     return () => { activeRequest = false }
+  }, [engine, reloadKey])
+
+  useEffect(() => {
+    if (engine) void useAccountStore.getState().refresh()
   }, [engine])
+
+  // Signing in or out changes what the engine reports for Mira AI, and the
+  // engine may switch the primary provider to it (sign-in during setup,
+  // "Switch to Mira AI"). Read the config again so Save does not write the
+  // old provider back.
+  useEffect(() => {
+    const previous = previousPhaseRef.current
+    previousPhaseRef.current = accountPhase
+    if (!engine) return
+    const signedInOrOut = (previous === 'signedOut' && accountPhase === 'signedIn')
+      || (previous === 'signedIn' && accountPhase === 'signedOut')
+    if (!signedInOrOut) return
+    reloadingRef.current = true
+    setReloadKey((key) => key + 1)
+  }, [accountPhase, engine])
+
+  useEffect(() => {
+    if (!engine || !payload || !storeProvider || storeProvider === payload.runtime.provider) return
+    reloadingRef.current = true
+    setReloadKey((key) => key + 1)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeProvider])
 
   // Auto-dismiss the feedback toast (errors linger a little longer).
   useEffect(() => {
@@ -291,6 +342,8 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
     if (!payload) return []
     const saved = Object.entries(payload.providers)
       .filter(([name]) => name !== 'auto' && !deletedProviders.includes(name))
+      // Mira AI is not offered through a Team server.
+      .filter(([name]) => !(deploymentMode === 'teamServer' && name === MIRA_AI_PROVIDER))
     const lastCustom = saved.reduce((last, [name, settings], index) => (isCustomProvider(name, settings) ? index : last), -1)
     const entries = [...saved]
     entries.splice(lastCustom + 1, 0, ...Object.entries(newProviders))
@@ -299,7 +352,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
       { ...settings, display_name: labelFor(name) },
     ])
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [payload, newProviders, deletedProviders, drafts, multiCustom])
+  }, [payload, newProviders, deletedProviders, drafts, multiCustom, deploymentMode])
 
   const isEnabled = (name: string): boolean => {
     const draft = drafts[name]
@@ -319,11 +372,11 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase()
-    const list = providerEntries.filter(([name, settings]) =>
+    // Mira AI is pinned at the top of the rail instead.
+    const list = providerEntries.filter(([name, settings]) => name !== MIRA_AI_PROVIDER && (
       !query ||
       name.toLowerCase().includes(query) ||
-      (settings.display_name ?? '').toLowerCase().includes(query),
-    )
+      (settings.display_name ?? '').toLowerCase().includes(query)))
     const enabled = list.filter(([name]) => isEnabled(name))
     const disabled = list.filter(([name]) => !isEnabled(name))
     // Providers that are not enabled yet are split by billing model, so
@@ -334,6 +387,12 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [providerEntries, search, drafts, payload])
 
+  useEffect(() => {
+    ++selectionVersion.current
+    setFetchingModels(false)
+    setFetchedModels([])
+    setFetchedLockedModels(new Set())
+  }, [engine, accountPhase])
 
   // Switching provider resets the fetched-models panel and any open role menu.
   // Done here rather than in an effect on ``selected``: an effect flushed late
@@ -343,6 +402,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
     setFetchingModels(false)
     setSelected(name)
     setFetchedModels([])
+    setFetchedLockedModels(new Set())
     setRoleMenu(null)
   }
 
@@ -449,7 +509,12 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
     try {
       const result = await fetchProviderModels(name, { refresh: true, ...engine })
       if (!currentSelection()) return
+      const locked = new Set<string>()
+      for (const detail of result.model_details ?? []) {
+        if (detail.allowed === false && detail.config_model) locked.add(detail.config_model)
+      }
       setFetchedModels(result.models)
+      setFetchedLockedModels(locked)
       setFeedback({ text: t('providersFetchSuccess', lang, { count: result.models.length }), error: false })
       const beforeRefresh = useSettingsStore.getState().runtimeConfig
       try {
@@ -529,7 +594,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
       const existing = current[name]?.models ?? []
       const merged = [...existing]
       for (const m of fetchedModels) {
-        if (!merged.includes(m)) merged.push(m)
+        if (!fetchedLockedModels.has(m) && !merged.includes(m)) merged.push(m)
       }
       return { ...current, [name]: { ...current[name], models: merged } }
     })
@@ -629,6 +694,9 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
         setRuleForms(rulesToForms(result.model_params))
       }
       setFeedback({ text: t('providersSaved', lang), error: false })
+      // The engine waited for a provider (first run): probe it again so the
+      // app connects now that one is set up.
+      if (useSettingsStore.getState().engineStatus === 'setup_required') void refreshEngineStatus().catch(() => {})
     } catch (error) {
       setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
     } finally {
@@ -640,6 +708,8 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   const selectedDraft = selected ? drafts[selected] : undefined
   // Team server: administrators manage this provider; the user only picks models.
   const teamManaged = selectedSettings?.managed_by === 'team'
+  // Mira AI: the gateway decides the models (by plan); nothing to add or remove.
+  const accountManaged = selectedSettings?.is_account === true
   const selectedIsCustom = selected ? isCustomProvider(selected, selectedSettings) : false
   // The engine only knows a custom provider once it is saved.
   const selectedUnsaved = selected ? Boolean(newProviders[selected]) : false
@@ -649,6 +719,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   const selectedNameError = selected ? nameErrorFor(selected) : null
   const modelOptionsFor = (provider: string): string[] =>
     drafts[provider]?.models ?? payload?.providers[provider]?.models ?? []
+  const miraEntry = providerEntries.find(([name]) => name === MIRA_AI_PROVIDER)
 
   return (
     <FullScreenPage className="z-[100] bg-[var(--color-bg-primary)]">
@@ -738,6 +809,30 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
               <span aria-hidden className="flex h-[22px] w-[22px] items-center justify-center text-base leading-none">🎛</span>
               <span className="text-sm text-[var(--color-text-primary)] truncate flex-1">{t('runtimeNav', lang)}</span>
             </button>
+            {miraEntry && (
+              <div className="mira-ai-rainbow-frame">
+                <button
+                  type="button"
+                  onClick={() => selectProvider(MIRA_AI_PROVIDER)}
+                  className={cn(
+                    'w-full flex items-center gap-2.5 rounded-[0.52rem] px-2 py-2 text-left transition-colors',
+                    selected === MIRA_AI_PROVIDER
+                      ? 'bg-[var(--color-bg-hover)]'
+                      : 'bg-[var(--color-bg-secondary)] hover:bg-[var(--color-bg-hover)]/80',
+                  )}
+                >
+                  <ProviderIcon provider={MIRA_AI_PROVIDER} displayName={miraEntry[1].display_name} size={22} />
+                  <span className="text-sm font-medium text-[var(--color-text-primary)] truncate flex-1">{miraEntry[1].display_name}</span>
+                  {accountPhase === 'signedIn' && accountBalance !== null ? (
+                    <span className={cn('text-[10px] tabular-nums shrink-0', accountBalance < 0 ? 'text-red-400' : 'text-[var(--color-text-muted)]')}>
+                      {t('accountCreditsValue', lang, { amount: formatCredits(accountBalance) })}
+                    </span>
+                  ) : accountPhase === 'signedOut' ? (
+                    <span className="text-[10px] text-[var(--color-accent)] shrink-0">{t('accountSignIn', lang)}</span>
+                  ) : null}
+                </button>
+              </div>
+            )}
             <ProviderGroup
               title={t('providersGroupEnabled', lang)}
               entries={filtered.enabled}
@@ -875,6 +970,8 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                 <p className="rounded-lg border border-[var(--color-notice-border)] bg-[var(--color-notice-bg)] px-3 py-2 text-[11px] text-[var(--color-notice-text)]">
                   {t('providersTeamManaged', lang, { provider: selectedSettings.display_name })}
                 </p>
+              ) : selectedSettings.is_account ? (
+                <MiraAIProviderCard lang={lang} />
               ) : selectedSettings.is_oauth ? (
                 <p className="text-[11px] text-[var(--color-text-muted)]">
                   {t('providersOauthNote', lang, { provider: selectedSettings.display_name })}
@@ -936,7 +1033,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                 </div>
 
                 {selectedDraft.models.length === 0 ? (
-                  <p className="text-[11px] text-[var(--color-text-muted)] mb-2">{t('providersNoModels', lang)}</p>
+                  <p className="text-[11px] text-[var(--color-text-muted)] mb-2">{t(accountManaged ? 'providersMiraNoModels' : 'providersNoModels', lang)}</p>
                 ) : (
                   <ul className="space-y-1 mb-2">
                     {selectedDraft.models.map((model) => (
@@ -1114,23 +1211,28 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
           {/* Fetched models render in the blank space to the right of the
               detail/active columns, instead of pushing content down. */}
           {selected && fetchedModels.length > 0 && (
-            <div className="flex-1 min-w-0 flex max-h-[70vh] flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] lg:sticky lg:top-0">
+            <div role="region" aria-label={t('providersFetchedTitle', lang)} className="flex-1 min-w-0 flex max-h-[70vh] flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] lg:sticky lg:top-0">
               <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--color-border)]">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-[var(--color-text-primary)] truncate">{t('providersFetchedTitle', lang)}</p>
                   <p className="text-[11px] text-[var(--color-text-muted)]">{t('providersFetchedCount', lang, { count: fetchedModels.length })}</p>
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
+                  {fetchedModels.some((m) => !fetchedLockedModels.has(m)) && (
+                    <button
+                      type="button"
+                      onClick={() => addAllFetched(selected)}
+                      className="text-[11px] text-[var(--color-accent)] hover:underline"
+                    >
+                      {t('providersAddAll', lang)}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => addAllFetched(selected)}
-                    className="text-[11px] text-[var(--color-accent)] hover:underline"
-                  >
-                    {t('providersAddAll', lang)}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFetchedModels([])}
+                    onClick={() => {
+                      setFetchedModels([])
+                      setFetchedLockedModels(new Set())
+                    }}
                     aria-label={t('cancel', lang)}
                     className="text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors text-base leading-none"
                   >
@@ -1141,13 +1243,16 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
               <ul className="flex-1 overflow-y-auto p-2 space-y-1">
                 {fetchedModels.map((model) => {
                   const added = (drafts[selected]?.models ?? []).includes(model)
+                  const locked = fetchedLockedModels.has(model)
                   return (
                     <li
                       key={model}
                       className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-[var(--color-bg-hover)]/60"
                     >
                       <span className="text-xs font-mono text-[var(--color-text-primary)] truncate">{model}</span>
-                      {added ? (
+                      {locked ? (
+                        <span className="text-[10px] text-[var(--color-text-muted)] shrink-0">{t('providersOutsidePlan', lang)}</span>
+                      ) : added ? (
                         <span className="text-[10px] text-[var(--color-text-muted)] shrink-0">{t('providersAdded', lang)}</span>
                       ) : (
                         <button

@@ -15,6 +15,7 @@ import { TeamServerUserMenu } from './TeamServerUserMenu'
 import { requestTeamServerLogin, useTeamServerStore } from '@/stores/teamServerStore'
 import { teamServerEngineIssueMessage } from '@/services/teamServer'
 import { serverHost, serverOrigin } from '@/lib/teamServerUrl'
+import { useAccountStore } from '@/stores/accountStore'
 
 const SYSTEM_MESSAGE_TICK_MS = 500
 
@@ -63,6 +64,13 @@ export function StatusBar() {
       : teamIssue ? teamServerEngineIssueMessage(teamIssue.code, lang, teamOrigin, teamIssue.message) : null
     : null
   const bannerMessage = authMessage || teamMessage || connectionMessage || engineMessage
+  // The engine waits for a provider: offer Mira sign-in (or Mira AI when
+  // already signed in) and the Providers page.
+  const openProviders = useUiStore((s) => s.openProviders)
+  const accountPhase = useAccountStore((s) => s.phase)
+  const openAccountSignIn = useAccountStore((s) => s.openSignIn)
+  const setupRequired = engineStatus === 'setup_required' && !authMessage && !teamMessage
+  const offerMira = setupRequired && !teamOrigin ? accountPhase : null
   const showEngineWarning = Boolean(authMessage) || Boolean(teamMessage) || (Boolean(bannerMessage) && (
     engineStatus === 'incompatible'
       || engineStatus === 'unreachable'
@@ -86,7 +94,22 @@ export function StatusBar() {
     <footer className="border-t border-[var(--color-border)] bg-[var(--color-bg-primary)]">
       {showEngineWarning && (
         <div className="px-6 py-2 text-xs text-[var(--color-notice-text)] bg-[var(--color-notice-bg)] border-b border-[var(--color-notice-border)]">
-          {bannerMessage || t('engineWarningFallback', lang)}
+          <span>{bannerMessage || t('engineWarningFallback', lang)}</span>
+          {offerMira === 'signedOut' && (
+            <button type="button" onClick={openAccountSignIn} className="ml-2 underline hover:opacity-80">
+              {t('accountSignInToMira', lang)}
+            </button>
+          )}
+          {offerMira === 'signedIn' && (
+            <button type="button" onClick={() => void useAccountStore.getState().useMiraAI()} className="ml-2 underline hover:opacity-80">
+              {t('onboardingUseMiraAI', lang)}
+            </button>
+          )}
+          {setupRequired && (
+            <button type="button" onClick={openProviders} className="ml-2 underline hover:opacity-80">
+              {t('statusOpenProviders', lang)}
+            </button>
+          )}
           {authMessage && teamOrigin && (
             <button type="button" onClick={() => void requestTeamServerLogin(teamOrigin, 'manual')} className="ml-2 underline hover:opacity-80">
               {t('teamServerSignIn', lang)}

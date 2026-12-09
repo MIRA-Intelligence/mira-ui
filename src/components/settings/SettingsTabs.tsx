@@ -9,6 +9,7 @@ const tabs = [
   ['vault', 'vaultTitle'],
   ['privacy', 'settingsPrivacy'],
   ['mesh', 'settingsMesh'],
+  ['account', 'accountTitle'],
   ['updates', 'appUpdatesTitle'],
   ['support', 'settingsSupport'],
 ] as const
@@ -31,7 +32,7 @@ export function navigateTabs(event: KeyboardEvent<HTMLDivElement>) {
   buttons[next].click()
 }
 
-export function SettingsTabs({ lang }: { lang: Language }) {
+export function SettingsTabs({ lang, showAccount = true }: { lang: Language; showAccount?: boolean }) {
   const active = useSettingsStore((state) => state.settingsTab)
   const select = useSettingsStore((state) => state.setSettingsTab)
   const nav = useRef<HTMLDivElement>(null)
@@ -43,7 +44,9 @@ export function SettingsTabs({ lang }: { lang: Language }) {
   return (
     <div ref={nav} role="tablist" aria-label={t('settings', lang)} onKeyDown={navigateTabs}
       className="flex shrink-0 flex-wrap gap-x-1 border-b border-[var(--color-border)] px-3 sm:px-5">
-      {tabs.filter(([id]) => id !== 'updates' || window.electronAPI).map(([id, label]) => (
+      {tabs
+        .filter(([id]) => (id !== 'updates' || window.electronAPI) && (id !== 'account' || showAccount))
+        .map(([id, label]) => (
         <button key={id} id={`settings-tab-${id}`} type="button" role="tab"
           aria-selected={active === id} aria-controls={`settings-panel-${id}`}
           tabIndex={active === id ? 0 : -1} onClick={() => select(id)}

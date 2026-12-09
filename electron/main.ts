@@ -10,6 +10,7 @@ import { AskpassService } from './sshAskpass'
 import { SshPromptBroker } from './sshPrompt'
 import { SESSION_FILE, TEAM_SERVER_CHANNELS, TeamServerManager, registerTeamServerIpc, safeStorageCodec } from './teamServer'
 import { initializeDesktopDiagnostics, logDesktopEvent, pruneNativeCrashDumps, recordRendererDiagnostic } from './diagnostics'
+import { isExternalWebUrl, urlScheme } from './externalLinks'
 import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -89,8 +90,14 @@ function createWindow() {
     },
   })
 
+  // New windows open in the system browser (Mira account sign-in, docs,
+  // artifacts), and only for http(s) pages.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url).catch((error) => logDesktopEvent('shell.open_external_failed', {}, error, 'WARNING'))
+    if (isExternalWebUrl(url)) {
+      shell.openExternal(url).catch((error) => logDesktopEvent('shell.open_external_failed', {}, error, 'WARNING'))
+    } else {
+      logDesktopEvent('shell.open_external_refused', { scheme: urlScheme(url) }, undefined, 'WARNING')
+    }
     return { action: 'deny' }
   })
   win.webContents.on('render-process-gone', (_event, details) => {

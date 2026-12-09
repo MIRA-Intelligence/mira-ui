@@ -4,6 +4,8 @@ import { formatTime } from '@/lib/utils'
 import type { LogEntry as LogEntryType } from '@/types'
 import { useSettingsStore, type Language } from '@/stores/settingsStore'
 import { t, type I18nKey } from '@/i18n'
+import { useAccountStore } from '@/stores/accountStore'
+import { useUiStore } from '@/stores/uiStore'
 import { MarkdownContent } from '@/components/common/MarkdownContent'
 
 interface LogEntryProps {
@@ -17,7 +19,29 @@ const ERROR_CODE_KEYS: Record<string, I18nKey> = {
   auth: 'errorAuth',
   rate_limit: 'errorRateLimit',
   context_window: 'errorContextWindow',
+  // Mira AI (the engine's Mira account provider).
+  credits_exhausted: 'errorCreditsExhausted',
+  model_not_allowed: 'errorModelNotAllowed',
   unknown: 'errorUnknown',
+}
+
+// Next steps offered under a Mira AI error.
+function ErrorActions({ code, lang }: { code: unknown; lang: Language }) {
+  const openRedeem = useAccountStore((s) => s.openRedeem)
+  const openSettings = useSettingsStore((s) => s.openSettings)
+  const openProviders = useUiStore((s) => s.openProviders)
+  if (code !== 'credits_exhausted' && code !== 'model_not_allowed') return null
+  const button = 'px-2.5 py-1 text-xs rounded-md border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] transition-colors'
+  return (
+    <div className="mt-2 flex flex-wrap gap-2">
+      {code === 'credits_exhausted' ? (
+        <button type="button" onClick={openRedeem} className={button}>{t('accountRedeem', lang)}</button>
+      ) : (
+        <button type="button" onClick={openProviders} className={button}>{t('providersTitle', lang)}</button>
+      )}
+      <button type="button" onClick={openSettings} className={button}>{t('accountTitle', lang)}</button>
+    </div>
+  )
 }
 
 /**
@@ -112,6 +136,7 @@ export const LogEntry = memo(function LogEntry({ entry, defaultCollapsed = false
       >
         {entry.type === 'response' ? <MarkdownContent content={entry.content} /> : errorText}
       </div>
+      {entry.type === 'error' && <ErrorActions code={entry.metadata?.error_code} lang={lang} />}
     </div>
   )
 })
