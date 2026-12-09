@@ -10,6 +10,7 @@ import { SshPromptBroker } from './sshPrompt'
 import { SESSION_FILE, TEAM_SERVER_CHANNELS, TeamServerManager, registerTeamServerIpc, safeStorageCodec } from './teamServer'
 import { initializeDesktopDiagnostics, logDesktopEvent, pruneNativeCrashDumps, recordRendererDiagnostic } from './diagnostics'
 import { isExternalWebUrl, urlScheme } from './externalLinks'
+import { diagnosticLevelFor } from '../src/lib/diagnosticPrivacy'
 import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -55,7 +56,7 @@ const sshAskpass = new AskpassService({
 })
 const remoteSsh = hasSingleInstanceLock
   ? new RemoteSshManager({
-    ...defaultRemoteSshDeps((event, fields) => logDesktopEvent(event, fields)),
+    ...defaultRemoteSshDeps((event, fields) => logDesktopEvent(event, fields, undefined, diagnosticLevelFor(event, fields))),
     openAskpass: (handler) => sshAskpass.open(handler),
     controlDir: () => sshAskpass.controlDir(),
     prompt: (request, signal) => sshPrompts.request(request, signal),
@@ -69,7 +70,7 @@ const teamServer = hasSingleInstanceLock
     fetch: (url, init) => net.fetch(url, init),
     storePath: () => path.join(app.getPath('userData'), SESSION_FILE),
     codec: safeStorageCodec(safeStorage),
-    log: (event, fields) => logDesktopEvent(event, fields),
+    log: (event, fields) => logDesktopEvent(event, fields, undefined, diagnosticLevelFor(event, fields)),
   })
   : null
 

@@ -445,15 +445,40 @@ export class LocalEngineManager {
     // diagnostics never block the failure path.
     try {
       if (process.platform === 'win32') {
-        const { stdout } = await execFileAsync('netstat', ['-ano', '-p', 'TCP'], { timeout: 3000 })
-        const line = stdout
-          .split(/\r?\n/)
-          .map((row) => row.trim())
-          .find((row) => /\sLISTENING\s/i.test(row) && row.includes(`:${port}`))
-        if (!line) return null
-        const parts = line.split(/\s+/)
-        const pidRaw = parts[parts.length - 1]
-        const pid = Number.parseInt(pidRaw, 10)
+        let pid = Number.NaN
+        try {
+          const { stdout: psOut } = await execFileAsync(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              `Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess`,
+            ],
+            { timeout: 3000 },
+          )
+          pid = Number.parseInt(psOut.trim(), 10)
+        } catch {
+          // Fall back to netstat with exact local-port column matching (locale-independent).
+        }
+        if (!Number.isFinite(pid) || pid <= 0) {
+          const { stdout } = await execFileAsync('netstat', ['-ano', '-p', 'TCP'], { timeout: 3000 })
+          const localPortPattern = new RegExp(`:${port}$`)
+          for (const rawRow of stdout.split(/\r?\n/)) {
+            const parts = rawRow.trim().split(/\s+/)
+            if (parts.length < 5 || !/^TCP$/i.test(parts[0])) continue
+            const localAddr = parts[1] ?? ''
+            const foreignAddr = parts[2] ?? ''
+            if (!localPortPattern.test(localAddr)) continue
+            // Listening sockets bind foreign port 0 (e.g. 0.0.0.0:0 or [::]:0) regardless of OS locale.
+            if (!foreignAddr.endsWith(':0') && !/^LISTENING$/i.test(parts[3] ?? '')) continue
+            const parsedPid = Number.parseInt(parts[parts.length - 1] ?? '', 10)
+            if (Number.isFinite(parsedPid) && parsedPid > 0) {
+              pid = parsedPid
+              break
+            }
+          }
+        }
         if (!Number.isFinite(pid) || pid <= 0) return null
         let command = `pid ${pid}`
         try {

@@ -2,7 +2,7 @@ import { app } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import { isRememberablePath } from './remoteSsh'
+import { isRememberablePath } from './rememberablePath'
 
 // Single main-process state file under userData. Holds small, app-level bits
 // that the main process needs before (or independently of) the renderer's

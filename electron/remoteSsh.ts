@@ -3,7 +3,10 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
+import compatibility from '../compatibility.json'
 import { TOKEN_PATTERN } from './engineToken'
+import { isRememberablePath } from './rememberablePath'
+export { isRememberablePath } from './rememberablePath'
 import {
   askpassSupported,
   classifyPrompt,
@@ -61,14 +64,6 @@ export interface FoundMira {
 // line of its own, before the engine's output. The JSON result stays the last
 // line, so this never changes how that line is read.
 export const DISCOVERY_MARKER = 'mira-remote-path:'
-
-// Absolute paths reported by the server that can be remembered for a host and
-// sent back as an argument next time. Anything with control characters or
-// backslashes is not remembered (discovery still finds it each time).
-export function isRememberablePath(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 1 && value.length <= 1024
-    && value.startsWith('/') && !/[\u0000-\u001f\u007f\\]/.test(value)
-}
 
 const NOT_INSTALLED_JSON = JSON.stringify({
   protocol: REMOTE_PROTOCOL,
@@ -351,10 +346,10 @@ export function parseAttachOutput(result: { code: number | null; stdout: string;
 // Installing Mira on the server (MIRA-Intelligence/mira-ui#81). Only ever run
 // after the user agreed in the install dialog, as the user, without sudo.
 
-// Engine versions come from git tags. PyPI's newest release (0.3.5rc1) has no
-// `remote attach`, so require the first line with Remote-SSH; the prerelease
-// in the specifier lets pip and uv pick rc builds.
-export const DEFAULT_INSTALL_SPEC = 'mira-engine>=0.4.0rc1'
+// Derived from compatibility.json so Remote-SSH auto-install never drifts behind
+// the minimum engine version this UI build requires; prerelease suffix lets pip
+// and uv pick rc builds.
+export const DEFAULT_INSTALL_SPEC = `mira-engine>=${compatibility.min_agent_for_ui}`
 // For testing unreleased engines, e.g.
 // git+https://github.com/MIRA-Intelligence/mira@feat/server-edition or a wheel URL.
 export const INSTALL_SPEC_ENV = 'MIRA_REMOTE_INSTALL_SPEC'

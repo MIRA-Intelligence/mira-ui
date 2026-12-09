@@ -904,7 +904,7 @@ describe('install script', () => {
     const script = buildInstallScript(DEFAULT_INSTALL_SPEC)
     expect(script).toContain('MIRA_HOME="${MIRA_HOME:-$HOME/.mira}"')
     expect(script).toContain('venv="$MIRA_HOME/venv"')
-    expect(script).toContain("spec='mira-engine>=0.4.0rc1'")
+    expect(script).toContain(`spec='${DEFAULT_INSTALL_SPEC}'`)
     expect(script).toContain('set -e')
     expect(script).toContain(`uv venv --python '>=3.11' "$venv"`)
     expect(script).toContain('uv pip install --python "$venv/bin/python" -U "$spec"')
@@ -1030,7 +1030,7 @@ case "$1" in -c) exit 0 ;; -m) d="$3"; ${MAKE_VENV} ;; esac
       const calls = await box.calls()
       expect(calls).toContain(`python3.12 -m venv ${venv}`)
       expect(calls).toContain('venv-python -m pip install -U pip')
-      expect(calls).toContain('venv-python -m pip install -U mira-engine>=0.4.0rc1')
+      expect(calls).toContain(`venv-python -m pip install -U ${DEFAULT_INSTALL_SPEC}`)
       expect(calls.at(-1)).toBe('venv-mira remote setup --json')
       expect(parseInstallOutput(out)).toMatchObject({ ok: true })
     } finally {
