@@ -3,6 +3,7 @@ import type { Language } from '@/stores/settingsStore'
 import { t } from '@/i18n'
 
 const MAX_QUOTE_CHARS = 4000
+const MAX_CONTEXT_EXCERPT_CHARS = 1500
 
 /**
  * Format a quoted text selection + follow-up question as a clean Markdown
@@ -53,7 +54,22 @@ function isEditableElement(node: Node | null): boolean {
   return Boolean(el.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]'))
 }
 
-function getSelectionWithin(container: HTMLElement | null): { text: string; rect: DOMRect } | null {
+function extractContextExcerpt(node: Node, container: HTMLElement): string {
+  let el: HTMLElement | null = node instanceof HTMLElement ? node : node.parentElement
+  while (el && el !== container) {
+    const tag = el.tagName
+    if (tag === 'P' || tag === 'LI' || tag === 'PRE' || tag === 'BLOCKQUOTE' || tag === 'DIV') {
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim()
+      if (txt.length >= 24) {
+        return txt.length > MAX_CONTEXT_EXCERPT_CHARS ? `${txt.slice(0, MAX_CONTEXT_EXCERPT_CHARS)}…` : txt
+      }
+    }
+    el = el.parentElement
+  }
+  return ''
+}
+
+function getSelectionWithin(container: HTMLElement | null): { text: string; contextExcerpt: string; rect: DOMRect } | null {
   if (!container) return null
   const selection = window.getSelection()
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null
@@ -64,23 +80,27 @@ function getSelectionWithin(container: HTMLElement | null): { text: string; rect
   if (!container.contains(common)) return null
   if (isEditableElement(selection.anchorNode) || isEditableElement(selection.focusNode)) return null
 
+  const contextExcerpt = extractContextExcerpt(common, container)
   const rect = range.getBoundingClientRect()
   if (rect.width === 0 && rect.height === 0) {
     const rects = range.getClientRects()
     if (rects.length === 0) return null
-    return { text, rect: rects[0] }
+    return { text, contextExcerpt, rect: rects[0] }
   }
-  return { text, rect }
+  return { text, contextExcerpt, rect }
 }
 
-export interface FloatingSelectionState {
+export interface SelectionPayload {
   text: string
+  contextExcerpt: string
+}
+
+export interface FloatingSelectionState extends SelectionPayload {
   left: number
   top: number
 }
 
-export interface ContextMenuSelectionState {
-  text: string
+export interface ContextMenuSelectionState extends SelectionPayload {
   left: number
   top: number
 }
@@ -119,9 +139,9 @@ export function useChatSelectionActions(
     }
     const vw = window.innerWidth || 1024
     const centerX = found.rect.left + found.rect.width / 2
-    const left = Math.max(96, Math.min(centerX, vw - 96))
+    const left = Math.max(120, Math.min(centerX, vw - 120))
     const top = Math.max(44, found.rect.top - 10)
-    setFloating({ text: found.text, left, top })
+    setFloating({ text: found.text, contextExcerpt: found.contextExcerpt, left, top })
   }, [containerRef, enabled])
 
   useEffect(() => {
@@ -133,7 +153,7 @@ export function useChatSelectionActions(
     const onPointerUp = (event: MouseEvent) => {
       if (event.button === 2) return
       const target = event.target instanceof Element ? event.target : null
-      if (target?.closest('[data-testid="selection-floating-bar"], [data-testid="selection-context-menu"]')) {
+      if (target?.closest('[data-testid="selection-floating-bar"], [data-testid="selection-context-menu"], [data-testid="quick-explain-popover"]')) {
         return
       }
       // Wait a tick so the browser finalizes the selection after mouseup/click.
@@ -178,11 +198,11 @@ export function useChatSelectionActions(
     setFloating(null)
     const vw = window.innerWidth || 1024
     const vh = window.innerHeight || 768
-    const menuWidth = 210
-    const menuHeight = 86
+    const menuWidth = 216
+    const menuHeight = 122
     const left = Math.max(8, Math.min(event.clientX, vw - menuWidth - 8))
     const top = Math.max(8, Math.min(event.clientY, vh - menuHeight - 8))
-    setContextMenu({ text: found.text, left, top })
+    setContextMenu({ text: found.text, contextExcerpt: found.contextExcerpt, left, top })
   }, [containerRef, enabled])
 
   return {
@@ -198,12 +218,14 @@ export function SelectionFloatingBar({
   state,
   canAsk,
   lang,
+  onQuickExplain,
   onAsk,
   onCopy,
 }: {
   state: FloatingSelectionState
   canAsk: boolean
   lang: Language
+  onQuickExplain: (selection: SelectionPayload) => void
   onAsk: (text: string) => void
   onCopy: (text: string) => Promise<void>
 }) {
@@ -233,6 +255,34 @@ export function SelectionFloatingBar({
       onMouseDown={(e) => e.preventDefault()}
       className="fixed z-50 -translate-x-1/2 -translate-y-full inline-flex items-center gap-0.5 rounded-full border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-1.5 py-1 text-xs shadow-lg"
     >
+      {/* 1. Quick explain (?) in isolated side popover */}
+      <button
+        type="button"
+        data-testid="selection-quick-explain-btn"
+        aria-label={t('selectionQuickExplain', lang)}
+        title={t('selectionQuickExplainHint', lang)}
+        onClick={() => onQuickExplain({ text: state.text, contextExcerpt: state.contextExcerpt })}
+        className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full font-bold text-[var(--color-accent)] hover:bg-[var(--color-accent)]/15 transition-colors"
+      >
+        ?
+      </button>
+      <span className="h-3.5 w-px bg-[var(--color-border)]" aria-hidden="true" />
+
+      {/* 2. Copy */}
+      <button
+        type="button"
+        onClick={() => void handleCopy()}
+        className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] transition-colors"
+      >
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+        </svg>
+        <span>{copied ? t('selectionCopied', lang) : t('selectionCopy', lang)}</span>
+      </button>
+
+      {/* 3. Ask Mira (quote in main composer) */}
+      {canAsk && <span className="h-3.5 w-px bg-[var(--color-border)]" aria-hidden="true" />}
       {canAsk && (
         <button
           type="button"
@@ -246,18 +296,6 @@ export function SelectionFloatingBar({
           <span>{t('selectionAskMira', lang)}</span>
         </button>
       )}
-      {canAsk && <span className="h-3.5 w-px bg-[var(--color-border)]" aria-hidden="true" />}
-      <button
-        type="button"
-        onClick={() => void handleCopy()}
-        className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] transition-colors"
-      >
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-        </svg>
-        <span>{copied ? t('selectionCopied', lang) : t('selectionCopy', lang)}</span>
-      </button>
     </div>
   )
 }
@@ -266,6 +304,7 @@ export function SelectionContextMenu({
   state,
   canAsk,
   lang,
+  onQuickExplain,
   onAsk,
   onCopy,
   onClose,
@@ -273,6 +312,7 @@ export function SelectionContextMenu({
   state: ContextMenuSelectionState
   canAsk: boolean
   lang: Language
+  onQuickExplain: (selection: SelectionPayload) => void
   onAsk: (text: string) => void
   onCopy: (text: string) => Promise<void>
   onClose: () => void
@@ -294,22 +334,22 @@ export function SelectionContextMenu({
       role="menu"
       style={{ left: `${state.left}px`, top: `${state.top}px` }}
       onMouseDown={(e) => e.preventDefault()}
-      className="fixed z-50 min-w-[196px] rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] py-1 text-xs shadow-xl"
+      className="fixed z-50 min-w-[200px] rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] py-1 text-xs shadow-xl"
     >
-      {canAsk && (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => onAsk(state.text)}
-          className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)]"
+      <button
+        type="button"
+        role="menuitem"
+        onClick={() => onQuickExplain({ text: state.text, contextExcerpt: state.contextExcerpt })}
+        className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)]"
+      >
+        <span
+          aria-hidden="true"
+          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--color-accent)]/15 text-[10px] font-bold text-[var(--color-accent)]"
         >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="text-[var(--color-accent)] shrink-0">
-            <polyline points="15 10 20 15 15 20" />
-            <path d="M4 4v7a4 4 0 0 0 4 4h12" />
-          </svg>
-          <span>{t('selectionAskAbout', lang)}</span>
-        </button>
-      )}
+          ?
+        </span>
+        <span>{t('selectionQuickExplain', lang)}</span>
+      </button>
       <button
         type="button"
         role="menuitem"
@@ -324,6 +364,20 @@ export function SelectionContextMenu({
         </svg>
         <span>{t('selectionCopy', lang)}</span>
       </button>
+      {canAsk && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => onAsk(state.text)}
+          className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="text-[var(--color-accent)] shrink-0">
+            <polyline points="15 10 20 15 15 20" />
+            <path d="M4 4v7a4 4 0 0 0 4 4h12" />
+          </svg>
+          <span>{t('selectionAskMira', lang)}</span>
+        </button>
+      )}
     </div>
   )
 }

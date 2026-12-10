@@ -30,7 +30,9 @@ import {
   copyTextToClipboard,
   formatQuotedPrompt,
   useChatSelectionActions,
+  type SelectionPayload,
 } from '@/components/agent/SelectionQuickActions'
+import { QuickExplainPopover } from '@/components/agent/QuickExplainPopover'
 import { buildWorkflowCandidates, resolveWorkflowCandidate } from '@/lib/workflowCandidates'
 import type { UserInteractionRequest } from '@/types'
 
@@ -701,14 +703,21 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
 
   const [collapsedProgressGroups, setCollapsedProgressGroups] = useState<Record<string, boolean>>({})
   const [quotedSelection, setQuotedSelection] = useState<string | null>(null)
+  const [quickExplainTarget, setQuickExplainTarget] = useState<SelectionPayload | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const interactionAnchorRef = useRef<HTMLDivElement>(null)
   const selectionActions = useChatSelectionActions(scrollRef, true)
 
   useEffect(() => {
     setQuotedSelection(null)
+    setQuickExplainTarget(null)
     selectionActions.dismiss()
   }, [sessionId, selectionActions.dismiss])
+
+  const handleQuickExplainSelection = useCallback((selection: SelectionPayload) => {
+    setQuickExplainTarget(selection)
+    selectionActions.clearSelection()
+  }, [selectionActions.clearSelection])
 
   const handleAskSelection = useCallback((selectedText: string) => {
     setQuotedSelection(selectedText)
@@ -1161,6 +1170,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
           state={selectionActions.floating}
           canAsk={Boolean(composerSessionId)}
           lang={lang}
+          onQuickExplain={handleQuickExplainSelection}
           onAsk={handleAskSelection}
           onCopy={handleCopySelection}
         />
@@ -1171,9 +1181,25 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
           state={selectionActions.contextMenu}
           canAsk={Boolean(composerSessionId)}
           lang={lang}
+          onQuickExplain={handleQuickExplainSelection}
           onAsk={handleAskSelection}
           onCopy={handleCopySelection}
           onClose={selectionActions.dismiss}
+        />
+      )}
+
+      {quickExplainTarget && (
+        <QuickExplainPopover
+          selectedText={quickExplainTarget.text}
+          contextExcerpt={quickExplainTarget.contextExcerpt}
+          lang={lang}
+          sensitive={Boolean(sessionId && isPrivateSession(sessionId))}
+          canPromoteToMain={Boolean(composerSessionId)}
+          onPromoteToMain={(text) => {
+            setQuickExplainTarget(null)
+            setQuotedSelection(text)
+          }}
+          onClose={() => setQuickExplainTarget(null)}
         />
       )}
 
