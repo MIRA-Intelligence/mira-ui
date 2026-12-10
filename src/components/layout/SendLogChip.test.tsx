@@ -178,7 +178,7 @@ describe('data terms badge', () => {
     expect(dataTermsLabel(terms({ training: 'yes' }), 'en')).toBe('May be used for training')
   })
 
-  it('shows the badge next to the model in the status bar, amber when unknown', () => {
+  it('shows flat shield icon tones: amber for unknown/depends, rose for yes, emerald for no/local', () => {
     useSettingsStore.setState(initialSettings, true)
     useSettingsStore.setState({
       language: 'en', deploymentMode: 'localBundle', engineStatus: 'compatible', localEnginePhase: 'ready',
@@ -189,10 +189,22 @@ describe('data terms badge', () => {
     useAgentStore.setState({ connected: true })
     useProjectStore.setState({ appMode: 'normal' })
     useChatStore.setState({ activeChatId: null })
-    render(<StatusBar />)
+    const { rerender } = render(<StatusBar />)
     const badge = screen.getByTestId('data-terms-badge')
-    expect(badge).toHaveTextContent('Terms unknown')
+    expect(badge).toHaveAttribute('aria-label', 'Terms unknown')
+    expect(badge).toHaveAttribute('data-terms-tone', 'warn')
     expect(badge.className).toContain('amber')
+    expect(badge.textContent).toBe('')
+
+    useSettingsStore.setState({
+      runtimeConfig: {
+        runtime: { provider: 'deepseek', model: 'deepseek-chat', data_terms: terms({ provider: 'deepseek', training: 'yes', retention_days: null }) },
+      } as unknown as RuntimeConfigPayload,
+    })
+    rerender(<StatusBar />)
+    const dangerBadge = screen.getByTestId('data-terms-badge')
+    expect(dangerBadge).toHaveAttribute('data-terms-tone', 'danger')
+    expect(dangerBadge.className).toContain('rose')
   })
 
   it('shows no badge for an engine that does not report terms', () => {
@@ -206,7 +218,7 @@ describe('data terms badge', () => {
     expect(screen.queryByTestId('data-terms-badge')).toBeNull()
   })
 
-  it('opens a popover with concrete clause details and clickable official https source on click', () => {
+  it('opens a popover directly above the green shield icon with clause details and clickable official https source', () => {
     useSettingsStore.setState(initialSettings, true)
     useSettingsStore.setState({
       language: 'zh', deploymentMode: 'localBundle', engineStatus: 'compatible', localEnginePhase: 'ready',
@@ -234,11 +246,14 @@ describe('data terms badge', () => {
     render(<StatusBar />)
 
     const badge = screen.getByTestId('data-terms-badge')
-    expect(badge).toHaveTextContent('不用于训练 · 不保留')
+    expect(badge).toHaveAttribute('aria-label', '不用于训练 · 不保留')
+    expect(badge).toHaveAttribute('data-terms-tone', 'safe')
+    expect(badge.className).toContain('emerald')
     expect(screen.queryByTestId('data-terms-popover')).toBeNull()
 
     fireEvent.click(badge)
     const popover = screen.getByTestId('data-terms-popover')
+    expect(popover).toHaveTextContent('不用于训练 · 不保留')
     expect(popover).toHaveTextContent('火山方舟专用条款第 3.7.7 条')
     expect(popover).toHaveTextContent('2026-12')
 
