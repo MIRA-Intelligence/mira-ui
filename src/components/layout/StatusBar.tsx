@@ -263,46 +263,301 @@ export function dataTermsLabel(terms: DataTerms, lang: ReturnType<typeof useSett
   return t('dataTermsUnknown', lang)
 }
 
+function safeHttpsUrl(raw: string | undefined | null): string | null {
+  if (!raw) return null
+  try {
+    const parsed = new URL(raw.trim())
+    return parsed.protocol === 'https:' ? parsed.toString() : null
+  } catch {
+    return null
+  }
+}
+
+type TermsTone = 'safe' | 'warn' | 'danger'
+
+function dataTermsTone(terms: DataTerms): TermsTone {
+  if (terms.training === 'no' || terms.training === 'local') return 'safe'
+  if (terms.training === 'yes') return 'danger'
+  return 'warn'
+}
+
+function DataTermsShieldIcon({ tone }: { tone: TermsTone }) {
+  const colorClass =
+    tone === 'safe'
+      ? 'text-emerald-500'
+      : tone === 'danger'
+        ? 'text-rose-400'
+        : 'text-amber-400'
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden
+      className={cn('block shrink-0', colorClass)}
+    >
+      {/* Flat solid shield silhouette */}
+      <path
+        d="M8 1.25L2.25 3.6v4.15c0 3.35 2.45 6.3 5.75 7 3.3-.7 5.75-3.65 5.75-7V3.6L8 1.25z"
+        fill="currentColor"
+      />
+      {tone === 'safe' && (
+        <path
+          d="M5.4 8.2l1.75 1.75 3.5-3.65"
+          stroke="var(--color-bg-primary)"
+          strokeWidth="1.65"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )}
+      {tone === 'warn' && (
+        <>
+          <path
+            d="M8 5v3.2"
+            stroke="var(--color-bg-primary)"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+          />
+          <circle cx="8" cy="10.7" r="0.95" fill="var(--color-bg-primary)" />
+        </>
+      )}
+      {tone === 'danger' && (
+        <>
+          <path
+            d="M5.75 5.75l4.5 4.5M10.25 5.75l-4.5 4.5"
+            stroke="var(--color-bg-primary)"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          />
+        </>
+      )}
+    </svg>
+  )
+}
+
 function ModelChip({ model, provider, terms, lang }: {
   model: string
   provider: string | null
   terms: DataTerms | null
   lang: ReturnType<typeof useSettingsStore.getState>['language']
 }) {
+  const [open, setOpen] = useState(false)
+  const [popoverPos, setPopoverPos] = useState<{ left: number; bottom: number; width: number; caretLeft: number } | null>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const dialogId = useId()
+  const zh = lang === 'zh'
+
+  useEffect(() => {
+    if (!open) return
+    const updatePosition = () => {
+      const btn = triggerRef.current
+      if (!btn) return
+      const rect = btn.getBoundingClientRect()
+      const vw = window.innerWidth || 1024
+      const vh = window.innerHeight || 768
+      const width = Math.min(360, Math.max(240, vw - 24))
+      const anchorCenter = rect.left + rect.width / 2
+      const left = Math.max(12, Math.min(anchorCenter - width / 2, vw - width - 12))
+      const bottom = Math.max(30, vh - rect.top + 8)
+      const caretLeft = Math.max(16, Math.min(anchorCenter - left, width - 16))
+      setPopoverPos({ left, bottom, width, caretLeft })
+    }
+    updatePosition()
+    closeRef.current?.focus()
+    const dismiss = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('keydown', escape)
+    window.addEventListener('resize', updatePosition)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('keydown', escape)
+      window.removeEventListener('resize', updatePosition)
+    }
+  }, [open])
+
   const termsLabel = terms ? dataTermsLabel(terms, lang) : null
-  const tooltip = [
-    provider ? `${provider} · ${model}` : model,
-    termsLabel,
-    terms?.note,
-    terms?.origin === 'config' ? t('dataTermsFromConfig', lang) : null,
-    terms?.source,
-  ].filter(Boolean).join('\n')
-  const risky = terms && (terms.training === 'unknown' || terms.training === 'yes' || terms.training === 'depends')
+  const tone: TermsTone | null = terms ? dataTermsTone(terms) : null
+  const clauseText = terms ? ((zh ? terms.note_zh : terms.note) || terms.note || terms.note_zh || '') : ''
+  const officialUrl = terms ? safeHttpsUrl(terms.source) : null
+  const providerDisplay = terms?.provider_name || provider || terms?.provider || ''
+  const chipTooltip = providerDisplay ? `${providerDisplay} · ${model}` : model
+  const badgeTooltip = termsLabel ? `${termsLabel}\n${t('dataTermsClickHint', lang)}` : undefined
+  const pillToneClass =
+    tone === 'safe'
+      ? 'bg-emerald-500/15 text-emerald-500'
+      : tone === 'danger'
+        ? 'bg-rose-400/15 text-rose-400'
+        : 'bg-amber-400/15 text-amber-500'
+
+  const trainingDetail = !terms
+    ? ''
+    : terms.training === 'no'
+      ? t('dataTermsTrainingNo', lang)
+      : terms.training === 'yes'
+        ? t('dataTermsTrainingYes', lang)
+        : terms.training === 'depends'
+          ? t('dataTermsTrainingDepends', lang)
+          : terms.training === 'local'
+            ? t('dataTermsTrainingLocal', lang)
+            : t('dataTermsTrainingUnknown', lang)
+
+  const retentionDetail = !terms
+    ? ''
+    : terms.retention_days === 0 || terms.training === 'local'
+      ? t('dataTermsRetentionZero', lang)
+      : terms.retention_days != null
+        ? t('dataTermsRetentionDays', lang, { days: terms.retention_days })
+        : t('dataTermsRetentionUnspecified', lang)
+
+  const originDetail = !terms
+    ? ''
+    : terms.origin === 'config'
+      ? t('dataTermsFromConfig', lang)
+      : terms.origin === 'local'
+        ? t('dataTermsOriginLocal', lang)
+        : terms.origin === 'builtin'
+          ? (terms.verified_at
+            ? t('dataTermsOriginBuiltinVerified', lang, { date: terms.verified_at })
+            : t('dataTermsOriginBuiltin', lang))
+          : t('dataTermsOriginUnknown', lang)
+
   return (
-    <Chip title={tooltip} className={terms ? 'max-w-[320px]' : undefined}>
-      <svg
-        width="10"
-        height="10"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden
-        className="shrink-0 opacity-70"
-      >
-        <path d="M12 2a3 3 0 0 0-3 3v0a3 3 0 0 0-3 3v0a3 3 0 0 0-3 3v0a3 3 0 0 0 3 3v0a3 3 0 0 0 3 3v0a3 3 0 0 0 3 3v0a3 3 0 0 0 3-3v0a3 3 0 0 0 3-3v0a3 3 0 0 0 3-3v0a3 3 0 0 0-3-3v0a3 3 0 0 0-3-3v0a3 3 0 0 0-3-3z" />
-      </svg>
-      <span className="truncate">{model}</span>
-      {termsLabel && (
-        <span data-testid="data-terms-badge"
-          className={cn('shrink-0 rounded px-1 text-[10px]',
-            risky ? 'bg-amber-500/15 text-amber-500' : 'bg-emerald-500/15 text-emerald-500')}>
-          {termsLabel}
-        </span>
+    <div ref={root} className="relative flex min-w-0 items-stretch">
+      <Chip title={chipTooltip} className={terms ? 'max-w-[260px]' : undefined}>
+        {termsLabel && terms && tone && (
+          <button
+            ref={triggerRef}
+            type="button"
+            data-testid="data-terms-badge"
+            data-terms-tone={tone}
+            aria-label={termsLabel}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-controls={open ? dialogId : undefined}
+            title={badgeTooltip}
+            onClick={() => setOpen((v) => !v)}
+            className={cn(
+              'inline-flex shrink-0 cursor-pointer items-center justify-center rounded p-0.5 transition-opacity hover:opacity-80 focus:outline-none focus:ring-1 focus:ring-current',
+              tone === 'safe'
+                ? 'text-emerald-500'
+                : tone === 'danger'
+                  ? 'text-rose-400'
+                  : 'text-amber-400',
+            )}
+          >
+            <DataTermsShieldIcon tone={tone} />
+          </button>
+        )}
+        <span className="truncate">{model}</span>
+      </Chip>
+
+      {open && terms && (
+        <section
+          id={dialogId}
+          role="dialog"
+          data-testid="data-terms-popover"
+          aria-label={t('dataTermsDialogTitle', lang)}
+          style={popoverPos ? { left: `${popoverPos.left}px`, bottom: `${popoverPos.bottom}px`, width: `${popoverPos.width}px` } : undefined}
+          className="fixed z-50 max-h-[70vh] overflow-visible rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] shadow-xl text-[var(--color-text-primary)]"
+        >
+          <div className="max-h-[70vh] overflow-y-auto rounded-lg">
+            <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-sm font-medium truncate">{t('dataTermsDialogTitle', lang)}</h2>
+                <span className={cn('shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium', pillToneClass)}>
+                  {termsLabel}
+                </span>
+              </div>
+              <button
+                ref={closeRef}
+                type="button"
+                aria-label={zh ? '关闭条款详情' : 'Close data terms'}
+                className="rounded px-2 py-1 hover:bg-[var(--color-bg-hover)]"
+                onClick={() => {
+                  setOpen(false)
+                  triggerRef.current?.focus()
+                }}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="space-y-3 p-3 text-xs">
+              <dl className="space-y-1.5">
+                {providerDisplay && (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[var(--color-text-muted)] shrink-0">{t('dataTermsFieldProvider', lang)}</dt>
+                    <dd className="text-right font-medium truncate">{providerDisplay}</dd>
+                  </div>
+                )}
+                <div className="flex justify-between gap-3">
+                  <dt className="text-[var(--color-text-muted)] shrink-0">{t('dataTermsFieldModel', lang)}</dt>
+                  <dd className="text-right font-mono text-[11px] truncate">{model}</dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-[var(--color-text-muted)] shrink-0">{t('dataTermsFieldTraining', lang)}</dt>
+                  <dd className="text-right">{trainingDetail}</dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-[var(--color-text-muted)] shrink-0">{t('dataTermsFieldRetention', lang)}</dt>
+                  <dd className="text-right">{retentionDetail}</dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-[var(--color-text-muted)] shrink-0">{t('dataTermsFieldOrigin', lang)}</dt>
+                  <dd className="text-right text-[var(--color-text-muted)]">{originDetail}</dd>
+                </div>
+              </dl>
+
+              {clauseText && (
+                <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg-primary)] p-2.5 leading-relaxed text-[var(--color-text-secondary)]">
+                  {clauseText}
+                </div>
+              )}
+
+              {officialUrl && (
+                <div className="space-y-1">
+                  <a
+                    href={officialUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="data-terms-source-link"
+                    className="inline-flex items-center gap-1 font-medium text-[var(--color-accent)] hover:underline"
+                  >
+                    <span>{t('dataTermsOpenOfficial', lang)}</span>
+                    <span aria-hidden>↗</span>
+                  </a>
+                  <p className="font-mono text-[10px] text-[var(--color-text-muted)] break-all">
+                    {officialUrl}
+                  </p>
+                </div>
+              )}
+
+              <p className="border-t border-[var(--color-border)] pt-2 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+                {t('dataTermsDisclaimer', lang)}
+              </p>
+            </div>
+          </div>
+          {popoverPos && (
+            <span
+              aria-hidden
+              style={{ left: `${popoverPos.caretLeft}px` }}
+              className="pointer-events-none absolute -bottom-[5px] -translate-x-1/2 h-2.5 w-2.5 rotate-45 border-r border-b border-[var(--color-border)] bg-[var(--color-bg-secondary)]"
+            />
+          )}
+        </section>
       )}
-    </Chip>
+    </div>
   )
 }
 
