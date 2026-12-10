@@ -213,4 +213,101 @@ describe('ProvidersPage: Mira AI', () => {
     await openPage()
     expect(screen.queryByText('Mira AI')).not.toBeInTheDocument()
   })
+
+  it('promotes the first added Mira AI model when replacing the fresh bundle setup placeholder', async () => {
+    engine.signedIn = true
+    await useAccountStore.getState().refresh()
+    const base = mockRuntimePayload('custom', 'custom/mira-ui-bundle-setup')
+    const bundleConfig: RuntimeConfigPayload = {
+      ...base,
+      providers: {
+        ...base.providers,
+        custom: {
+          api_key_configured: false,
+          api_key_preview: null,
+          api_base: 'http://127.0.0.1:9/v1',
+          models: [],
+          configured: true,
+          enabled: true,
+          display_name: 'Custom',
+          api_key_required: false,
+          api_base_required: true,
+          default_api_base: null,
+          is_oauth: false,
+          is_local: false,
+          is_custom: true,
+        },
+        mira_ai: { ...base.providers.mira_ai, models: [], configured: true, enabled: true },
+      },
+    }
+    vi.mocked(fetchRuntimeConfig).mockResolvedValue(bundleConfig)
+    vi.mocked(fetchProviderModels).mockResolvedValue({
+      provider: 'mira_ai',
+      api_base: null,
+      models: ['mira_ai/qwen3-max'],
+      model_details: [{ id: 'qwen3-max', config_model: 'mira_ai/qwen3-max', allowed: true }],
+      cached: false,
+    })
+    await openPage()
+    fireEvent.click(within(rail()).getAllByRole('button')[2])
+    fireEvent.click(await screen.findByRole('button', { name: t('providersFetchModels', 'en') }))
+    const panel = within(await screen.findByRole('region', { name: t('providersFetchedTitle', 'en') }))
+    fireEvent.click(within(panel.getByText('mira_ai/qwen3-max').closest('li')!).getByRole('button', { name: t('providersAddModel', 'en') }))
+    fireEvent.click(screen.getByText(t('save', 'en')))
+    await waitFor(() => expect(saveProvidersConfig).toHaveBeenCalled())
+    const savedArg = vi.mocked(saveProvidersConfig).mock.calls.at(-1)![0]
+    expect(savedArg.runtime).toMatchObject({ provider: 'mira_ai', model: 'mira_ai/qwen3-max' })
+    expect(savedArg.providers?.mira_ai?.models).toEqual(['mira_ai/qwen3-max'])
+  })
+
+  it('commits a typed model in the manual input when clicking Save directly', async () => {
+    engine.signedIn = true
+    await useAccountStore.getState().refresh()
+    const config = payload('mira_ai', 'mira_ai/deepseek-v3.2')
+    vi.mocked(fetchRuntimeConfig).mockResolvedValue(config)
+    await openPage()
+    const input = await screen.findByPlaceholderText(t('providersModelPlaceholder', 'en'))
+    fireEvent.change(input, { target: { value: 'mira_ai/claude-sonnet-4-6' } })
+    fireEvent.click(screen.getByText(t('save', 'en')))
+    await waitFor(() => expect(saveProvidersConfig).toHaveBeenCalled())
+    expect(vi.mocked(saveProvidersConfig).mock.calls.at(-1)![0].providers?.mira_ai?.models).toEqual([
+      'mira_ai/deepseek-v3.2',
+      'mira_ai/qwen3-max',
+      'mira_ai/claude-sonnet-4-6',
+    ])
+  })
+
+  it('clears the bundle placeholder model when switching Primary Model provider to Mira AI with no curated models', async () => {
+    engine.signedIn = true
+    await useAccountStore.getState().refresh()
+    const base = mockRuntimePayload('custom', 'custom/mira-ui-bundle-setup')
+    const bundleConfig: RuntimeConfigPayload = {
+      ...base,
+      providers: {
+        ...base.providers,
+        custom: {
+          api_key_configured: false,
+          api_key_preview: null,
+          api_base: 'http://127.0.0.1:9/v1',
+          models: [],
+          configured: true,
+          enabled: true,
+          display_name: 'Custom',
+          api_key_required: false,
+          api_base_required: true,
+          default_api_base: null,
+          is_oauth: false,
+          is_local: false,
+          is_custom: true,
+        },
+        mira_ai: { ...base.providers.mira_ai, models: [], configured: true, enabled: true },
+      },
+    }
+    vi.mocked(fetchRuntimeConfig).mockResolvedValue(bundleConfig)
+    await openPage()
+    const primarySelect = screen.getAllByRole('combobox')[0]
+    fireEvent.change(primarySelect, { target: { value: 'mira_ai' } })
+    const primaryModelInput = screen.getAllByRole('combobox')[1] as HTMLInputElement
+    expect(primaryModelInput.value).toBe('')
+  })
 })

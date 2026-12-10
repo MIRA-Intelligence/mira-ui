@@ -56,6 +56,8 @@ const ROLE_LABEL_KEYS: Record<TeamRole, I18nKey> = {
 const MODEL_PARAMS_VIEW = '__model_params__'
 // Sentinel "provider" id selecting the agent runtime settings editor.
 const RUNTIME_VIEW = '__runtime__'
+// Placeholder primary model seeded by the desktop bundle before first-run setup.
+const BUNDLE_SETUP_MODEL = 'custom/mira-ui-bundle-setup'
 
 // Editable form state for the agent runtime knobs (reasoning / temperature /
 // tool iterations / workspace restriction). Persisted to whichever engine the
@@ -476,8 +478,9 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
     setActive((cur) => {
       if (!cur) return cur
       const opts = modelOptionsFor(provider)
-      const keep = provider === 'auto' || opts.length === 0 || opts.includes(cur.model)
-      return { ...cur, provider, model: keep ? cur.model : opts[0] }
+      const isPlaceholder = cur.model === BUNDLE_SETUP_MODEL && provider !== 'custom'
+      const keep = !isPlaceholder && (provider === 'auto' || opts.length === 0 || opts.includes(cur.model))
+      return { ...cur, provider, model: keep ? cur.model : (opts[0] ?? '') }
     })
   }
 
@@ -571,6 +574,15 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
     }
   }
 
+  const promoteFromBundlePlaceholder = (name: string, model: string) => {
+    if (!model) return
+    setActive((cur) => (
+      cur && cur.provider === 'custom' && cur.model === BUNDLE_SETUP_MODEL
+        ? { ...cur, provider: name, model }
+        : cur
+    ))
+  }
+
   const addModel = (name: string, model: string) => {
     const value = model.trim()
     if (!value) return
@@ -579,6 +591,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
       if (existing.includes(value)) return current
       return { ...current, [name]: { ...current[name], models: [...existing, value] } }
     })
+    promoteFromBundlePlaceholder(name, value)
     setNewModel('')
   }
 
@@ -590,6 +603,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   }
 
   const addAllFetched = (name: string) => {
+    const firstAllowed = fetchedModels.find((m) => !fetchedLockedModels.has(m))
     setDrafts((current) => {
       const existing = current[name]?.models ?? []
       const merged = [...existing]
@@ -598,6 +612,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
       }
       return { ...current, [name]: { ...current[name], models: merged } }
     })
+    if (firstAllowed) promoteFromBundlePlaceholder(name, firstAllowed)
   }
 
   const handleSave = async () => {
@@ -612,12 +627,43 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
     setSaving(true)
     setFeedback(null)
     try {
+      // Commit a model typed into the manual input box if the user clicked Save
+      // directly without clicking Add first.
+      const pendingModel = newModel.trim()
+      const canCommitPending = Boolean(
+        pendingModel
+        && selected
+        && selected !== MODEL_PARAMS_VIEW
+        && selected !== RUNTIME_VIEW
+        && drafts[selected]
+        && allSettings[selected]?.managed_by !== 'team',
+      )
+      const draftsToSave: Record<string, ProviderDraft> = canCommitPending && selected
+        ? {
+            ...drafts,
+            [selected]: {
+              ...drafts[selected],
+              models: drafts[selected].models.includes(pendingModel)
+                ? drafts[selected].models
+                : [...drafts[selected].models, pendingModel],
+            },
+          }
+        : drafts
+      const activeToSave: ActiveDraft = (
+        canCommitPending
+        && selected
+        && active.provider === 'custom'
+        && active.model === BUNDLE_SETUP_MODEL
+      )
+        ? { ...active, provider: selected, model: pendingModel }
+        : active
+
       const nextRules = formsToRules(ruleForms)
       const rulesChanged = !payload.team?.model_params
         && JSON.stringify(nextRules) !== JSON.stringify(payload.model_params ?? [])
 
       const providerUpdates: Record<string, ProviderUpdate> = {}
-      for (const [name, draft] of Object.entries(drafts)) {
+      for (const [name, draft] of Object.entries(draftsToSave)) {
         const isNew = Boolean(newProviders[name])
         const original = isNew ? undefined : payload.providers[name]
         if (original?.managed_by === 'team') continue
@@ -639,14 +685,14 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
       }
       for (const name of deletedProviders) providerUpdates[name] = null
 
-      const runtime: Record<string, string | number | boolean | null> = { provider: active.provider }
+      const runtime: Record<string, string | number | boolean | null> = { provider: activeToSave.provider }
       // The backend rejects an empty primary model, so only send it when set.
-      if (active.model.trim()) runtime.model = active.model.trim()
+      if (activeToSave.model.trim()) runtime.model = activeToSave.model.trim()
       if (teamCapable) {
         for (const role of TEAM_ROLES) {
-          runtime[`${role}_provider`] = active[`${role}_provider`]
+          runtime[`${role}_provider`] = activeToSave[`${role}_provider`]
           // Empty role model = inherit primary (sent so the backend can clear it).
-          runtime[`${role}_model`] = active[`${role}_model`].trim()
+          runtime[`${role}_model`] = activeToSave[`${role}_model`].trim()
         }
       }
 
@@ -683,6 +729,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
       setRuntimeConfig(result)
       setPayload(result)
       setDrafts(buildDrafts(result))
+      setNewModel('')
       setNewProviders({})
       setDeletedProviders([])
       setActive(buildActive(result))
