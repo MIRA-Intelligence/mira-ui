@@ -435,21 +435,6 @@ function ModelChip({ model, provider, terms, lang }: {
   return (
     <div ref={root} className="relative flex min-w-0 items-stretch">
       <Chip title={chipTooltip} className={terms ? 'max-w-[260px]' : undefined}>
-        <svg
-          width="10"
-          height="10"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden
-          className="shrink-0 opacity-70"
-        >
-          <path d="M12 2a3 3 0 0 0-3 3v0a3 3 0 0 0-3 3v0a3 3 0 0 0-3 3v0a3 3 0 0 0 3 3v0a3 3 0 0 0 3 3v0a3 3 0 0 0 3 3v0a3 3 0 0 0 3-3v0a3 3 0 0 0 3-3v0a3 3 0 0 0 3-3v0a3 3 0 0 0-3-3v0a3 3 0 0 0-3-3v0a3 3 0 0 0-3-3z" />
-        </svg>
-        <span className="truncate">{model}</span>
         {termsLabel && terms && tone && (
           <button
             ref={triggerRef}
@@ -474,6 +459,7 @@ function ModelChip({ model, provider, terms, lang }: {
             <DataTermsShieldIcon tone={tone} />
           </button>
         )}
+        <span className="truncate">{model}</span>
       </Chip>
 
       {open && terms && (
