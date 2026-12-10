@@ -153,14 +153,22 @@ function resolveApiUrl(apiUrl?: string): string {
 }
 
 async function readRuntimeConfigError(resp: Response, fallback: string): Promise<string> {
-  let errorMessage = ''
+  let raw = ''
   try {
-    const data = await resp.json()
-    errorMessage = typeof data?.error === 'string' ? data.error : JSON.stringify(data)
+    raw = (await resp.text()).trim()
   } catch {
-    errorMessage = await resp.text()
+    return fallback
   }
-  return errorMessage || fallback
+  if (!raw) return fallback
+  try {
+    const data = JSON.parse(raw) as { error?: unknown } | null
+    if (data && typeof data === 'object' && typeof data.error === 'string') {
+      return data.error || fallback
+    }
+    return raw
+  } catch {
+    return raw
+  }
 }
 
 async function postRuntimeConfig(body: unknown, apiUrl?: string, signal?: AbortSignal): Promise<RuntimeConfigPayload> {

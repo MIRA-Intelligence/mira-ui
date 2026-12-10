@@ -17,7 +17,7 @@ const EXPORT_CONFIG: Record<ExportFormat, ExportConfig> = {
     outputPath: 'result/exports/experiment_report.md',
     outputType: 'report',
     recommendedSkills: [
-      'mira_engine/skills/visualization/scientific-visualization/SKILL.md',
+      'mira_engine/skills/builtin_skills/visualization/scientific-visualization/SKILL.md',
     ],
     requirements: [
       'Produce an objective Markdown report summarizing project goal, data, setup, experiments, metrics, findings, limitations, and next steps.',
@@ -33,8 +33,8 @@ const EXPORT_CONFIG: Record<ExportFormat, ExportConfig> = {
     outputPath: 'result/exports/journal_article.docx',
     outputType: 'article_docx',
     recommendedSkills: [
-      'mira_engine/skills/documents/docx/SKILL.md',
-      'mira_engine/skills/visualization/scientific-visualization/SKILL.md',
+      'mira_engine/skills/builtin_skills/documents/docx/SKILL.md',
+      'mira_engine/skills/builtin_skills/visualization/scientific-visualization/SKILL.md',
     ],
     requirements: [
       'Create a real Word-compatible .docx manuscript, not a Markdown-only draft.',
@@ -58,8 +58,8 @@ const EXPORT_CONFIG: Record<ExportFormat, ExportConfig> = {
     outputPath: 'result/exports/presentation.pdf',
     outputType: 'presentation',
     recommendedSkills: [
-      'mira_engine/skills/visualization/scientific-slides/SKILL.md',
-      'mira_engine/skills/visualization/scientific-visualization/SKILL.md',
+      'mira_engine/skills/skills/scientific-slides/SKILL.md',
+      'mira_engine/skills/builtin_skills/visualization/scientific-visualization/SKILL.md',
     ],
     requirements: [
       'Generate a concise scientific slide deck from the project evidence.',
@@ -75,7 +75,7 @@ const EXPORT_CONFIG: Record<ExportFormat, ExportConfig> = {
     outputPath: 'result/exports/slides.bento.html',
     outputType: 'slides',
     recommendedSkills: [
-      'mira_engine/skills/builtin_skills/documents/bento-slides/SKILL.md',
+      'mira_engine/skills/builtin_skills/documents/mira-slides/SKILL.md',
       'mira_engine/skills/builtin_skills/visualization/scientific-visualization/SKILL.md',
     ],
     requirements: [

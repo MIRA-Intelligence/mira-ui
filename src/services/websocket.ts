@@ -36,6 +36,7 @@ const MAX_QUEUED_MESSAGES = 32
 
 class WebSocketClient {
   private ws: WebSocket | null = null
+  private connectionGen = 0
   private reconnectDelay = INITIAL_RECONNECT_DELAY
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private messageHandlers = new Set<MessageHandler>()
@@ -62,6 +63,7 @@ class WebSocketClient {
 
   disconnect(): void {
     this.shouldReconnect = false
+    this.connectionGen += 1
     this.lastDisconnectDetail = null
     this.outbox = []
     if (this.reconnectTimer) {
@@ -69,8 +71,13 @@ class WebSocketClient {
       this.reconnectTimer = null
     }
     if (this.ws) {
-      this.ws.close()
+      const old = this.ws
       this.ws = null
+      old.onopen = null
+      old.onmessage = null
+      old.onclose = null
+      old.onerror = null
+      old.close()
     }
   }
 
@@ -107,14 +114,20 @@ class WebSocketClient {
   }
 
   private _connect(): void {
+    const generation = ++this.connectionGen
+    let socket: WebSocket
     try {
-      this.ws = new WebSocket(withEngineAuth(withTurnEvents(getWsUrl())))
+      socket = new WebSocket(withEngineAuth(withTurnEvents(getWsUrl())))
+      this.ws = socket
     } catch {
       this._scheduleReconnect()
       return
     }
 
-    this.ws.onopen = () => {
+    const isCurrent = () => this.ws === socket && this.connectionGen === generation
+
+    socket.onopen = () => {
+      if (!isCurrent()) return
       recordDiagnostic('websocket.connected')
       this.reconnectDelay = INITIAL_RECONNECT_DELAY
       this.lastDisconnectDetail = null
@@ -122,34 +135,44 @@ class WebSocketClient {
       this.flushOutbox()
     }
 
-    this.ws.onmessage = (event) => {
+    socket.onmessage = (event) => {
+      if (!isCurrent()) return
       try {
         const data: WsResponse = JSON.parse(event.data)
         this.messageHandlers.forEach((h) => h(data))
       } catch { /* ignore malformed */ }
     }
 
-    this.ws.onclose = (event) => {
+    socket.onclose = (event) => {
+      if (!isCurrent()) return
+      this.ws = null
       recordDiagnostic('websocket.closed', { code: event?.code ?? 0 }, undefined, 'WARNING')
       this.lastDisconnectDetail = describeCloseEvent(event, getWsUrl())
       this.statusHandlers.forEach((h) => h(false, this.lastDisconnectDetail))
       this._scheduleReconnect()
     }
 
-    this.ws.onerror = () => {
+    socket.onerror = () => {
+      if (!isCurrent()) return
       recordDiagnostic('websocket.failed', {}, undefined, 'ERROR')
-      this.ws?.close()
+      socket.close()
     }
   }
 
   private _scheduleReconnect(): void {
     if (!this.shouldReconnect) return
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
     // A rejected handshake looks like any other close; pick up a rotated
     // desktop or re-attached Remote-SSH token before trying again.
     void refreshManagedEngineTokens()
     // Jitter keeps many windows/tabs from hammering the engine in lockstep.
     const jitter = Math.random() * 0.3 * this.reconnectDelay
     this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null
+      if (!this.shouldReconnect) return
       this._connect()
     }, this.reconnectDelay + jitter)
     this.reconnectDelay = Math.min(this.reconnectDelay * 2, MAX_RECONNECT_DELAY)

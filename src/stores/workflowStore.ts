@@ -56,6 +56,9 @@ interface WorkflowState {
   clear: () => void
 }
 
+const _inFlightProjectLoads = new Map<string, Promise<void>>()
+const _trailingProjectLoads = new Set<string>()
+
 export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   snapshots: {},
   loadingByProject: {},
@@ -65,38 +68,57 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   selectedCandidateByProject: {},
 
   loadProject: async (projectId) => {
-    set((state) => ({
-      loadingByProject: { ...state.loadingByProject, [projectId]: true },
-      errorByProject: { ...state.errorByProject, [projectId]: null },
-    }))
-    try {
-      const snapshot = await fetchWorkflowSnapshot(projectId)
-      set((state) => {
-        const current = state.snapshots[projectId]
-        const accepted = !current || snapshot.project_sequence >= current.project_sequence
-          ? snapshot
-          : current
-        return {
-          snapshots: { ...state.snapshots, [projectId]: accepted },
-          loadingByProject: { ...state.loadingByProject, [projectId]: false },
-          selectedRunByProject: {
-            ...state.selectedRunByProject,
-            [projectId]: state.selectedRunByProject[projectId]
-              ?? accepted.workflow.selected_run_id
-              ?? accepted.runs.at(-1)?.run_id
-              ?? null,
-          },
-        }
-      })
-    } catch (error) {
-      set((state) => ({
-        loadingByProject: { ...state.loadingByProject, [projectId]: false },
-        errorByProject: {
-          ...state.errorByProject,
-          [projectId]: error instanceof Error ? error.message : String(error),
-        },
-      }))
+    const existing = _inFlightProjectLoads.get(projectId)
+    if (existing) {
+      _trailingProjectLoads.add(projectId)
+      return existing
     }
+    const runLoad = async () => {
+      do {
+        _trailingProjectLoads.delete(projectId)
+        set((state) => ({
+          loadingByProject: { ...state.loadingByProject, [projectId]: true },
+          errorByProject: { ...state.errorByProject, [projectId]: null },
+        }))
+        try {
+          const snapshot = await fetchWorkflowSnapshot(projectId)
+          set((state) => {
+            const current = state.snapshots[projectId]
+            const accepted = !current || snapshot.project_sequence >= current.project_sequence
+              ? snapshot
+              : current
+            return {
+              snapshots: { ...state.snapshots, [projectId]: accepted },
+              loadingByProject: { ...state.loadingByProject, [projectId]: false },
+              selectedRunByProject: {
+                ...state.selectedRunByProject,
+                [projectId]: state.selectedRunByProject[projectId]
+                  ?? accepted.workflow.selected_run_id
+                  ?? accepted.runs.at(-1)?.run_id
+                  ?? null,
+              },
+            }
+          })
+        } catch (error) {
+          set((state) => ({
+            loadingByProject: { ...state.loadingByProject, [projectId]: false },
+            errorByProject: {
+              ...state.errorByProject,
+              [projectId]: error instanceof Error ? error.message : String(error),
+            },
+          }))
+          break
+        }
+      } while (_trailingProjectLoads.has(projectId))
+    }
+    const promise = runLoad().finally(() => {
+      if (_inFlightProjectLoads.get(projectId) === promise) {
+        _inFlightProjectLoads.delete(projectId)
+      }
+      _trailingProjectLoads.delete(projectId)
+    })
+    _inFlightProjectLoads.set(projectId, promise)
+    return promise
   },
 
   createRun: async (projectId, moduleType, intent, options) => {
@@ -279,6 +301,11 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     const errorByProject = { ...state.errorByProject }
     const selectedRunByProject = { ...state.selectedRunByProject }
     const selectedCandidateByProject = { ...state.selectedCandidateByProject }
+    const activityByRun = { ...state.activityByRun }
+    const removedRuns = state.snapshots[projectId]?.runs ?? []
+    for (const run of removedRuns) {
+      delete activityByRun[run.run_id]
+    }
     delete snapshots[projectId]
     delete loadingByProject[projectId]
     delete errorByProject[projectId]
@@ -288,16 +315,21 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
       snapshots,
       loadingByProject,
       errorByProject,
+      activityByRun,
       selectedRunByProject,
       selectedCandidateByProject,
     }
   }),
-  clear: () => set({
-    snapshots: {},
-    loadingByProject: {},
-    errorByProject: {},
-    activityByRun: {},
-    selectedRunByProject: {},
-    selectedCandidateByProject: {},
-  }),
+  clear: () => {
+    _inFlightProjectLoads.clear()
+    _trailingProjectLoads.clear()
+    set({
+      snapshots: {},
+      loadingByProject: {},
+      errorByProject: {},
+      activityByRun: {},
+      selectedRunByProject: {},
+      selectedCandidateByProject: {},
+    })
+  },
 }))

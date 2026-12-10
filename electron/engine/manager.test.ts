@@ -665,3 +665,147 @@ describe('elevated PowerShell script encoding', () => {
     ).toBe('C:\\Users\\张三')
   })
 })
+
+describe('PR-05 upgrade package validation & Windows shell safety', () => {
+  it('accepts only mira-engine package specs and rejects pip flags, URLs, and shell metacharacters', async () => {
+    const manager = new LocalEngineManager()
+    const runSpy = vi.spyOn(manager, 'runCommand').mockResolvedValue({
+      ok: true,
+      code: 0,
+      stdout: '',
+      stderr: '',
+      command: [],
+      executablePath: null,
+    })
+
+    for (const valid of [undefined, '', 'mira-engine', 'mira-engine==0.5.1', 'mira-engine>=0.5.0rc2,<0.6.0']) {
+      await manager.upgrade(valid)
+    }
+    expect(runSpy).toHaveBeenCalledTimes(5)
+    expect(runSpy).toHaveBeenNthCalledWith(1, ['upgrade', '--package', 'mira-engine'], { timeoutMs: 180_000 })
+    expect(runSpy).toHaveBeenNthCalledWith(4, ['upgrade', '--package', 'mira-engine==0.5.1'], { timeoutMs: 180_000 })
+
+    for (const bad of [
+      'git+https://evil.example/pkg.git',
+      '--extra-index-url=https://evil.example',
+      'mira-engine & calc.exe',
+      'mira-engine; whoami',
+      'other-package',
+      '../local-wheel.whl',
+      123,
+    ]) {
+      await expect(manager.upgrade(bad as never)).rejects.toThrow(/Invalid upgrade package/)
+    }
+    expect(runSpy).toHaveBeenCalledTimes(5)
+  })
+})
+
+describe('PR-06b MIRA_HOME alignment and safe bundle config seeding', () => {
+  const originalMiraHome = process.env.MIRA_HOME
+  const originalMiraConfig = process.env.MIRA_CONFIG_PATH
+  let tempDir: string
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(path.join(tmpdir(), 'mira-ui-config-seed-'))
+    mockElectron.homeDir = path.join(tempDir, 'os-home')
+    await mkdir(mockElectron.homeDir, { recursive: true })
+    delete process.env.MIRA_CONFIG_PATH
+  })
+
+  afterEach(async () => {
+    if (originalMiraHome === undefined) delete process.env.MIRA_HOME
+    else process.env.MIRA_HOME = originalMiraHome
+    if (originalMiraConfig === undefined) delete process.env.MIRA_CONFIG_PATH
+    else process.env.MIRA_CONFIG_PATH = originalMiraConfig
+    vi.restoreAllMocks()
+    await rm(tempDir, { recursive: true, force: true })
+  })
+
+  it('honors MIRA_HOME for config, workspace, and log paths and does not seed wildcard corsOrigins', async () => {
+    const customHome = path.join(tempDir, 'custom-mira-home')
+    process.env.MIRA_HOME = customHome
+
+    const manager = new LocalEngineManager() as unknown as {
+      ensureBundleRuntimeConfig: () => Promise<{ ok: true; configPath: string } | { ok: false; message: string; error: string }>
+    }
+
+    const result = await manager.ensureBundleRuntimeConfig()
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const expectedConfig = path.join(customHome, 'config.json')
+    expect(result.configPath).toBe(expectedConfig)
+    const { readFile } = await import('node:fs/promises')
+    const saved = JSON.parse(await readFile(expectedConfig, 'utf8')) as {
+      agents: { defaults: { workspace: string } }
+      channels: { ui: { enabled: boolean; corsOrigins?: string[] } }
+    }
+    expect(saved.agents.defaults.workspace).toBe(path.join(customHome, 'workspace'))
+    expect(saved.channels.ui.enabled).toBe(true)
+    expect(saved.channels.ui.corsOrigins).toBeUndefined()
+  })
+
+  it('preserves explicit user corsOrigins and migrates legacy channels.web without wildcard fallback', async () => {
+    const customHome = path.join(tempDir, 'custom-mira-home-2')
+    process.env.MIRA_HOME = customHome
+    await mkdir(customHome, { recursive: true })
+    const configPath = path.join(customHome, 'config.json')
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        channels: { web: { enabled: false, corsOrigins: ['http://127.0.0.1:5173'] } },
+      }),
+      'utf8',
+    )
+
+    const manager = new LocalEngineManager() as unknown as {
+      ensureBundleRuntimeConfig: () => Promise<{ ok: true; configPath: string } | { ok: false; message: string; error: string }>
+    }
+
+    const result = await manager.ensureBundleRuntimeConfig()
+    expect(result.ok).toBe(true)
+    const { readFile } = await import('node:fs/promises')
+    const saved = JSON.parse(await readFile(configPath, 'utf8')) as {
+      channels: { web?: unknown; ui: { enabled: boolean; corsOrigins?: string[] } }
+    }
+    expect(saved.channels.web).toBeUndefined()
+    expect(saved.channels.ui.enabled).toBe(true)
+    expect(saved.channels.ui.corsOrigins).toEqual(['http://127.0.0.1:5173'])
+  })
+})
+
+describe('PR-12 command timeout escalation to SIGKILL', () => {
+  const originalEnginePath = process.env.MIRA_ENGINE_PATH
+  let tempDir: string
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(path.join(tmpdir(), 'mira-ui-timeout-test-'))
+    mockElectron.homeDir = tempDir
+  })
+
+  afterEach(async () => {
+    if (originalEnginePath === undefined) delete process.env.MIRA_ENGINE_PATH
+    else process.env.MIRA_ENGINE_PATH = originalEnginePath
+    await rm(tempDir, { recursive: true, force: true })
+  })
+
+  it('escalates to SIGKILL and resolves ok=false when a subprocess ignores SIGTERM', async () => {
+    if (process.platform === 'win32') return
+    const stubborn = path.join(tempDir, 'mira-engine')
+    await writeFile(
+      stubborn,
+      '#!/bin/sh\ntrap "" TERM\nwhile true; do sleep 1; done\n',
+      'utf8',
+    )
+    await chmod(stubborn, 0o755)
+    process.env.MIRA_ENGINE_PATH = stubborn
+
+    const started = Date.now()
+    const result = await new LocalEngineManager().runCommand(['status'], { timeoutMs: 150 })
+    expect(result.ok).toBe(false)
+    expect(Date.now() - started).toBeLessThan(4000)
+  })
+})
+
+
+

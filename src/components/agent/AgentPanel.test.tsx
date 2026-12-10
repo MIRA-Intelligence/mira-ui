@@ -76,6 +76,12 @@ describe('AgentPanel keyboard behavior', () => {
     expect(screen.queryByRole('option', { name: 'xhigh' })).toBeNull()
     setLevels([])
     expect(picker).toBeDisabled()
+    // Clicking the unavailable thinking effort control gives visible explanation feedback instead of silent no-op.
+    const hintButton = screen.getByRole('button', { name: /Reasoning effort/i })
+    fireEvent.click(hintButton)
+    expect(screen.getByRole('status', { name: 'Reasoning effort' })).toHaveTextContent(/no verified manual effort levels/i)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('status', { name: 'Reasoning effort' })).toBeNull()
     expect(screen.getByRole('option', { name: 'Model default' })).toBeInTheDocument()
     setLevels(undefined)
     expect(picker).toBeDisabled()

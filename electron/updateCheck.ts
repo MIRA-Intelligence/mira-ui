@@ -1,8 +1,10 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import type { IpcMainInvokeEvent } from 'electron'
 import { request } from 'node:https'
 
 import { compareVersions, isPrerelease, parseVersion } from '../src/lib/version'
 import { getAutoCheckUpdates, getSkippedVersions, setAutoCheckUpdates, setSkippedVersions } from './appState'
+import { isMainFrameSender } from './engineToken'
 
 // GitHub repo to query for releases. Hard-coded since we own the repo and
 // shipping a setting for "where to check for updates" would invite confusion.
@@ -13,6 +15,11 @@ const RELEASES_API = `https://api.github.com/repos/${RELEASES_OWNER}/${RELEASES_
 // Soft cache so background re-checks (and a quick double-tap of "Check now")
 // don't burn the unauthenticated 60-req/hour GitHub API budget.
 const CACHE_TTL_MS = 60 * 60 * 1000
+// Transient offline errors use a short backoff instead of suppressing checks for 1 hour.
+const ERROR_CACHE_TTL_MS = 2 * 60 * 1000
+const MAX_REDIRECTS = 5
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+const REQUEST_DEADLINE_MS = 10_000
 
 // Renderer-facing payload describing an actionable update offer.
 export interface UpdateInfo {
@@ -27,6 +34,7 @@ export interface UpdateInfo {
 
 interface CacheEntry {
   checkedAt: number
+  ttlMs: number
   includePrereleases: boolean
   result: UpdateInfo | null
 }
@@ -44,8 +52,22 @@ interface RawRelease {
 let cache: CacheEntry | null = null
 let getMainWindow: (() => BrowserWindow | null) | null = null
 
-function fetchJson(url: string): Promise<unknown> {
+function fetchJson(url: string, hops = 0, deadline = Date.now() + REQUEST_DEADLINE_MS): Promise<unknown> {
+  if (hops > MAX_REDIRECTS) {
+    return Promise.reject(new Error(`Too many redirects (${MAX_REDIRECTS})`))
+  }
+  const remaining = deadline - Date.now()
+  if (remaining <= 0) {
+    return Promise.reject(new Error('Update check request timed out'))
+  }
   return new Promise((resolve, reject) => {
+    let settled = false
+    const finish = (fn: () => void) => {
+      if (settled) return
+      settled = true
+      clearTimeout(totalTimer)
+      fn()
+    }
     const req = request(
       url,
       {
@@ -58,27 +80,54 @@ function fetchJson(url: string): Promise<unknown> {
       (res) => {
         const status = res.statusCode ?? 0
         if (status >= 300 && status < 400 && res.headers.location) {
-          fetchJson(res.headers.location).then(resolve, reject)
+          res.resume()
+          let nextUrl: string
+          try {
+            nextUrl = new URL(res.headers.location, url).toString()
+          } catch {
+            finish(() => reject(new Error(`Invalid redirect location: ${res.headers.location}`)))
+            return
+          }
+          fetchJson(nextUrl, hops + 1, deadline).then(
+            (v) => finish(() => resolve(v)),
+            (e) => finish(() => reject(e)),
+          )
           return
         }
         if (status < 200 || status >= 300) {
           res.resume()
-          reject(new Error(`HTTP ${status} from ${url}`))
+          finish(() => reject(new Error(`HTTP ${status} from ${url}`)))
           return
         }
         const chunks: Buffer[] = []
-        res.on('data', (c) => chunks.push(Buffer.from(c)))
-        res.on('end', () => {
-          try {
-            resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))
-          } catch (e) {
-            reject(e instanceof Error ? e : new Error(String(e)))
+        let totalBytes = 0
+        res.on('data', (c) => {
+          const buf = Buffer.from(c)
+          totalBytes += buf.length
+          if (totalBytes > MAX_RESPONSE_BYTES) {
+            res.destroy()
+            finish(() => reject(new Error(`Update response exceeded ${MAX_RESPONSE_BYTES} bytes`)))
+            return
           }
+          chunks.push(buf)
+        })
+        res.on('error', (err) => finish(() => reject(err)))
+        res.on('end', () => {
+          finish(() => {
+            try {
+              resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+            } catch (e) {
+              reject(e instanceof Error ? e : new Error(String(e)))
+            }
+          })
         })
       },
     )
-    req.on('error', reject)
-    req.setTimeout(10_000, () => {
+    const totalTimer = setTimeout(() => {
+      req.destroy(new Error('Update check request timed out'))
+    }, remaining)
+    req.on('error', (err) => finish(() => reject(err)))
+    req.setTimeout(remaining, () => {
       req.destroy(new Error('Update check request timed out'))
     })
     req.end()
@@ -118,7 +167,7 @@ export async function checkForUpdates(opts: {
     !opts.forceRefresh &&
     cache &&
     cache.includePrereleases === includePrereleases &&
-    now - cache.checkedAt < CACHE_TTL_MS
+    now - cache.checkedAt < cache.ttlMs
   ) {
     return cache.result
   }
@@ -128,14 +177,14 @@ export async function checkForUpdates(opts: {
     payload = await fetchJson(RELEASES_API)
   } catch (err) {
     // Network failures are common (offline laptops, captive portals); never
-    // throw to the renderer — just skip this check and try again later.
+    // throw to the renderer — apply a short backoff rather than a 1h cache.
     console.warn('[update] fetch failed:', err instanceof Error ? err.message : err)
-    cache = { checkedAt: now, includePrereleases, result: null }
+    cache = { checkedAt: now, ttlMs: ERROR_CACHE_TTL_MS, includePrereleases, result: null }
     return null
   }
 
   if (!Array.isArray(payload)) {
-    cache = { checkedAt: now, includePrereleases, result: null }
+    cache = { checkedAt: now, ttlMs: CACHE_TTL_MS, includePrereleases, result: null }
     return null
   }
 
@@ -146,7 +195,7 @@ export async function checkForUpdates(opts: {
     .filter((r) => includePrereleases || !r.isPrerelease)
 
   if (candidates.length === 0) {
-    cache = { checkedAt: now, includePrereleases, result: null }
+    cache = { checkedAt: now, ttlMs: CACHE_TTL_MS, includePrereleases, result: null }
     return null
   }
 
@@ -166,12 +215,12 @@ export async function checkForUpdates(opts: {
   const current = parseVersion(app.getVersion())
   const bestParsed = parseVersion(best.tagName)
   if (!current || !bestParsed) {
-    cache = { checkedAt: now, includePrereleases, result: null }
+    cache = { checkedAt: now, ttlMs: CACHE_TTL_MS, includePrereleases, result: null }
     return null
   }
   const isNewer = compareVersions(bestParsed, current) === 1
   const result = isNewer ? best : null
-  cache = { checkedAt: now, includePrereleases, result }
+  cache = { checkedAt: now, ttlMs: CACHE_TTL_MS, includePrereleases, result }
   return result
 }
 
@@ -184,12 +233,29 @@ async function notifyRendererIfActionable(info: UpdateInfo | null): Promise<void
   win.webContents.send('update:available', info)
 }
 
+export function isAllowedReleaseUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false
+  try {
+    const u = new URL(raw)
+    if (u.protocol !== 'https:') return false
+    return u.hostname === 'github.com' || u.hostname.endsWith('.github.com')
+  } catch {
+    return false
+  }
+}
+
 export function registerUpdateCheck(getWindow: () => BrowserWindow | null): void {
   getMainWindow = getWindow
+  const requireMainFrame = (event: IpcMainInvokeEvent) => {
+    if (!isMainFrameSender(event, getWindow()?.webContents)) {
+      throw new Error('Invalid update sender')
+    }
+  }
 
   ipcMain.handle(
     'update:check',
-    async (_event, opts?: { includePrereleases?: boolean; forceRefresh?: boolean }) => {
+    async (event, opts?: { includePrereleases?: boolean; forceRefresh?: boolean }) => {
+      requireMainFrame(event)
       const info = await checkForUpdates({
         includePrereleases: !!opts?.includePrereleases,
         forceRefresh: !!opts?.forceRefresh,
@@ -201,23 +267,22 @@ export function registerUpdateCheck(getWindow: () => BrowserWindow | null): void
     },
   )
 
-  ipcMain.handle('update:get-app-version', () => app.getVersion())
+  ipcMain.handle('update:get-app-version', (event) => {
+    requireMainFrame(event)
+    return app.getVersion()
+  })
 
-  ipcMain.handle('update:open-release', async (_event, url: string) => {
-    if (typeof url !== 'string') return false
-    // Restrict to github.com to avoid being weaponized as an arbitrary URL
-    // launcher via a compromised renderer.
-    try {
-      const u = new URL(url)
-      if (u.hostname !== 'github.com' && !u.hostname.endsWith('.github.com')) return false
-    } catch {
-      return false
-    }
+  ipcMain.handle('update:open-release', async (event, url: unknown) => {
+    requireMainFrame(event)
+    // Restrict to https://github.com to avoid being weaponized as an arbitrary
+    // URL launcher via a compromised renderer.
+    if (!isAllowedReleaseUrl(url)) return false
     await shell.openExternal(url)
     return true
   })
 
-  ipcMain.handle('update:skip-version', async (_event, version: string) => {
+  ipcMain.handle('update:skip-version', async (event, version: string) => {
+    requireMainFrame(event)
     if (typeof version !== 'string' || !version) return false
     const skippedVersions = await getSkippedVersions()
     if (!skippedVersions.includes(version)) {
@@ -226,18 +291,24 @@ export function registerUpdateCheck(getWindow: () => BrowserWindow | null): void
     return true
   })
 
-  ipcMain.handle('update:get-skipped-versions', async () => {
+  ipcMain.handle('update:get-skipped-versions', async (event) => {
+    requireMainFrame(event)
     return getSkippedVersions()
   })
 
-  ipcMain.handle('update:reset-skipped-versions', async () => {
+  ipcMain.handle('update:reset-skipped-versions', async (event) => {
+    requireMainFrame(event)
     await setSkippedVersions([])
     return true
   })
 
-  ipcMain.handle('update:get-auto-check', async () => getAutoCheckUpdates())
+  ipcMain.handle('update:get-auto-check', async (event) => {
+    requireMainFrame(event)
+    return getAutoCheckUpdates()
+  })
 
-  ipcMain.handle('update:set-auto-check', async (_event, value: unknown) => {
+  ipcMain.handle('update:set-auto-check', async (event, value: unknown) => {
+    requireMainFrame(event)
     if (typeof value !== 'boolean') return false
     await setAutoCheckUpdates(value)
     return true
@@ -246,8 +317,8 @@ export function registerUpdateCheck(getWindow: () => BrowserWindow | null): void
 
 // Schedule the boot-time check. Wait long enough that we don't compete with
 // the local-engine bootstrap for renderer attention.
-export function scheduleBootCheck(opts: { includePrereleases: boolean }): void {
-  setTimeout(() => {
+export function scheduleBootCheck(opts: { includePrereleases: boolean }): () => void {
+  const timer = setTimeout(() => {
     void getAutoCheckUpdates()
       .then((enabled) => (enabled ? checkForUpdates({ includePrereleases: opts.includePrereleases }) : null))
       .then(notifyRendererIfActionable)
@@ -255,4 +326,6 @@ export function scheduleBootCheck(opts: { includePrereleases: boolean }): void {
         console.warn('[update] boot check failed:', err instanceof Error ? err.message : err)
       })
   }, 5_000)
+  timer.unref?.()
+  return () => clearTimeout(timer)
 }

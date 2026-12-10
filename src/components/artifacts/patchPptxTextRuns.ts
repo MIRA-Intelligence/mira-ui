@@ -86,7 +86,7 @@ function applyRunProps(owner: Document, run: Element, props: Element): number {
   return 1
 }
 
-function patchDocument({ doc, ancestors }: SlideDocument): number {
+export function patchPptxTextRunsDocument({ doc, ancestors }: SlideDocument): number {
   let patched = 0
   for (const shape of Array.from(doc.getElementsByTagName('p:sp'))) {
     const txBody = firstByTag(shape, 'p:txBody')
@@ -117,5 +117,5 @@ function patchDocument({ doc, ancestors }: SlideDocument): number {
  * writes the formatting each placeholder actually inherits onto its own runs.
  */
 export function patchPptxTextRuns(buffer: ArrayBuffer): Promise<ArrayBuffer> {
-  return mapSlidePackage(buffer, patchDocument)
+  return mapSlidePackage(buffer, patchPptxTextRunsDocument)
 }

@@ -104,10 +104,10 @@ describe('feedback service (full paths)', () => {
   })
 
   it('exposes invite urls', async () => {
-    expect(getInviteUrl()).toContain('feishu.cn')
+    expect(getInviteUrl()).toBeNull()
     mocked.fetchFeedbackConfig.mockResolvedValueOnce({ configured: true, inviteUrl: 'https://real-invite' })
     expect(await fetchInviteUrl()).toBe('https://real-invite')
     mocked.fetchFeedbackConfig.mockResolvedValueOnce({ configured: true, inviteUrl: null })
-    expect(await fetchInviteUrl()).toContain('feishu.cn')
+    expect(await fetchInviteUrl()).toBeNull()
   })
 })

@@ -105,4 +105,19 @@ describe('MeshPeersChip', () => {
     expect(screen.getByText('macminim1-698b')).toBeTruthy()
     expect(screen.getByText('exec, read_file')).toBeTruthy()
   })
+
+  it('stops 10s polling after receiving 404 from an older engine (PR-17)', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }))
+      render(<MeshPeersChip />)
+      await vi.advanceTimersByTimeAsync(10)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(35_000)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

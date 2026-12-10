@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { engineTokenOrigin, useSettingsStore, type DeploymentMode, type Theme, type Language, type SendShortcut } from '@/stores/settingsStore'
 import { probeEngineCompatibility } from '@/services/engine'
 import {
@@ -67,12 +68,31 @@ function remoteWsFallback(): string {
   return `${proto}://${host}:18790/ws`
 }
 
-function storedEngineToken(store: ReturnType<typeof useSettingsStore.getState>, apiUrl: string): string {
+type SettingsDraftSource = Pick<
+  ReturnType<typeof useSettingsStore.getState>,
+  | 'engineTokens'
+  | 'workspacePath'
+  | 'theme'
+  | 'language'
+  | 'deploymentMode'
+  | 'apiUrl'
+  | 'wsUrl'
+  | 'sshHost'
+  | 'sshMiraCommand'
+  | 'serverUrl'
+  | 'showProgressMessages'
+  | 'showToolCallHistory'
+  | 'streamResponses'
+  | 'sendShortcut'
+  | 'receivePrereleases'
+>
+
+function storedEngineToken(store: Pick<SettingsDraftSource, 'engineTokens'>, apiUrl: string): string {
   const origin = engineTokenOrigin(apiUrl)
   return origin ? store.engineTokens[origin] ?? '' : ''
 }
 
-function createDraft(store: ReturnType<typeof useSettingsStore.getState>): SettingsDraft {
+function createDraft(store: SettingsDraftSource): SettingsDraft {
   return {
     workspacePath: store.workspacePath,
     theme: store.theme,
@@ -152,7 +172,55 @@ function latestStoredProfile(
 }
 
 export function SettingsModal() {
-  const store = useSettingsStore()
+  const store = useSettingsStore(
+    useShallow((s) => ({
+      settingsOpen: s.settingsOpen,
+      settingsTab: s.settingsTab,
+      setSettingsTab: s.setSettingsTab,
+      closeSettings: s.closeSettings,
+      engineStatus: s.engineStatus,
+      localEnginePhase: s.localEnginePhase,
+      engineVersion: s.engineVersion,
+      localEngineExecutablePath: s.localEngineExecutablePath,
+      engineMessage: s.engineMessage,
+      runtimeConfig: s.runtimeConfig,
+      engineProfiles: s.engineProfiles,
+      engineTokens: s.engineTokens,
+      workspacePath: s.workspacePath,
+      theme: s.theme,
+      language: s.language,
+      deploymentMode: s.deploymentMode,
+      apiUrl: s.apiUrl,
+      wsUrl: s.wsUrl,
+      sshHost: s.sshHost,
+      sshMiraCommand: s.sshMiraCommand,
+      serverUrl: s.serverUrl,
+      showProgressMessages: s.showProgressMessages,
+      showToolCallHistory: s.showToolCallHistory,
+      streamResponses: s.streamResponses,
+      sendShortcut: s.sendShortcut,
+      receivePrereleases: s.receivePrereleases,
+      setTheme: s.setTheme,
+      setLanguage: s.setLanguage,
+      setShowProgressMessages: s.setShowProgressMessages,
+      setShowToolCallHistory: s.setShowToolCallHistory,
+      setStreamResponses: s.setStreamResponses,
+      setSendShortcut: s.setSendShortcut,
+      setReceivePrereleases: s.setReceivePrereleases,
+      setEngineToken: s.setEngineToken,
+      setDeploymentMode: s.setDeploymentMode,
+      setConnectionEndpoints: s.setConnectionEndpoints,
+      setRuntimeConfig: s.setRuntimeConfig,
+      setRuntimeConfigLoaded: s.setRuntimeConfigLoaded,
+      setRuntimeConfigError: s.setRuntimeConfigError,
+      setEngineBootstrap: s.setEngineBootstrap,
+      setSshMiraCommand: s.setSshMiraCommand,
+      setSshManuallyDisconnected: s.setSshManuallyDisconnected,
+      setSshHost: s.setSshHost,
+      setTeamServer: s.setTeamServer,
+      setConnectionMessage: s.setConnectionMessage,
+    })),
+  )
   const { settingsOpen, closeSettings } = store
   const remoteSshStatus = useRemoteSshStore((s) => s.status)
   const [sshHosts, setSshHosts] = useState<string[]>([])

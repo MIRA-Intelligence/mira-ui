@@ -1,5 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { useShallow } from 'zustand/react/shallow'
 import { t, type I18nKey } from '@/i18n'
 import { remoteSshMessage } from '@/lib/remoteSshMessages'
 import { useRemoteInstallStore, type RemoteInstallError } from '@/stores/remoteInstallStore'
@@ -38,7 +39,22 @@ export function RemoteInstallDialog() {
   const sshHost = useSettingsStore((s) => s.sshHost)
   const sshMiraCommand = useSettingsStore((s) => s.sshMiraCommand)
   const status = useRemoteSshStore((s) => s.status)
-  const install = useRemoteInstallStore()
+  const install = useRemoteInstallStore(
+    useShallow((s) => ({
+      step: s.step,
+      host: s.host,
+      reason: s.reason,
+      detail: s.detail,
+      miraPath: s.miraPath,
+      plan: s.plan,
+      version: s.version,
+      log: s.log,
+      error: s.error,
+      dismiss: s.dismiss,
+      install: s.install,
+      cancel: s.cancel,
+    })),
+  )
   const logRef = useRef<HTMLPreElement>(null)
 
   useEffect(() => {

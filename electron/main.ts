@@ -1,6 +1,5 @@
 import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell } from 'electron'
 import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
-import { join } from 'path'
 import { LocalEngineManager } from './engine/manager'
 import { getLastDeploymentMode, getSshMiraPath, isDeploymentModeHint, setLastDeploymentMode, setSshMiraPath } from './appState'
 import { registerUpdateCheck, scheduleBootCheck } from './updateCheck'
@@ -11,6 +10,7 @@ import { SshPromptBroker } from './sshPrompt'
 import { SESSION_FILE, TEAM_SERVER_CHANNELS, TeamServerManager, registerTeamServerIpc, safeStorageCodec } from './teamServer'
 import { initializeDesktopDiagnostics, logDesktopEvent, pruneNativeCrashDumps, recordRendererDiagnostic } from './diagnostics'
 import { isExternalWebUrl, urlScheme } from './externalLinks'
+import { diagnosticLevelFor } from '../src/lib/diagnosticPrivacy'
 import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -56,7 +56,7 @@ const sshAskpass = new AskpassService({
 })
 const remoteSsh = hasSingleInstanceLock
   ? new RemoteSshManager({
-    ...defaultRemoteSshDeps((event, fields) => logDesktopEvent(event, fields)),
+    ...defaultRemoteSshDeps((event, fields) => logDesktopEvent(event, fields, undefined, diagnosticLevelFor(event, fields))),
     openAskpass: (handler) => sshAskpass.open(handler),
     controlDir: () => sshAskpass.controlDir(),
     prompt: (request, signal) => sshPrompts.request(request, signal),
@@ -70,9 +70,18 @@ const teamServer = hasSingleInstanceLock
     fetch: (url, init) => net.fetch(url, init),
     storePath: () => path.join(app.getPath('userData'), SESSION_FILE),
     codec: safeStorageCodec(safeStorage),
-    log: (event, fields) => logDesktopEvent(event, fields),
+    log: (event, fields) => logDesktopEvent(event, fields, undefined, diagnosticLevelFor(event, fields)),
   })
   : null
+
+export function isAllowedExternalUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -83,7 +92,7 @@ function createWindow() {
     titleBarStyle: 'hiddenInset',
     backgroundColor: '#0d1117',
     webPreferences: {
-      preload: join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -116,7 +125,7 @@ function createWindow() {
   // returned promise become an unhandled rejection.
   const loading = process.env.VITE_DEV_SERVER_URL
     ? win.loadURL(process.env.VITE_DEV_SERVER_URL)
-    : win.loadFile(join(__dirname, '../dist/index.html'))
+    : win.loadFile(path.join(__dirname, '../dist/index.html'))
   void loading?.catch((error) => logDesktopEvent('renderer.load_rejected', { window_id: win.id }, error, 'ERROR'))
 
   mainWindow = win
@@ -155,11 +164,17 @@ function initializeApp() {
     if (mainWindow && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.send('remote-ssh:install-output', chunk)
   })
 
+  const isTrustedMainFrame = (event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>) =>
+    isMainFrameSender(event, mainWindow?.webContents)
+  const requireTrustedMainFrame = (event: IpcMainInvokeEvent, label: string) => {
+    if (!isTrustedMainFrame(event)) throw new Error(`Invalid ${label} sender`)
+  }
+
   let received = 0
   let dropped = 0
   let bucketStarted = Date.now()
   ipcMain.on('diagnostics:record', (event, payload: unknown) => {
-    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return
+    if (!isTrustedMainFrame(event)) return
     if (Date.now() - bucketStarted >= 1000) {
       if (dropped) logDesktopEvent('diagnostics.renderer_rate_limited', { count: dropped }, undefined, 'WARNING')
       bucketStarted = Date.now(); received = 0; dropped = 0
@@ -207,7 +222,7 @@ function initializeApp() {
     } finally { exportInFlight = false }
   }
   ipcMain.handle('diagnostics:export', async (event, options?: { includeLocalEngine?: boolean }) => {
-    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error('Invalid diagnostic sender')
+    requireTrustedMainFrame(event, 'diagnostic')
     return exportDesktopDiagnostics(options?.includeLocalEngine === true)
   })
   Menu.setApplicationMenu(Menu.buildFromTemplate([
@@ -222,12 +237,15 @@ function initializeApp() {
     } }] },
   ]))
 
-  ipcMain.handle('engine:bootstrap', async (_event, options?: { force?: boolean }) => engineManager.bootstrapLocalEngine(options))
+  ipcMain.handle('engine:bootstrap', async (event, options?: { force?: boolean }) => {
+    requireTrustedMainFrame(event, 'engine')
+    return engineManager.bootstrapLocalEngine(options)
+  })
   ipcMain.handle('engine:gateway-token', async (event) => (
-    isMainFrameSender(event, mainWindow?.webContents) ? readGatewayToken(miraHome()) : null
+    isTrustedMainFrame(event) ? readGatewayToken(miraHome()) : null
   ))
   const requireMainFrame = (event: IpcMainInvokeEvent) => {
-    if (!isMainFrameSender(event, mainWindow?.webContents)) throw new Error('Invalid remote SSH sender')
+    requireTrustedMainFrame(event, 'remote SSH')
   }
   ipcMain.handle('remote-ssh:connect', async (event, host: unknown, miraCommand: unknown) => {
     requireMainFrame(event)
@@ -260,29 +278,56 @@ function initializeApp() {
     return remoteSsh.cancelInstall()
   })
   ipcMain.handle('remote-ssh:token', async (event) => (
-    isMainFrameSender(event, mainWindow?.webContents) ? remoteSsh.getToken() : null
+    isTrustedMainFrame(event) ? remoteSsh.getToken() : null
   ))
   ipcMain.handle('remote-ssh:hosts', async (event) => (
-    isMainFrameSender(event, mainWindow?.webContents) ? readSshConfigHosts(app.getPath('home')) : []
+    isTrustedMainFrame(event) ? readSshConfigHosts(app.getPath('home')) : []
   ))
-  registerTeamServerIpc(ipcMain, teamServer, (event) => isMainFrameSender(event as IpcMainInvokeEvent, mainWindow?.webContents))
-  ipcMain.handle('engine:bootstrap-state', async () => engineManager.getState())
-  ipcMain.handle('engine:status', async () => engineManager.status())
-  ipcMain.handle('engine:start', async () => engineManager.start())
-  ipcMain.handle('engine:stop', async () => engineManager.stop())
-  ipcMain.handle('engine:restart', async () => engineManager.restart())
-  ipcMain.handle('engine:doctor', async () => engineManager.doctor())
-  ipcMain.handle('engine:install-service', async () => engineManager.installService())
-  ipcMain.handle('engine:repair-service', async () => engineManager.repairLocalEngineService())
-  ipcMain.handle('engine:upgrade', async (_event, packageName?: string) => {
-    return engineManager.upgrade(packageName || 'mira-engine')
+  registerTeamServerIpc(ipcMain, teamServer, (event) => isTrustedMainFrame(event as IpcMainInvokeEvent))
+  ipcMain.handle('engine:bootstrap-state', async (event) => {
+    requireTrustedMainFrame(event, 'engine')
+    return engineManager.getState()
   })
-  ipcMain.handle('engine:set-mode-hint', async (_event, mode: unknown) => {
+  ipcMain.handle('engine:status', async (event) => {
+    requireTrustedMainFrame(event, 'engine')
+    return engineManager.status()
+  })
+  ipcMain.handle('engine:start', async (event) => {
+    requireTrustedMainFrame(event, 'engine')
+    return engineManager.start()
+  })
+  ipcMain.handle('engine:stop', async (event) => {
+    requireTrustedMainFrame(event, 'engine')
+    return engineManager.stop()
+  })
+  ipcMain.handle('engine:restart', async (event) => {
+    requireTrustedMainFrame(event, 'engine')
+    return engineManager.restart()
+  })
+  ipcMain.handle('engine:doctor', async (event) => {
+    requireTrustedMainFrame(event, 'engine')
+    return engineManager.doctor()
+  })
+  ipcMain.handle('engine:install-service', async (event) => {
+    requireTrustedMainFrame(event, 'engine')
+    return engineManager.installService()
+  })
+  ipcMain.handle('engine:repair-service', async (event) => {
+    requireTrustedMainFrame(event, 'engine')
+    return engineManager.repairLocalEngineService()
+  })
+  ipcMain.handle('engine:upgrade', async (event, packageName?: unknown) => {
+    requireTrustedMainFrame(event, 'engine')
+    return engineManager.upgrade(packageName)
+  })
+  ipcMain.handle('engine:set-mode-hint', async (event, mode: unknown) => {
+    requireTrustedMainFrame(event, 'engine')
     if (!isDeploymentModeHint(mode)) return false
     await setLastDeploymentMode(mode)
     return true
   })
-  ipcMain.handle('dialog:select-data-path', async (_event, kind: 'file' | 'directory') => {
+  ipcMain.handle('dialog:select-data-path', async (event, kind: 'file' | 'directory') => {
+    requireTrustedMainFrame(event, 'dialog')
     const win = BrowserWindow.getFocusedWindow() ?? mainWindow
     const options: OpenDialogOptions = {
       properties: kind === 'directory' ? ['openDirectory'] : ['openFile'],
@@ -293,7 +338,8 @@ function initializeApp() {
     if (result.canceled) return null
     return result.filePaths[0] ?? null
   })
-  ipcMain.handle('project:select-directory', async () => {
+  ipcMain.handle('project:select-directory', async (event) => {
+    requireTrustedMainFrame(event, 'dialog')
     const options: OpenDialogOptions = {
       properties: ['openDirectory', 'createDirectory'],
     }

@@ -432,9 +432,14 @@ export function ModuleStageControls() {
                     : `Continue to ${MODULE_META[targetModule].en}`}
                 </h3>
                 <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                  {lang === 'zh'
-                    ? `将继承当前 Run 的 ${selectedRun.outputs.length} 个产物，并创建新的分支。`
-                    : `Creates a new branch with ${selectedRun.outputs.length} inherited artifact(s).`}
+                  {(() => {
+                    const inheritedCount = selectedCandidate?.artifactIds.length
+                      ? selectedCandidate.artifactIds.length
+                      : selectedRun.outputs.length
+                    return lang === 'zh'
+                      ? `将继承当前所选项的 ${inheritedCount} 个产物，并创建新的分支。`
+                      : `Creates a new branch with ${inheritedCount} inherited artifact(s).`
+                  })()}
                 </p>
               </div>
               <button

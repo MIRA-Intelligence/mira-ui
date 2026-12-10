@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { useUiStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { isIngesting, useKnowledgeStore } from '@/stores/knowledgeStore'
@@ -47,7 +48,17 @@ export function KnowledgePage() {
   const close = useUiStore((s) => s.closeKnowledge)
   const lang = useSettingsStore((s) => s.language)
   const apiUrl = useSettingsStore((s) => s.apiUrl)
-  const { bases, details, loaded, error, clearError, loadBases, loadDetail } = useKnowledgeStore()
+  const { bases, details, loaded, error, clearError, loadBases, loadDetail } = useKnowledgeStore(
+    useShallow((s) => ({
+      bases: s.bases,
+      details: s.details,
+      loaded: s.loaded,
+      error: s.error,
+      clearError: s.clearError,
+      loadBases: s.loadBases,
+      loadDetail: s.loadDetail,
+    })),
+  )
   const [selected, setSelected] = useState<string | null>(null)
 
   useEffect(() => {
@@ -200,7 +211,9 @@ function NewKnowledgeBaseForm({
 }
 
 function KnowledgeBaseView({ detail, lang }: { detail: KnowledgeBaseDetail; lang: Lang }) {
-  const { update, remove, loadDetail, loadBases } = useKnowledgeStore()
+  const { update, remove, loadDetail, loadBases } = useKnowledgeStore(
+    useShallow((s) => ({ update: s.update, remove: s.remove, loadDetail: s.loadDetail, loadBases: s.loadBases })),
+  )
   const [name, setName] = useState(detail.name)
   const [description, setDescription] = useState(detail.description)
   const ingesting = isIngesting(detail)
@@ -208,9 +221,13 @@ function KnowledgeBaseView({ detail, lang }: { detail: KnowledgeBaseDetail; lang
   // Poll while sources are queued or indexing so status badges stay live.
   useEffect(() => {
     if (!ingesting) return
+    let inFlight = false
     const id = setInterval(() => {
-      void loadDetail(detail.id)
-      void loadBases()
+      if (inFlight) return
+      inFlight = true
+      void Promise.all([loadDetail(detail.id), loadBases()]).finally(() => {
+        inFlight = false
+      })
     }, POLL_MS)
     return () => clearInterval(id)
   }, [ingesting, detail.id, loadDetail, loadBases])
@@ -279,7 +296,9 @@ function KnowledgeBaseView({ detail, lang }: { detail: KnowledgeBaseDetail; lang
 }
 
 function SourceRow({ kbId, source, lang }: { kbId: string; source: KnowledgeSource; lang: Lang }) {
-  const { refreshSource, removeSource } = useKnowledgeStore()
+  const { refreshSource, removeSource } = useKnowledgeStore(
+    useShallow((s) => ({ refreshSource: s.refreshSource, removeSource: s.removeSource })),
+  )
   const status = STATUS_STYLE[source.status] ?? STATUS_STYLE.pending
   const busy = source.status === 'pending' || source.status === 'processing'
   return (
@@ -315,7 +334,9 @@ function SourceRow({ kbId, source, lang }: { kbId: string; source: KnowledgeSour
 }
 
 function AddSources({ kbId, lang }: { kbId: string; lang: Lang }) {
-  const { upload, addSource } = useKnowledgeStore()
+  const { upload, addSource } = useKnowledgeStore(
+    useShallow((s) => ({ upload: s.upload, addSource: s.addSource })),
+  )
   const [tab, setTab] = useState<SourceTab>('files')
   const [value, setValue] = useState('')
   const [gitRef, setGitRef] = useState('')

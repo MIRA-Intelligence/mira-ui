@@ -95,49 +95,61 @@ function collectImageBoxes(slide: HTMLElement): {
 
 async function sampleImageLuminance(src: string): Promise<number | null> {
   if (!src.startsWith('data:')) return null
-  return Promise.race([
-    new Promise<number | null>((resolve) => {
-      const image = new Image()
-      image.onload = () => {
-        try {
-          const size = 16
-          const canvas = document.createElement('canvas')
-          canvas.width = size
-          canvas.height = size
-          const ctx = canvas.getContext('2d')
-          if (!ctx) {
-            resolve(null)
-            return
-          }
-          ctx.drawImage(image, 0, 0, size, size)
-          const pixels = ctx.getImageData(0, 0, size, size).data
-          let sum = 0
-          for (let i = 0; i < pixels.length; i += 4) {
-            const alpha = pixels[i + 3] / 255
-            sum += (0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2]) * alpha
-          }
-          resolve(sum / (size * size) / 255)
-        } catch {
-          resolve(null)
+  return new Promise<number | null>((resolve) => {
+    let settled = false
+    const finish = (value: number | null) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(value)
+    }
+    const timer = setTimeout(() => finish(null), IMAGE_SAMPLE_TIMEOUT_MS)
+    const image = new Image()
+    image.onload = () => {
+      try {
+        const size = 16
+        const canvas = document.createElement('canvas')
+        canvas.width = size
+        canvas.height = size
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          finish(null)
+          return
         }
+        ctx.drawImage(image, 0, 0, size, size)
+        const pixels = ctx.getImageData(0, 0, size, size).data
+        let sum = 0
+        for (let i = 0; i < pixels.length; i += 4) {
+          const alpha = pixels[i + 3] / 255
+          sum += (0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2]) * alpha
+        }
+        finish(sum / (size * size) / 255)
+      } catch {
+        finish(null)
       }
-      image.onerror = () => resolve(null)
-      image.src = src
-    }),
-    new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), IMAGE_SAMPLE_TIMEOUT_MS)
-    }),
-  ])
+    }
+    image.onerror = () => finish(null)
+    image.src = src
+  })
 }
 
+const IMAGE_LUMINANCE_CACHE_MAX = 64
 const imageLuminanceCache = new Map<string, Promise<number | null>>()
 
 function cachedImageLuminance(src: string): Promise<number | null> {
-  let pending = imageLuminanceCache.get(src)
-  if (!pending) {
-    pending = sampleImageLuminance(src)
-    imageLuminanceCache.set(src, pending)
+  const existing = imageLuminanceCache.get(src)
+  if (existing) {
+    // Refresh LRU recency.
+    imageLuminanceCache.delete(src)
+    imageLuminanceCache.set(src, existing)
+    return existing
   }
+  const pending = sampleImageLuminance(src)
+  if (imageLuminanceCache.size >= IMAGE_LUMINANCE_CACHE_MAX) {
+    const oldestKey = imageLuminanceCache.keys().next().value
+    if (oldestKey !== undefined) imageLuminanceCache.delete(oldestKey)
+  }
+  imageLuminanceCache.set(src, pending)
   return pending
 }
 
@@ -251,11 +263,14 @@ async function coveringBackground(
 }
 
 /** Background brightness that decides the span's readability; null means unknown, so leave it be. */
-async function backgroundUnderSpan(slide: HTMLElement, span: HTMLElement): Promise<number | null> {
+async function backgroundUnderSpan(
+  slide: HTMLElement,
+  span: HTMLElement,
+  fallback: number,
+): Promise<number | null> {
   const ancestor = ancestorBackgroundLuminance(span, slide)
   if (ancestor !== null) return ancestor
 
-  const fallback = await effectiveBackgroundLuminance(slide)
   const own = span.closest<HTMLElement>('.shape-wrapper')
   if (!own) return fallback
   const rect = rectOf(own)
@@ -268,14 +283,15 @@ async function backgroundUnderSpan(slide: HTMLElement, span: HTMLElement): Promi
 
 async function patchSlide(slide: HTMLElement): Promise<void> {
   // A full-bleed image the canvas cannot read leaves the whole slide alone.
-  if ((await effectiveBackgroundLuminance(slide)) === null) return
+  const slideFallback = await effectiveBackgroundLuminance(slide)
+  if (slideFallback === null) return
 
   for (const span of slide.querySelectorAll<HTMLElement>('span')) {
     const color = span.style.color
     if (!color) continue
     const rgb = parseColor(color)
     if (!rgb || !isNearWhite(rgb)) continue
-    const background = await backgroundUnderSpan(slide, span)
+    const background = await backgroundUnderSpan(slide, span, slideFallback)
     if (background === null) continue
     if (contrastRatio(luminance(rgb), background) >= MIN_CONTRAST_RATIO) continue
     span.style.color = DARK_TEXT_COLOR

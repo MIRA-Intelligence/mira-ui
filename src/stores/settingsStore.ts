@@ -489,26 +489,30 @@ function persist(state: SettingsState) {
     receivePrereleases,
   } = state
   const profiles = profilesWithCurrent(state)
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({
-    activeEngineKey,
-    engineProfiles: profiles,
-    engineTokens,
-    workspacePath,
-    theme,
-    language,
-    deploymentMode,
-    apiUrl,
-    wsUrl,
-    sshHost,
-    sshManuallyDisconnected,
-    serverUrl,
-    serverUsername,
-    showProgressMessages,
-    showToolCallHistory,
-    streamResponses,
-    sendShortcut,
-    receivePrereleases,
-  }))
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      activeEngineKey,
+      engineProfiles: profiles,
+      engineTokens,
+      workspacePath,
+      theme,
+      language,
+      deploymentMode,
+      apiUrl,
+      wsUrl,
+      sshHost,
+      sshManuallyDisconnected,
+      serverUrl,
+      serverUsername,
+      showProgressMessages,
+      showToolCallHistory,
+      streamResponses,
+      sendShortcut,
+      receivePrereleases,
+    }))
+  } catch {
+    // Storage quota exceeded or privacy mode — keep in-memory state intact.
+  }
 }
 
 const saved = loadPersisted()
@@ -918,6 +922,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 }))
 
 function applyTheme(theme: Theme) {
+  if (typeof document === 'undefined') return
   document.documentElement.setAttribute('data-theme', theme)
 }
 

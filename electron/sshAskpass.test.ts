@@ -89,6 +89,16 @@ describe.skipIf(process.platform === 'win32')('AskpassService', () => {
     await service.close()
     expect(existsSync(control)).toBe(false)
   })
+
+  it('cleans up if close() races with an in-flight start()', async () => {
+    const controlPromise = service.controlDir()
+    const closePromise = service.close()
+    await Promise.allSettled([controlPromise, closePromise])
+    // After close() finishes, calling close() again is idempotent and no runtimeDir is left mounted.
+    const internal = service as unknown as { server: unknown; runtimeDir: string | null }
+    expect(internal.server).toBeNull()
+    expect(internal.runtimeDir).toBeNull()
+  })
 })
 
 // Real processes: a stand-in `ssh` that, as master, asks for the password
@@ -207,3 +217,30 @@ it('ships a POSIX helper that sh can parse', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+it('avoids raw %* batch argument expansion in Windows askpass.cmd and parses CMDCMDLINE safely', async () => {
+  const { ASKPASS_CMD, extractWindowsAskpassPrompt } = await import('./sshAskpass')
+  expect(ASKPASS_CMD).not.toContain('%*')
+  expect(ASKPASS_CMD).not.toContain('%1')
+  expect(ASKPASS_CMD).toContain('!CMDCMDLINE!')
+
+  expect(
+    extractWindowsAskpassPrompt(
+      'cmd.exe /c ""C:\\Program Files\\MIRA\\ssh-askpass\\askpass.cmd" "ana@lab\'s password: ""',
+      'C:\\Program Files\\MIRA\\ssh-askpass\\askpass.cmd',
+    ),
+  ).toBe("ana@lab's password: ")
+  expect(
+    extractWindowsAskpassPrompt(
+      'cmd.exe /c "C:\\MIRA\\askpass.cmd" "evil & calc.exe | > out.txt %USERNAME%"',
+      'C:\\MIRA\\askpass.cmd',
+    ),
+  ).toBe('evil & calc.exe | > out.txt %USERNAME%')
+  expect(
+    extractWindowsAskpassPrompt(
+      'cmd.exe /c C:\\MIRA\\askpass.cmd Password:',
+      'C:\\MIRA\\askpass.cmd',
+    ),
+  ).toBe('Password:')
+})
+

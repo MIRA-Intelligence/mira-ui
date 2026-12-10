@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   createMeshPairCode,
   fetchMeshPairedNodes,
@@ -31,6 +31,7 @@ export function LanMeshSection({ lang }: { lang: Language }) {
 
   // Join another Hub form
   const [joinHubUrl, setJoinHubUrl] = useState('')
+  const hubUrlSeededRef = useRef(false)
   const [joinCode, setJoinCode] = useState('')
   const [joinNodeName, setJoinNodeName] = useState('')
   const [joinAllowInbound, setJoinAllowInbound] = useState(true)
@@ -46,7 +47,8 @@ export function LanMeshSection({ lang }: { lang: Language }) {
       }
       setUnsupported(false)
       setStatus(nextStatus)
-      if (nextStatus.hub_url && !joinHubUrl) {
+      if (nextStatus.hub_url && !hubUrlSeededRef.current) {
+        hubUrlSeededRef.current = true
         setJoinHubUrl(nextStatus.hub_url)
       }
       const [peerPayload, nodes] = await Promise.all([
@@ -58,7 +60,7 @@ export function LanMeshSection({ lang }: { lang: Language }) {
     } catch (err) {
       setFeedback({ text: err instanceof Error ? err.message : String(err), error: true })
     }
-  }, [joinHubUrl])
+  }, [])
 
   useEffect(() => {
     void load()

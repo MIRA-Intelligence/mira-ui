@@ -187,6 +187,8 @@ function parseResearch(raw: any): ResearchData {
     year: r.year,
     venue: r.venue,
     url: r.url,
+    source: r.source,
+    doi: r.doi,
     summary: r.summary,
     relevance: r.relevance,
   })) : []
@@ -441,6 +443,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   setActiveStage: (stage) => set({ activeStage: stage }),
   setAgentProfile: (agentProfile) => {
     const selectedId = get().selectedTaskId
+    const previous = get().agentProfile
+    const prevTaskProfile = selectedId
+      ? get().tasks.find((task) => task.id === selectedId)?.agentProfile
+      : undefined
     set((state) => ({
       agentProfile,
       tasks: selectedId
@@ -450,10 +456,25 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         : state.tasks,
     }))
     if (!selectedId) return
-    void updateProjectRuntimePreferences(selectedId, { agentProfile })
+    void updateProjectRuntimePreferences(selectedId, { agentProfile }).catch(() => {
+      set((state) => ({
+        agentProfile: state.agentProfile === agentProfile && state.selectedTaskId === selectedId
+          ? previous
+          : state.agentProfile,
+        tasks: state.tasks.map((task) => (
+          task.id === selectedId && task.agentProfile === agentProfile
+            ? { ...task, agentProfile: prevTaskProfile }
+            : task
+        )),
+      }))
+    })
   },
   setMode: (mode) => {
     const selectedId = get().selectedTaskId
+    const previous = get().mode
+    const prevTaskMode = selectedId
+      ? get().tasks.find((task) => task.id === selectedId)?.runMode
+      : undefined
     set((state) => ({
       mode,
       tasks: selectedId
@@ -463,10 +484,23 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         : state.tasks,
     }))
     if (!selectedId) return
-    void updateProjectRuntimePreferences(selectedId, { runMode: mode })
+    void updateProjectRuntimePreferences(selectedId, { runMode: mode }).catch(() => {
+      set((state) => ({
+        mode: state.mode === mode && state.selectedTaskId === selectedId ? previous : state.mode,
+        tasks: state.tasks.map((task) => (
+          task.id === selectedId && task.runMode === mode
+            ? { ...task, runMode: prevTaskMode }
+            : task
+        )),
+      }))
+    })
   },
   setContractVersion: (contractVersion) => {
     const selectedId = get().selectedTaskId
+    const previous = get().contractVersion
+    const prevTaskVersion = selectedId
+      ? get().tasks.find((task) => task.id === selectedId)?.contractVersion
+      : undefined
     set((state) => ({
       contractVersion,
       tasks: selectedId
@@ -476,7 +510,18 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         : state.tasks,
     }))
     if (!selectedId) return
-    void updateProjectRuntimePreferences(selectedId, { contractVersion })
+    void updateProjectRuntimePreferences(selectedId, { contractVersion }).catch(() => {
+      set((state) => ({
+        contractVersion: state.contractVersion === contractVersion && state.selectedTaskId === selectedId
+          ? previous
+          : state.contractVersion,
+        tasks: state.tasks.map((task) => (
+          task.id === selectedId && task.contractVersion === contractVersion
+            ? { ...task, contractVersion: prevTaskVersion }
+            : task
+        )),
+      }))
+    })
   },
 
   renameTask: (id, label) => {
@@ -508,6 +553,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   deleteTask: async (id, deleteFiles = false) => {
     await deleteProject(id, { deleteFiles })
     await clearAgentLogs(id)
+    _lastApplied.delete(id)
     useWorkflowStore.getState().removeProject(id)
     const { tasks, selectedTaskId } = get()
     const filtered = tasks.filter((t) => t.id !== id)
@@ -533,21 +579,13 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const { tasks } = get()
     const source = tasks.find((t) => t.id === id)
     if (!source) return
-    const newId = `${source.id}-dup${++dupCounter}`
-    const copy: ProjectTask = {
-      ...structuredClone(source),
-      id: newId,
-      label: `${source.label} (copy)`,
-      status: 'in_progress',
-      startedAt: new Date().toISOString(),
-    }
-    const idx = tasks.indexOf(source)
-    const updated = [...tasks]
-    updated.splice(idx + 1, 0, copy)
-    set({ tasks: updated, selectedTaskId: newId })
+    void get().createProjectShell(`${source.label} (copy)`).catch(() => {
+      // Errors are surfaced through createProjectShell / UI notifications; never create phantom client-only tasks.
+    })
   },
 
   resetWorkspaceState: () => {
+    _lastApplied.clear()
     useWorkflowStore.getState().clear()
     set({
       tasks: [],
@@ -735,10 +773,19 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     })
 
     const tasksToRefresh = options?.refreshAll ? merged : newTasks
-    await Promise.all(tasksToRefresh.map(async (task) => {
-      await get().refreshPlan(task.id)
-    }))
+    const concurrency = 4
+    let cursor = 0
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, tasksToRefresh.length) }, async () => {
+        while (cursor < tasksToRefresh.length) {
+          const task = tasksToRefresh[cursor]
+          cursor += 1
+          await get().refreshPlan(task.id)
+        }
+      }),
+    )
     await Promise.all(removedTaskIds.map(async (projectId) => {
+      _lastApplied.delete(projectId)
       await clearAgentLogs(projectId)
     }))
   },

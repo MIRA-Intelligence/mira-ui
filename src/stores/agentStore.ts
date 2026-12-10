@@ -408,22 +408,42 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     }
 
     if (msg.type === 'stop_ack') {
+      stopPlanPolling(sessionId)
+      clearResponseRefreshTimers(sessionId)
+      const prefix = `${sessionId}:run:`
       set((state) => {
         const stopping = { ...state.stoppingBySession }
         delete stopping[sessionId]
-        const list = state.logsByProject[sessionId] ?? []
-        const nextLogs = list.map((entry) => {
-          if (!entry.metadata?._streaming) return entry
-          const metadata = { ...entry.metadata }
-          delete metadata._streaming
-          return { ...entry, metadata }
-        })
+        let streaming = setSessionStreaming(state.streamingBySession, sessionId, false)
+        const targetKeys = new Set<string>([sessionId, logSessionId])
+        for (const k of Object.keys(state.streamingBySession)) {
+          if (k.startsWith(prefix)) {
+            targetKeys.add(k)
+            streaming = setSessionStreaming(streaming, k, false)
+          }
+        }
+        for (const k of Object.keys(stopping)) {
+          if (k.startsWith(prefix)) delete stopping[k]
+        }
+        let nextLogsByProject = state.logsByProject
+        for (const key of targetKeys) {
+          const list = state.logsByProject[key]
+          if (!list || !list.some((entry) => entry.metadata?._streaming)) continue
+          const cleared = list.map((entry) => {
+            if (!entry.metadata?._streaming) return entry
+            const metadata = { ...entry.metadata }
+            delete metadata._streaming
+            return { ...entry, metadata }
+          })
+          if (nextLogsByProject === state.logsByProject) {
+            nextLogsByProject = { ...state.logsByProject }
+          }
+          nextLogsByProject[key] = cleared
+        }
         return {
           stoppingBySession: stopping,
-          streamingBySession: setSessionStreaming(state.streamingBySession, sessionId, false),
-          logsByProject: nextLogs === list
-            ? state.logsByProject
-            : { ...state.logsByProject, [sessionId]: nextLogs },
+          streamingBySession: streaming,
+          logsByProject: nextLogsByProject,
         }
       })
       return
@@ -457,9 +477,18 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       discardPendingDeltas(logSessionId)
       set((state) => {
         const list = state.logsByProject[logSessionId]
-        if (!list || !hasLiveStreamEntry(list)) return state
+        if (!list) return state
+        let idx = -1
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+          if (list[i].type === 'response' && list[i].metadata?._streaming === true) {
+            idx = i
+            break
+          }
+        }
+        if (idx < 0) return state
+        const next = [...list.slice(0, idx), ...list.slice(idx + 1)]
         return {
-          logsByProject: { ...state.logsByProject, [logSessionId]: list.slice(0, -1) },
+          logsByProject: { ...state.logsByProject, [logSessionId]: next },
           streamingBySession: setSessionStreaming(state.streamingBySession, logSessionId, true),
         }
       })
@@ -623,11 +652,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set((state) => {
       if (state.connected === connected) return state
       if (!connected) {
+        discardPendingDeltas()
+        for (const id of Object.keys(_pollTimers)) stopPlanPolling(id)
+        for (const id of Object.keys(_responseRefreshTimers)) clearResponseRefreshTimers(id)
         const streamingBySession = Object.fromEntries(
           Object.keys(state.streamingBySession).map((id) => [id, false]),
         ) as Record<string, boolean>
         // The engine may have been replaced while offline; relearn on reconnect.
-        return { connected, streamingBySession, turnEventsSupported: false }
+        return { connected, streamingBySession, stoppingBySession: {}, turnEventsSupported: false }
       }
       return { connected }
     }),
@@ -650,23 +682,49 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   clearLogs: (projectId) =>
     set((state) => {
+      const prefix = `${projectId}:run:`
       discardPendingDeltas(projectId)
+      for (const key of Array.from(_pendingDeltas.keys())) {
+        if (key.startsWith(prefix)) discardPendingDeltas(key)
+      }
       stopPlanPolling(projectId)
       clearResponseRefreshTimers(projectId)
       const updated = { ...state.logsByProject }
       delete updated[projectId]
+      for (const key of Object.keys(updated)) {
+        if (key.startsWith(prefix)) delete updated[key]
+      }
       const usage = { ...state.usageBySession }
       delete usage[projectId]
+      for (const key of Object.keys(usage)) {
+        if (key.startsWith(prefix)) delete usage[key]
+      }
       const interactions = { ...state.userInteractionsBySession }
       delete interactions[projectId]
+      for (const key of Object.keys(interactions)) {
+        if (key.startsWith(prefix)) delete interactions[key]
+      }
       const stopping = { ...state.stoppingBySession }
       delete stopping[projectId]
+      for (const key of Object.keys(stopping)) {
+        if (key.startsWith(prefix)) delete stopping[key]
+      }
+      let streaming = setSessionStreaming(state.streamingBySession, projectId, false)
+      for (const key of Object.keys(streaming)) {
+        if (key.startsWith(prefix)) streaming = setSessionStreaming(streaming, key, false)
+      }
+      const lastTurnEnd = { ...state.lastTurnEndBySession }
+      delete lastTurnEnd[projectId]
+      for (const key of Object.keys(lastTurnEnd)) {
+        if (key.startsWith(prefix)) delete lastTurnEnd[key]
+      }
       return {
         logsByProject: updated,
-        streamingBySession: setSessionStreaming(state.streamingBySession, projectId, false),
+        streamingBySession: streaming,
         stoppingBySession: stopping,
         usageBySession: usage,
         userInteractionsBySession: interactions,
+        lastTurnEndBySession: lastTurnEnd,
       }
     }),
 

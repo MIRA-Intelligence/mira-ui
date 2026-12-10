@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { TopBar } from './TopBar'
 import { StatusBar } from './StatusBar'
+import { PaneErrorBoundary } from './PaneErrorBoundary'
 import { TeamAdminBanner } from './TeamAdminBanner'
 import { PipelineProgress } from '@/components/pipeline/PipelineProgress'
 import { ProjectQueue } from '@/components/queue/ProjectQueue'
@@ -145,6 +146,7 @@ export function AppLayout() {
   const setSidebarWidth = useUiStore((s) => s.setSidebarWidth)
   const agentPanelWidth = useUiStore((s) => s.agentPanelWidth)
   const setAgentPanelWidth = useUiStore((s) => s.setAgentPanelWidth)
+  const persistPanelWidths = useUiStore((s) => s.persistPanelWidths)
   const setSidebarCollapsed = useUiStore((s) => s.setSidebarCollapsed)
   const setAgentPanelCollapsed = useUiStore((s) => s.setAgentPanelCollapsed)
   const chatCenterCollapsed = useUiStore((s) => s.chatCenterCollapsed)
@@ -201,8 +203,11 @@ export function AppLayout() {
             setSidebarCollapsed(false)
             setResizing(true)
           }}
-          onEnd={() => setResizing(false)}
-          onMove={(clientX) => setSidebarWidth(clientX)}
+          onEnd={() => {
+            setResizing(false)
+            persistPanelWidths()
+          }}
+          onMove={(clientX) => setSidebarWidth(clientX, false)}
           className="border-r border-[var(--color-border)]"
           ariaLabel={t('toggleSidebar', lang)}
         >
@@ -226,7 +231,9 @@ export function AppLayout() {
             isChat && !centerCollapsed ? 'min-w-[280px]' : 'min-w-0',
           )}
         >
-          {isChat ? <ChatMainPlaceholder /> : <TaskDetail />}
+          <PaneErrorBoundary name={isChat ? 'chat-home' : 'project-detail'}>
+            {isChat ? <ChatMainPlaceholder /> : <TaskDetail />}
+          </PaneErrorBoundary>
         </div>
 
         {/* Quick Chat: click collapses the home pane, drag resizes the workbench. */}
@@ -237,8 +244,11 @@ export function AppLayout() {
               setChatCenterCollapsed(false)
               setResizing(true)
             }}
-            onEnd={() => setResizing(false)}
-            onMove={(clientX) => setAgentPanelWidth(window.innerWidth - clientX)}
+            onEnd={() => {
+              setResizing(false)
+              persistPanelWidths()
+            }}
+            onMove={(clientX) => setAgentPanelWidth(window.innerWidth - clientX, false)}
             className="border-l border-[var(--color-border)]"
             ariaLabel={t('toggleChatCenter', lang)}
           >
@@ -255,8 +265,11 @@ export function AppLayout() {
                   setAgentPanelCollapsed(false)
                   setResizing(true)
                 }}
-                onEnd={() => setResizing(false)}
-                onMove={(clientX) => setAgentPanelWidth(window.innerWidth - clientX)}
+                onEnd={() => {
+                  setResizing(false)
+                  persistPanelWidths()
+                }}
+                onMove={(clientX) => setAgentPanelWidth(window.innerWidth - clientX, false)}
                 className="border-l border-[var(--color-border)]"
                 ariaLabel={t('toggleAgentPanel', lang)}
               >
@@ -275,7 +288,9 @@ export function AppLayout() {
               style={{ width: workbenchWidth }}
             >
               <div className="h-full" style={{ width: isChat ? '100%' : agentPanelWidth }}>
-                <AgentWorkspacePanel />
+                <PaneErrorBoundary name="agent-workspace">
+                  <AgentWorkspacePanel />
+                </PaneErrorBoundary>
               </div>
             </div>
           </>

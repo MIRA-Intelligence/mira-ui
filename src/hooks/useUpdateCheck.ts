@@ -52,15 +52,19 @@ export function useUpdateCheck(): { check: (forceRefresh?: boolean) => void } {
   // "Check now" in Settings always works.
   useEffect(() => {
     if (lastCheckedFor.current === receivePrereleases) return
-    lastCheckedFor.current = receivePrereleases
     const api = window.electronAPI
     if (!api?.getAutoUpdateCheck) {
+      lastCheckedFor.current = receivePrereleases
       triggerCheck()
       return
     }
     let cancelled = false
     void api.getAutoUpdateCheck()
-      .then((enabled) => { if (enabled && !cancelled) triggerCheck() })
+      .then((enabled) => {
+        if (cancelled) return
+        lastCheckedFor.current = receivePrereleases
+        if (enabled) triggerCheck()
+      })
       .catch(() => {})
     return () => { cancelled = true }
   }, [receivePrereleases, triggerCheck])

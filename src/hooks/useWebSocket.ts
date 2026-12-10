@@ -37,7 +37,11 @@ import { useTeamServerStore } from '@/stores/teamServerStore'
 import { serverHost, serverOrigin } from '@/lib/teamServerUrl'
 import { hasEngineRole } from '@/lib/teamServerProtocol'
 
+let syncGeneration = 0
+const importedWorkspaces = new Set<string>()
+
 async function syncOnConnect() {
+  const myGen = ++syncGeneration
   const {
     workspacePath,
     apiUrl,
@@ -48,6 +52,7 @@ async function syncOnConnect() {
   } = useSettingsStore.getState()
   try {
     const payload = await fetchRuntimeConfig(apiUrl)
+    if (myGen !== syncGeneration || useSettingsStore.getState().apiUrl !== apiUrl) return
     const nextWorkspacePath = payload.runtime.workspace || payload.projects_root
     if (workspacePath.trim() !== nextWorkspacePath.trim()) {
       useAgentStore.getState().resetWorkspaceState()
@@ -57,24 +62,34 @@ async function syncOnConnect() {
     // Load the Quick Chat thread index for this workspace (no-op if already
     // loaded for the same workspace, preserving the active chat on reconnect).
     useChatStore.getState().loadForWorkspace(nextWorkspacePath.trim())
-    const cachedChats = useChatStore.getState().chats.map((chat) => ({
-      id: chat.id,
-      title: chat.title,
-      created_at: new Date(chat.createdAt).toISOString(),
-      updated_at: new Date(chat.updatedAt).toISOString(),
-    }))
+    const workspaceKey = `${apiUrl}::${nextWorkspacePath.trim()}`
+    const shouldImport = !importedWorkspaces.has(workspaceKey)
+    const cachedChats = shouldImport
+      ? useChatStore.getState().chats.map((chat) => ({
+          id: chat.id,
+          title: chat.title,
+          created_at: new Date(chat.createdAt).toISOString(),
+          updated_at: new Date(chat.updatedAt).toISOString(),
+        }))
+      : []
     const organization = await useOrganizationStore.getState().load(cachedChats, nextWorkspacePath.trim())
-    if (organization) useChatStore.getState().replaceFromRemote(organization.chats)
+    if (myGen !== syncGeneration || useSettingsStore.getState().apiUrl !== apiUrl) return
+    if (organization) {
+      importedWorkspaces.add(workspaceKey)
+      useChatStore.getState().replaceFromRemote(organization.chats)
+    }
     setRuntimeConfig(payload)
     setRuntimeConfigLoaded(true)
     setRuntimeConfigError(null)
     setWorkspacePath(nextWorkspacePath)
   } catch (error) {
+    if (myGen !== syncGeneration) return
     const message = error instanceof Error ? error.message : String(error)
     setRuntimeConfigError(message)
     setRuntimeConfigLoaded(false)
   }
 
+  if (myGen !== syncGeneration || useSettingsStore.getState().apiUrl !== apiUrl) return
   await useProjectStore.getState().loadProjects({ replaceMissing: true, refreshAll: true })
 }
 
@@ -285,10 +300,17 @@ export function useWebSocket() {
             operation: 'bootstrap',
           })
           const bootstrapPromise = bootstrapLocalEngine()
+          let pollInFlight = false
           bootstrapPoll = setInterval(() => {
-            void getBootstrapState().then((snapshot) => {
-              if (!disposed && snapshot) applyLocalState(snapshot)
-            })
+            if (pollInFlight) return
+            pollInFlight = true
+            void getBootstrapState()
+              .then((snapshot) => {
+                if (!disposed && snapshot) applyLocalState(snapshot)
+              })
+              .finally(() => {
+                pollInFlight = false
+              })
           }, 500)
           const localState = await bootstrapPromise
           clearBootstrapPoll()

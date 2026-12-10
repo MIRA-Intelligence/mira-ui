@@ -61,4 +61,11 @@ describe('SshPromptBroker', () => {
     shown.broker.cancelAll()
     await expect(Promise.all([first, second])).resolves.toEqual([null, null])
   })
+
+  it('cleans up pending state and timer when send() throws during window teardown', async () => {
+    const send = vi.fn(() => { throw new Error('window destroyed') })
+    const broker = new SshPromptBroker({ send, timeoutMs: 1000 })
+    await expect(broker.request(REQUEST)).resolves.toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })

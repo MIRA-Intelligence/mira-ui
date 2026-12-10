@@ -1,6 +1,7 @@
 import { ServerEditorDialog, draftFromEntry, draftPayload } from './ServerEditorDialog'
 import { McpToolRunner } from './McpToolRunner'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { useUiStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useMcpStore } from '@/stores/mcpStore'
@@ -111,7 +112,17 @@ export function McpPage() {
   const close = useUiStore((s) => s.closeMcp)
   const lang = useSettingsStore((s) => s.language)
   const apiUrl = useSettingsStore((s) => s.apiUrl)
-  const { servers, catalog, locked, loaded, error, clearError, load } = useMcpStore()
+  const { servers, catalog, locked, loaded, error, clearError, load } = useMcpStore(
+    useShallow((s) => ({
+      servers: s.servers,
+      catalog: s.catalog,
+      locked: s.locked,
+      loaded: s.loaded,
+      error: s.error,
+      clearError: s.clearError,
+      load: s.load,
+    })),
+  )
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Selection | null>(null)
@@ -710,18 +721,37 @@ function BundleInstallForm({ lang, locked, onInstalled }: { lang: Lang; locked: 
   const [inputs, setInputs] = useState<Record<string, string>>({})
   const [job, setJob] = useState<McpBundleJob | null>(null)
   const logRef = useRef<HTMLPreElement>(null)
+  const stagedTokenRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    stagedTokenRef.current = plan && !job ? plan.token : null
+  }, [plan, job])
+
+  useEffect(() => () => {
+    if (stagedTokenRef.current) {
+      void discardMcpBundle(stagedTokenRef.current).catch(() => {})
+      stagedTokenRef.current = null
+    }
+  }, [])
 
   // Follow a running job; it keeps going on the engine if this dialog closes.
   useEffect(() => {
     if (!job || job.state !== 'running') return
+    let cancelled = false
     const timer = setTimeout(async () => {
       try {
-        setJob(await fetchMcpBundleJob(job.id))
+        const next = await fetchMcpBundleJob(job.id)
+        if (!cancelled) setJob(next)
       } catch (err) {
-        setJob({ ...job, state: 'failed', error: err instanceof Error ? err.message : String(err) })
+        if (!cancelled) {
+          setJob({ ...job, state: 'failed', error: err instanceof Error ? err.message : String(err) })
+        }
       }
     }, 1000)
-    return () => clearTimeout(timer)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [job])
 
   useEffect(() => {

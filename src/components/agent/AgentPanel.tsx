@@ -132,10 +132,33 @@ function ChatComposer({
   const effortTitle = [t('runtimeReasoning', lang), selectedEffort || t('runtimeReasoningDefault', lang), effortHint].filter(Boolean).join(' · ')
   const [pendingEffort, setPendingEffort] = useState<AbortSignal | null>(null)
   const savingEffort = pendingEffort != null && pendingEffort === engine?.signal
+  const effortDisabled = !engine || teamScope || !effortOptions?.length || savingEffort
+  const [effortInfoOpen, setEffortInfoOpen] = useState(false)
+  const effortWrapRef = useRef<HTMLDivElement>(null)
   const [effortFailure, setEffortFailure] = useState<{ signal: AbortSignal; message: string } | null>(null)
   const effortError = effortFailure && effortFailure.signal === engine?.signal ? effortFailure.message : ''
   const draftPrompt = useUiStore((s) => s.agentDraftPrompt)
   const appMode = useProjectStore((s) => s.appMode)
+
+  useEffect(() => {
+    if (!effortDisabled) setEffortInfoOpen(false)
+  }, [effortDisabled])
+
+  useEffect(() => {
+    if (!effortInfoOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (!effortWrapRef.current?.contains(event.target as Node)) setEffortInfoOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setEffortInfoOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [effortInfoOpen])
 
   useEffect(() => {
     manualHeight.current = 40
@@ -347,28 +370,53 @@ function ChatComposer({
               <path d="M1 0h5a8 8 0 0 1 8 8v3" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
             </svg>
           </button>
-          <label title={effortTitle} className="relative mb-1 mr-1.5 inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md px-1 text-[11px] leading-none text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] focus-within:ring-1 focus-within:ring-[var(--color-accent)] has-[:disabled]:opacity-50">
-            {selectedEffort && (
-              <span aria-hidden="true" className="hidden max-w-[7ch] truncate @min-[12rem]/composer:inline">{selectedEffort}</span>
-            )}
-            <svg aria-hidden="true" viewBox="0 0 20 20" className={selectedEffort ? 'size-3.5 text-[var(--color-accent)] @min-[12rem]/composer:hidden' : 'size-3.5'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-              <path d="M3 14a7 7 0 1 1 14 0M10 12l3-4" />
-              <circle cx="10" cy="12" r="1" fill="currentColor" />
-            </svg>
-            <select
-              aria-label={t('runtimeReasoning', lang)}
-              value={selectedEffort}
-              disabled={!engine || teamScope || !effortOptions?.length || savingEffort}
-              onChange={(event) => void changeEffort(event.target.value)}
-              className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
+          <div ref={effortWrapRef} className="relative mb-1 mr-1.5 shrink-0">
+            <label
+              title={effortTitle}
+              className="relative inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1 text-[11px] leading-none text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] focus-within:ring-1 focus-within:ring-[var(--color-accent)] has-[:disabled]:opacity-50"
             >
-              <option value="">{t('runtimeReasoningDefault', lang)}</option>
-              {!effortOptions && preference && <option value={preference}>{preference}</option>}
-              {effortOptions?.map((effort) => (
-                <option key={effort} value={effort}>{effort}</option>
-              ))}
-            </select>
-          </label>
+              {selectedEffort && (
+                <span aria-hidden="true" className="hidden max-w-[7ch] truncate @min-[12rem]/composer:inline">{selectedEffort}</span>
+              )}
+              <svg aria-hidden="true" viewBox="0 0 20 20" className={selectedEffort ? 'size-3.5 text-[var(--color-accent)] @min-[12rem]/composer:hidden' : 'size-3.5'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                <path d="M3 14a7 7 0 1 1 14 0M10 12l3-4" />
+                <circle cx="10" cy="12" r="1" fill="currentColor" />
+              </svg>
+              <select
+                aria-label={t('runtimeReasoning', lang)}
+                value={selectedEffort}
+                disabled={effortDisabled}
+                onChange={(event) => void changeEffort(event.target.value)}
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:pointer-events-none disabled:cursor-default"
+              >
+                <option value="">{t('runtimeReasoningDefault', lang)}</option>
+                {!effortOptions && preference && <option value={preference}>{preference}</option>}
+                {effortOptions?.map((effort) => (
+                  <option key={effort} value={effort}>{effort}</option>
+                ))}
+              </select>
+            </label>
+            {effortDisabled && !savingEffort && effortHint && (
+              <button
+                type="button"
+                aria-label={effortTitle}
+                title={effortTitle}
+                aria-expanded={effortInfoOpen}
+                onClick={() => setEffortInfoOpen((open) => !open)}
+                className="absolute inset-0 h-full w-full cursor-pointer rounded-md bg-transparent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]"
+              />
+            )}
+            {effortInfoOpen && effortHint && (
+              <div
+                role="status"
+                aria-label={t('runtimeReasoning', lang)}
+                className="absolute bottom-8 right-0 z-30 w-64 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs leading-relaxed text-[var(--color-text-secondary)] shadow-xl"
+              >
+                <div className="font-medium text-[var(--color-text-primary)]">{t('runtimeReasoning', lang)}</div>
+                <p className="mt-1">{effortHint}</p>
+              </div>
+            )}
+          </div>
         </div>
         <button
           onClick={sendCurrent}
@@ -593,7 +641,14 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   }, [connected, loadSkillPlugins])
 
   const wasStreaming = useRef(false)
+  const prevStreamTarget = useRef<string | null>(null)
   useEffect(() => {
+    const targetKey = `${selectedTaskId ?? ''}:${selectedWorkflowRunId ?? ''}`
+    if (prevStreamTarget.current !== targetKey) {
+      prevStreamTarget.current = targetKey
+      wasStreaming.current = isStreaming
+      return
+    }
     if (
       wasStreaming.current
       && !isStreaming
@@ -780,15 +835,19 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       ? { workflow_selection: { run_id: candidate.runId, item_id: candidate.itemId, label: candidate.label, artifact_ids: candidate.artifactIds } }
       : {}
     if (workflowRun?.status === 'created') {
-      void workflowState.commandRun(sessionId, workflowRun.run_id, 'enqueue').then(() => {
-        wsClient.send({
-          type: 'message', content: text, session_id: sessionId, user_id: 'ui_user',
-          loop_mode: appMode, stream: useSettingsStore.getState().streamResponses,
-          mode: currentMode, agent_profile: currentAgentProfile,
-          turn_id: turnId, selected_skill_ids: selectedSkills, ...knowledge, ...privacy,
-          workflow_run_id: workflowRun.run_id, workflow_module_type: workflowRun.module_type,
+      void workflowState.commandRun(sessionId, workflowRun.run_id, 'enqueue')
+        .then(() => {
+          wsClient.send({
+            type: 'message', content: text, session_id: sessionId, user_id: 'ui_user',
+            loop_mode: appMode, stream: useSettingsStore.getState().streamResponses,
+            mode: currentMode, agent_profile: currentAgentProfile,
+            turn_id: turnId, selected_skill_ids: selectedSkills, ...knowledge, ...privacy,
+            workflow_run_id: workflowRun.run_id, workflow_module_type: workflowRun.module_type,
+          })
         })
-      })
+        .catch(() => {
+          useAgentStore.getState().markSessionIdle(conversationId ?? sessionId)
+        })
       return
     }
     wsClient.send({
@@ -815,44 +874,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   }
 
   const handleResend = (content: string) => {
-    if (!composerSessionId || !sessionId) return
-
-    useAgentStore.getState().addLog(conversationId ?? sessionId, {
-      id: `user-${Date.now()}`,
-      timestamp: new Date().toISOString(),
-      content,
-      type: 'response',
-      metadata: { _user: true },
-    })
-    if (connected) {
-      useAgentStore.getState().markSessionPending(conversationId ?? sessionId)
-    }
-
-    const { mode: currentMode, agentProfile: currentAgentProfile } = useProjectStore.getState()
-    const workflowState = useWorkflowStore.getState()
-    const workflowRunId = appMode === 'project'
-      ? workflowState.selectedRunByProject[sessionId]
-      : null
-    const workflowRun = appMode === 'project'
-      ? workflowState.snapshots[sessionId]?.runs.find((run) => run.run_id === workflowRunId)
-      : undefined
-    wsClient.send({
-      type: 'message',
-      content,
-      session_id: sessionId,
-      user_id: 'ui_user',
-      loop_mode: appMode,
-      stream: useSettingsStore.getState().streamResponses,
-      ...privacyField(sessionId),
-      ...(appMode === 'project' && {
-        mode: currentMode,
-        agent_profile: currentAgentProfile,
-        ...(workflowRun && {
-          workflow_run_id: workflowRun.run_id,
-          workflow_module_type: workflowRun.module_type,
-        }),
-      }),
-    })
+    handleSend(content)
   }
 
   const handleStop = () => {
@@ -879,7 +901,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
 
   const handleSkillFallback = (approved: boolean, skillIds: string[]) => {
     if (!sessionId) return
-    if (approved) useAgentStore.getState().markSessionPending(sessionId)
+    if (approved) useAgentStore.getState().markSessionPending(conversationId ?? sessionId)
     wsClient.send({
       type: 'skill_fallback_response',
       content: '',

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { t, type I18nKey } from '@/i18n'
 import { isAdmin } from '@/lib/teamServerProtocol'
 import { cn } from '@/lib/utils'
@@ -96,8 +96,11 @@ export function TeamUsagePage() {
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState<{ text: string; error: boolean } | null>(null)
 
-  const load = useCallback(async (period: { from: string; to: string } | null) => {
+  const loadSeqRef = useRef(0)
+
+  const load = useCallback(async (period: { from?: string; to?: string } | null) => {
     if (!origin) return
+    const seq = ++loadSeqRef.current
     setLoading(true)
     try {
       const options = period ?? {}
@@ -105,6 +108,7 @@ export function TeamUsagePage() {
         fetchUsageReport(origin, { ...options, groupBy: ['user'] }),
         fetchUsageReport(origin, { ...options, groupBy: ['provider', 'model'] }),
       ])
+      if (seq !== loadSeqRef.current) return
       setReport(byUser)
       setModels(byModel)
       if (!period) {
@@ -112,20 +116,26 @@ export function TeamUsagePage() {
         setMonthStart(byUser.from)
       }
     } catch (error) {
+      if (seq !== loadSeqRef.current) return
       setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
     } finally {
-      setLoading(false)
+      if (seq === loadSeqRef.current) setLoading(false)
     }
   }, [origin])
 
   useEffect(() => {
     if (!open || !origin || !admin) return
+    let cancelled = false
     setFeedback(null)
     void load(null)
     fetchQuotas(origin).then((settings) => {
+      if (cancelled) return
       setSaved(settings)
       setDraft(toDraft(settings))
-    }).catch((error: unknown) => setFeedback({ text: error instanceof Error ? error.message : String(error), error: true }))
+    }).catch((error: unknown) => {
+      if (!cancelled) setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
+    })
+    return () => { cancelled = true }
   }, [open, origin, admin, load])
 
   useEffect(() => {

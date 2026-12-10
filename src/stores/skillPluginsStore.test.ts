@@ -43,14 +43,14 @@ describe('skillPluginsStore', () => {
   })
 
   it('load populates plugins on success', async () => {
-    mocked.fetchSkillPlugins.mockResolvedValueOnce([plugin])
+    mocked.fetchSkillPluginsOrThrow.mockResolvedValueOnce([plugin])
     await useSkillPluginsStore.getState().load('s1')
     expect(useSkillPluginsStore.getState().plugins).toEqual([plugin])
     expect(useSkillPluginsStore.getState().loading).toBe(false)
   })
 
   it('load records the error message on failure', async () => {
-    mocked.fetchSkillPlugins.mockRejectedValueOnce(new Error('load failed'))
+    mocked.fetchSkillPluginsOrThrow.mockRejectedValueOnce(new Error('load failed'))
     await useSkillPluginsStore.getState().load('s1')
     expect(useSkillPluginsStore.getState().error).toBe('load failed')
     expect(useSkillPluginsStore.getState().loading).toBe(false)
