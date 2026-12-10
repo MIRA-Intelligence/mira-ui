@@ -3,6 +3,7 @@ import { useLayoutEffect, useState } from 'react'
 import { useProjectStore } from '@/stores/projectStore'
 import { useShallow } from 'zustand/react/shallow'
 import { useAgentStore } from '@/stores/agentStore'
+import { useChatStore } from '@/stores/chatStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUiStore } from '@/stores/uiStore'
 import { cn } from '@/lib/utils'
@@ -69,6 +70,12 @@ export function PipelineProgress() {
     setAgentProfile,
   } = useProjectStore(useShallow((s) => ({ tasks: s.tasks, appMode: s.appMode, selectedTaskId: s.selectedTaskId, activeStage: s.activeStage, agentProfile: s.agentProfile, setActiveStage: s.setActiveStage, setAgentProfile: s.setAgentProfile })))
   const isStreaming = useAgentStore((s) => (selectedTaskId ? (s.streamingBySession[selectedTaskId] ?? false) : false))
+  const activeChatId = useChatStore((s) => s.activeChatId)
+  const activeChatProfile = useChatStore((s) => (
+    s.activeChatId ? s.chats.find((c) => c.id === s.activeChatId)?.agentProfile : undefined
+  ))
+  const setChatProfile = useChatStore((s) => s.setChatProfile)
+  const isChatStreaming = useAgentStore((s) => (activeChatId ? (s.streamingBySession[activeChatId] ?? false) : false))
   const lang = useSettingsStore((s) => s.language)
   const openSettings = useSettingsStore((s) => s.openSettings)
   const openSkillsPlugins = useUiStore((s) => s.openSkillsPlugins)
@@ -236,13 +243,33 @@ export function PipelineProgress() {
     }
   }, [containerEl, fixedEl])
 
-  // Quick Chat: a minimal toolbar — no project profile / stage / contract UI.
+  // Quick Chat: minimal toolbar + optional 3-role Team Group Chat toggle.
   if (appMode === 'normal') {
+    const isTeamChat = activeChatProfile === 'team'
     return (
       <div className="flex items-center gap-3 py-2.5 px-6 border-b border-[var(--color-border)] bg-[var(--color-bg-primary)]">
         {toolButtons}
         <div className="h-4 w-px bg-[var(--color-border)] shrink-0" />
         <span className="text-xs text-[var(--color-text-muted)]">{t('normalChatTitle', lang)}</span>
+        {activeChatId && (
+          <button
+            type="button"
+            aria-pressed={isTeamChat}
+            disabled={isChatStreaming}
+            title={t('teamGroupChatHint', lang)}
+            onClick={() => setChatProfile(activeChatId, isTeamChat ? undefined : 'team')}
+            className={cn(
+              'ml-1 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors',
+              isTeamChat
+                ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/15 text-[var(--color-accent)]'
+                : 'border-[var(--color-border)] bg-[var(--color-bg-tertiary)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]',
+              isChatStreaming && 'opacity-50 cursor-not-allowed',
+            )}
+          >
+            <span className={cn('h-1.5 w-1.5 rounded-full', isTeamChat ? 'bg-[var(--color-accent)]' : 'bg-[var(--color-text-muted)]/50')} aria-hidden />
+            <span>{t('teamGroupChat', lang)}</span>
+          </button>
+        )}
       </div>
     )
   }

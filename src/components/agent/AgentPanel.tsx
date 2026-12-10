@@ -12,7 +12,16 @@ import { isAdmin } from '@/lib/teamServerProtocol'
 import { useTeamServerStore } from '@/stores/teamServerStore'
 import { saveProvidersConfig } from '@/services/runtimeConfig'
 import { LogEntry } from './LogEntry'
-import { formatTime } from '@/lib/utils'
+import {
+  extractSpeaker,
+  hasTeamSpeakerEntries,
+  isTeamAgentRole,
+  resolveRoleModelLabel,
+  shortModelName,
+  TEAM_ROLE_ORDER,
+  TEAM_ROLE_VISUALS,
+} from './teamRoles'
+import { cn, formatTime } from '@/lib/utils'
 import type { LogEntry as AgentLogEntry, TurnStopReason } from '@/types'
 import { t, type I18nKey } from '@/i18n'
 import { GLOBAL_SKILLS_SESSION_ID, useSkillPluginsStore } from '@/stores/skillPluginsStore'
@@ -84,6 +93,63 @@ function privacyField(sessionId: string): { sensitivity?: 'sensitive' } {
   return isPrivateSession(sessionId) ? { sensitivity: 'sensitive' } : {}
 }
 
+function TeamMembersBar({ lang }: { lang: Language }) {
+  const runtimeConfig = useSettingsStore((s) => s.runtimeConfig)
+  const openProviders = useUiStore((s) => s.openProviders)
+
+  return (
+    <div
+      data-testid="team-members-bar"
+      className="flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-bg-secondary)]/50 px-4 py-1.5 text-xs shrink-0"
+    >
+      <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+        {TEAM_ROLE_ORDER.map((role) => {
+          const visual = TEAM_ROLE_VISUALS[role]
+          const fullModel = resolveRoleModelLabel(runtimeConfig, role)
+          const modelShort = shortModelName(fullModel)
+          return (
+            <span
+              key={role}
+              title={fullModel ? `${t(visual.labelKey, lang)} · ${fullModel}` : t(visual.descKey, lang)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-bg-primary)] pl-1 pr-2 py-0.5 max-w-[220px]"
+            >
+              <span
+                aria-hidden="true"
+                className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[9px] font-semibold', visual.avatarClass)}
+              >
+                {visual.monogram}
+              </span>
+              <span className={cn('font-medium shrink-0', visual.nameClass)}>
+                {t(visual.labelKey, lang)}
+              </span>
+              {modelShort && (
+                <span className="truncate font-mono text-[10px] text-[var(--color-text-muted)]">
+                  {modelShort}
+                </span>
+              )}
+            </span>
+          )
+        })}
+      </div>
+      <button
+        type="button"
+        onClick={openProviders}
+        className="shrink-0 text-[11px] text-[var(--color-text-muted)] hover:text-[var(--color-accent)] transition-colors"
+      >
+        {t('teamChatConfigureModels', lang)}
+      </button>
+    </div>
+  )
+}
+
+function activeMentionRange(text: string, cursor: number): { start: number; query: string } | null {
+  const prefix = text.slice(0, cursor)
+  const match = prefix.match(/(?:^|\s)[@＠]([A-Za-z\u4e00-\u9fff]*)$/)
+  if (!match) return null
+  const atIndex = prefix.lastIndexOf(match[0].trimStart())
+  return atIndex >= 0 ? { start: atIndex, query: match[1] } : null
+}
+
 function ChatComposer({
   sessionId,
   isStreaming,
@@ -92,6 +158,7 @@ function ChatComposer({
   availableSkills,
   knowledgeScope,
   placeholder,
+  teamMentionsEnabled = false,
   onSend,
   onStop,
 }: {
@@ -102,6 +169,7 @@ function ChatComposer({
   isStopping: boolean
   lang: ReturnType<typeof useSettingsStore.getState>['language']
   availableSkills: string[]
+  teamMentionsEnabled?: boolean
   onSend: (text: string, selectedSkills: string[]) => void
   onStop: () => void
 }) {
@@ -109,6 +177,8 @@ function ChatComposer({
   const [selectedSkills, setSelectedSkills] = useState<string[]>([])
   const [skillPickerOpen, setSkillPickerOpen] = useState(false)
   const [skillQuery, setSkillQuery] = useState('')
+  const [mentionState, setMentionState] = useState<{ start: number; query: string } | null>(null)
+  const [mentionIndex, setMentionIndex] = useState(0)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const manualHeight = useRef(40)
   const resizeDragRef = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null)
@@ -268,6 +338,34 @@ function ChatComposer({
     manualHeight.current = 40
     setInput('')
     setSelectedSkills([])
+    setMentionState(null)
+  }
+
+  const mentionCandidates = useMemo(() => {
+    if (!teamMentionsEnabled || !mentionState) return []
+    const q = mentionState.query.trim().toLowerCase()
+    return TEAM_ROLE_ORDER.map((role) => TEAM_ROLE_VISUALS[role]).filter((visual) => {
+      if (!q) return true
+      const label = t(visual.labelKey, lang).toLowerCase()
+      return visual.role.includes(q) || visual.mention.toLowerCase().includes(q) || label.includes(q)
+    })
+  }, [teamMentionsEnabled, mentionState, lang])
+
+  const applyMention = (mentionText: string) => {
+    if (!mentionState) return
+    const cursor = textareaRef.current?.selectionStart ?? input.length
+    const before = input.slice(0, mentionState.start)
+    const after = input.slice(cursor)
+    const inserted = `${mentionText} `
+    const next = `${before}${inserted}${after}`
+    setInput(next)
+    setMentionState(null)
+    setMentionIndex(0)
+    const nextCursor = before.length + inserted.length
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus()
+      textareaRef.current?.setSelectionRange(nextCursor, nextCursor)
+    })
   }
 
   const filteredSkills = availableSkills
@@ -336,12 +434,91 @@ function ChatComposer({
         <KnowledgePicker sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping} />
         <PrivacyToggle sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping} />
         <div className="@container/composer relative flex min-w-0 flex-1 items-end rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] focus-within:border-[var(--color-accent)]">
+          {mentionCandidates.length > 0 && (
+            <div
+              role="listbox"
+              aria-label={t('teamGroupChat', lang)}
+              className="absolute bottom-full left-0 mb-1.5 z-30 w-72 max-w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-1 shadow-xl"
+            >
+              {mentionCandidates.map((visual, idx) => {
+                const roleModel = shortModelName(resolveRoleModelLabel(config, visual.role))
+                return (
+                  <button
+                    key={visual.role}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === mentionIndex}
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      applyMention(visual.mention)
+                    }}
+                    className={cn(
+                      'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
+                      idx === mentionIndex
+                        ? 'bg-[var(--color-bg-hover)] text-[var(--color-text-primary)]'
+                        : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]/70',
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold', visual.avatarClass)}
+                    >
+                      {visual.monogram}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="font-medium text-[var(--color-text-primary)]">{visual.mention}</span>
+                        <span className={cn('text-[10px]', visual.nameClass)}>{t(visual.labelKey, lang)}</span>
+                      </span>
+                      {roleModel && (
+                        <span className="block truncate font-mono text-[10px] text-[var(--color-text-muted)]">
+                          {roleModel}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
           <textarea
             ref={textareaRef}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value
+              setInput(val)
+              if (teamMentionsEnabled) {
+                const range = activeMentionRange(val, e.target.selectionStart ?? val.length)
+                setMentionState(range)
+                setMentionIndex(0)
+              } else {
+                setMentionState(null)
+              }
+            }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return
+              if (mentionCandidates.length > 0) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  setMentionIndex((idx) => (idx + 1) % mentionCandidates.length)
+                  return
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setMentionIndex((idx) => (idx - 1 + mentionCandidates.length) % mentionCandidates.length)
+                  return
+                }
+                if (e.key === 'Enter' || e.key === 'Tab') {
+                  e.preventDefault()
+                  applyMention(mentionCandidates[Math.min(mentionIndex, mentionCandidates.length - 1)].mention)
+                  return
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setMentionState(null)
+                  return
+                }
+              }
               const shouldSend = sendShortcut === 'enter' ? !e.shiftKey : e.shiftKey
               if (e.key === 'Enter' && shouldSend) {
                 e.preventDefault()
@@ -599,8 +776,12 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   ))
   const activeStage = useProjectStore((s) => s.activeStage)
   const activeChatId = useChatStore((s) => s.activeChatId)
+  const activeChatProfile = useChatStore((s) => (
+    s.activeChatId ? s.chats.find((c) => c.id === s.activeChatId)?.agentProfile : undefined
+  ))
   const touchChat = useChatStore((s) => s.touchChat)
   const isChat = appMode === 'normal'
+  const isTeamChat = isChat && activeChatProfile === 'team'
   // The active surface is either a research project or a Quick Chat thread.
   const sessionId = isChat ? activeChatId : selectedTaskId
   const conversationId = sessionId && !isChat && selectedWorkflowRunId
@@ -613,12 +794,17 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     !selectedWorkflowRun || selectedWorkflowRun.status === 'cancelled'
   )
   const composerSessionId = moduleConversationBlocked ? null : sessionId
-  const composerPlaceholder = isChat ? undefined
+  const composerPlaceholder = isChat
+    ? (isTeamChat ? t('teamChatMentionHint', lang) : undefined)
     : selectedWorkflowRun?.status === 'completed' ? t('composerRevisePlaceholder', lang)
       : selectedWorkflowRun?.status === 'waiting_input' ? t('composerAnswerPlaceholder', lang)
         : undefined
 
   const logs = useAgentStore((s) => (conversationId ? s.logsByProject[conversationId] : undefined)) ?? EMPTY_LOGS
+  const isTeamGroupView = isTeamChat || (isChat && hasTeamSpeakerEntries(logs))
+  const activeSpeaker = useAgentStore((s) => (
+    conversationId ? (s.activeSpeakerBySession[conversationId] ?? null) : null
+  ))
   const userInteractions = useAgentStore((s) => (
     conversationId ? s.userInteractionsBySession[conversationId] : undefined
   )) ?? EMPTY_INTERACTIONS
@@ -798,12 +984,13 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   const handleSend = (text: string, selectedSkills: string[] = []) => {
     if (!composerSessionId || !sessionId) return
     if (isChat) touchChat(sessionId, text)
+    const sendTeamProfile = isChat && isTeamGroupView
     useAgentStore.getState().addLog(conversationId ?? sessionId, {
       id: `user-${Date.now()}`,
       timestamp: new Date().toISOString(),
       content: text,
       type: 'response',
-      metadata: { _user: true },
+      metadata: { _user: true, ...(sendTeamProfile ? { speaker: 'user' } : {}) },
     })
     // Show the thinking indicator even while the socket is reconnecting: the
     // client queues the frame and delivers it as soon as the link is back.
@@ -861,6 +1048,9 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       selected_skill_ids: selectedSkills,
       ...knowledge,
       ...privacy,
+      ...(sendTeamProfile && {
+        agent_profile: 'team' as const,
+      }),
       ...(appMode === 'project' && {
         mode: currentMode,
         agent_profile: currentAgentProfile,
@@ -932,6 +1122,8 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         </div>
       )}
 
+      {isTeamGroupView && <TeamMembersBar lang={lang} />}
+
       {/* Message stream */}
       <div
         ref={scrollRef}
@@ -946,9 +1138,11 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
             const lastLine = last?.content.split('\n')[0] ?? t('progressUpdate', lang)
             const firstTs = item.entries[0]?.timestamp
             const lastTs = last?.timestamp
+            const rawGroupSpeaker = extractSpeaker(last?.metadata ?? item.entries[0]?.metadata)
+            const groupVisual = isTeamAgentRole(rawGroupSpeaker) ? TEAM_ROLE_VISUALS[rawGroupSpeaker] : null
 
             return (
-              <div key={item.id} className="px-4 py-1.5">
+              <div key={item.id} className={cn('px-4 py-1.5', groupVisual && 'pl-12')}>
                 <button
                   onClick={() => {
                     setCollapsedProgressGroups((prev) => ({
@@ -959,6 +1153,11 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
                   className="w-full text-left flex items-center gap-2 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] transition-colors"
                 >
                   <span>{collapsed ? '▷' : '▽'}</span>
+                  {groupVisual && (
+                    <span className={cn('shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium', groupVisual.badgeClass)}>
+                      {t(groupVisual.labelKey, lang)}
+                    </span>
+                  )}
                   <span className="uppercase tracking-wide">{t('progress', lang)}</span>
                   <span className="font-mono">{item.entries.length}</span>
                   {firstTs && (
@@ -1001,6 +1200,51 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
           const isAutoMsg = !!entry.metadata?._auto || autoNotice !== null
           const requiresSkillFallback = entry.metadata?._skill_fallback_required === true
           if (isUser) {
+            if (isTeamGroupView) {
+              return (
+                <div key={entry.id} className="group/msg px-4 py-2" data-testid="team-bubble-user">
+                  <div className="flex items-start justify-end gap-2.5">
+                    <div className="min-w-0 max-w-[82%] flex flex-col items-end">
+                      <div className="mb-1 flex items-center gap-1.5 text-[10px] text-[var(--color-text-muted)]">
+                        <span className="font-mono">{formatTime(entry.timestamp)}</span>
+                        <span className="font-semibold text-[var(--color-text-secondary)]">{t('teamChatYou', lang)}</span>
+                      </div>
+                      <div className={cn(
+                        'text-sm rounded-2xl rounded-tr-sm px-3.5 py-2.5 leading-relaxed whitespace-pre-wrap break-words',
+                        isAutoMsg
+                          ? 'bg-[var(--color-success)]/10 text-[var(--color-text-secondary)] italic'
+                          : 'bg-[var(--color-accent)]/15 text-[var(--color-text-primary)]',
+                      )}>
+                        {isAutoMsg && (
+                          <span className="text-[10px] font-semibold text-[var(--color-success)] uppercase mr-1.5 not-italic">AUTO</span>
+                        )}
+                        {autoNotice ?? entry.content}
+                      </div>
+                      {autoNotice === null && entry.metadata?._interaction_answer !== true && (
+                        <div className="flex justify-end mt-1 mr-0.5 opacity-0 group-hover/msg:opacity-100 transition-opacity">
+                          <button
+                            onClick={() => handleResend(entry.content)}
+                            title={t('resend', lang)}
+                            className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors"
+                          >
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                              <polyline points="1 4 1 10 7 10" />
+                              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+                            </svg>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <div
+                      aria-hidden="true"
+                      className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--color-accent)]/35 bg-[var(--color-accent)]/15 text-[11px] font-semibold text-[var(--color-accent)] select-none"
+                    >
+                      {lang === 'zh' ? '我' : 'U'}
+                    </div>
+                  </div>
+                </div>
+              )
+            }
             return (
               <div key={entry.id} className="group/msg px-4 py-2">
                 <div className={`text-sm rounded-lg p-2.5 leading-relaxed whitespace-pre-wrap ml-8 ${
@@ -1056,7 +1300,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
               </div>
             )
           }
-          return <LogEntry key={entry.id} entry={entry} />
+          return <LogEntry key={entry.id} entry={entry} teamMode={isTeamGroupView} />
         })}
 
         {pendingInteractionId && selectedTaskId && selectedWorkflowRun && (
@@ -1093,7 +1337,17 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
                 <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)] animate-bounce [animation-delay:240ms]" />
               </span>
               <span className="min-w-0 truncate whitespace-nowrap">
-                {activityLabel ? t('miraRunningStep', lang, { step: activityLabel }) : t('miraThinking', lang)}
+                {isTeamGroupView && isTeamAgentRole(activeSpeaker)
+                  ? t(
+                      activeSpeaker === 'student'
+                        ? 'teamStudentWorking'
+                        : activeSpeaker === 'critic'
+                          ? 'teamCriticReviewing'
+                          : 'teamSpeakerWorking',
+                      lang,
+                      { role: t(TEAM_ROLE_VISUALS[activeSpeaker].labelKey, lang) },
+                    )
+                  : (activityLabel ? t('miraRunningStep', lang, { step: activityLabel }) : t('miraThinking', lang))}
               </span>
             </div>
           </div>
@@ -1118,6 +1372,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         availableSkills={availableSkills}
         knowledgeScope={isChat ? 'chat' : 'project'}
         placeholder={composerPlaceholder}
+        teamMentionsEnabled={isChat && isTeamGroupView}
         lang={lang}
         onSend={handleSend}
         onStop={handleStop}

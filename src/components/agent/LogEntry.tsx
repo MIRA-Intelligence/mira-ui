@@ -7,10 +7,19 @@ import { t, type I18nKey } from '@/i18n'
 import { useAccountStore } from '@/stores/accountStore'
 import { useUiStore } from '@/stores/uiStore'
 import { MarkdownContent } from '@/components/common/MarkdownContent'
+import {
+  extractMessageKind,
+  extractSpeaker,
+  isTeamAgentRole,
+  MESSAGE_KIND_KEYS,
+  shortModelName,
+  TEAM_ROLE_VISUALS,
+} from './teamRoles'
 
 interface LogEntryProps {
   entry: LogEntryType
   defaultCollapsed?: boolean
+  teamMode?: boolean
 }
 
 const ERROR_CODE_KEYS: Record<string, I18nKey> = {
@@ -60,13 +69,23 @@ function localizeError(entry: LogEntryType, lang: Language): string {
 
 // Memoised: while a reply streams only the live entry's reference changes, so
 // every earlier message skips re-rendering (and re-parsing its markdown).
-export const LogEntry = memo(function LogEntry({ entry, defaultCollapsed = false }: LogEntryProps) {
+export const LogEntry = memo(function LogEntry({ entry, defaultCollapsed = false, teamMode = false }: LogEntryProps) {
   const lang = useSettingsStore((s) => s.language)
   const [collapsed, setCollapsed] = useState(entry.collapsed ?? defaultCollapsed)
 
   useEffect(() => {
     setCollapsed(entry.collapsed ?? defaultCollapsed)
   }, [entry.id, entry.collapsed, defaultCollapsed])
+
+  const rawSpeaker = extractSpeaker(entry.metadata)
+  const roleSpeaker = isTeamAgentRole(rawSpeaker) ? rawSpeaker : (teamMode && entry.type === 'response' ? 'supervisor' : null)
+  const roleVisual = roleSpeaker ? TEAM_ROLE_VISUALS[roleSpeaker] : null
+  const messageKind = extractMessageKind(entry.metadata)
+  const kindLabelKey = messageKind ? MESSAGE_KIND_KEYS[messageKind] : undefined
+  const modelLabel = shortModelName(typeof entry.metadata?.speaker_model === 'string' ? entry.metadata.speaker_model : null)
+  const taskLabel = typeof entry.metadata?.task_label === 'string' && entry.metadata.task_label.trim()
+    ? entry.metadata.task_label.trim()
+    : null
 
   if (entry.type === 'tool_call') {
     return (
@@ -76,6 +95,11 @@ export const LogEntry = memo(function LogEntry({ entry, defaultCollapsed = false
           className="flex items-center gap-2 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] transition-colors"
         >
           <span>{collapsed ? '▷' : '▽'}</span>
+          {roleVisual && (
+            <span className={cn('rounded-full border px-1.5 py-px text-[10px] font-medium', roleVisual.badgeClass)}>
+              {t(roleVisual.labelKey, lang)}
+            </span>
+          )}
           <span>{t('workedForLessThan1s', lang)}</span>
         </button>
         {!collapsed && (
@@ -99,6 +123,11 @@ export const LogEntry = memo(function LogEntry({ entry, defaultCollapsed = false
           className="w-full text-left flex items-center gap-2 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] transition-colors"
         >
           <span>{collapsed ? '▷' : '▽'}</span>
+          {roleVisual && (
+            <span className={cn('shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium', roleVisual.badgeClass)}>
+              {t(roleVisual.labelKey, lang)}
+            </span>
+          )}
           <span className="font-mono">{formatTime(entry.timestamp)}</span>
           <span className="uppercase tracking-wide">{t('progress', lang)}</span>
           {collapsed && (
@@ -115,6 +144,63 @@ export const LogEntry = memo(function LogEntry({ entry, defaultCollapsed = false
   }
 
   const errorText = entry.type === 'error' ? localizeError(entry, lang) : entry.content
+
+  if (roleVisual && entry.type !== 'error') {
+    return (
+      <div
+        className="px-4 py-2"
+        data-testid={`team-bubble-${roleVisual.role}`}
+      >
+        <div className="flex items-start gap-2.5 max-w-[92%]">
+          <div
+            aria-hidden="true"
+            className={cn(
+              'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold select-none',
+              roleVisual.avatarClass,
+            )}
+          >
+            {roleVisual.monogram}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="mb-1 flex flex-wrap items-center gap-1.5">
+              <span className={cn('text-xs font-semibold', roleVisual.nameClass)}>
+                {t(roleVisual.labelKey, lang)}
+              </span>
+              {kindLabelKey && (
+                <span className={cn('rounded-full border px-1.5 py-px text-[10px] font-medium leading-tight', roleVisual.badgeClass)}>
+                  {t(kindLabelKey, lang)}
+                </span>
+              )}
+              {taskLabel && (
+                <span className="max-w-[180px] truncate rounded bg-[var(--color-bg-tertiary)] px-1.5 py-px text-[10px] text-[var(--color-text-muted)]">
+                  {taskLabel}
+                </span>
+              )}
+              {modelLabel && (
+                <span
+                  title={typeof entry.metadata?.speaker_model === 'string' ? entry.metadata.speaker_model : modelLabel}
+                  className="max-w-[160px] truncate font-mono text-[10px] text-[var(--color-text-muted)]"
+                >
+                  {modelLabel}
+                </span>
+              )}
+              <span className="text-[10px] font-mono text-[var(--color-text-muted)]">
+                {formatTime(entry.timestamp)}
+              </span>
+            </div>
+            <div
+              className={cn(
+                'rounded-2xl rounded-tl-sm border px-3.5 py-2.5 text-sm leading-relaxed break-words text-[var(--color-text-primary)]',
+                roleVisual.bubbleClass,
+              )}
+            >
+              <MarkdownContent content={entry.content} />
+            </div>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="px-4 py-2">

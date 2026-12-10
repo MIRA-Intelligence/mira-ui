@@ -3,6 +3,8 @@
 export type PipelineStage = 'modules' | 'research' | 'plan' | 'experiment' | 'result'
 export type AppMode = 'normal' | 'project'
 export type AgentProfile = 'engineer' | 'research' | 'team'
+export type TeamSpeaker = 'user' | 'supervisor' | 'critic' | 'student'
+export type TeamMessageKind = 'chat' | 'critique' | 'delegation' | 'task_report' | 'question' | 'answer'
 export type ContractVersion = 1 | 2
 
 /* ── Experiment status ──────────────────────────── */
@@ -597,6 +599,10 @@ interface InteractionBase {
   context?: string
   context_markdown?: string
   attachments?: InteractionAttachment[]
+  /** Present when a Team group-chat role (e.g. Student sub-agent) asks the user. */
+  speaker?: TeamSpeaker
+  task_id?: string
+  task_label?: string
 }
 
 export interface InteractionImageAttachment {

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ActiveTurn, LogEntry, TurnEnd, TurnStopReason, UserInteractionRequest, WsResponse } from '@/types'
+import type { ActiveTurn, LogEntry, TeamSpeaker, TurnEnd, TurnStopReason, UserInteractionRequest, WsResponse } from '@/types'
 import { isChatSessionId, isProjectSessionId } from '@/lib/sessions'
 import { parseOutboundConfirmRequest, useOutboundConfirmStore } from '@/stores/outboundConfirmStore'
 import { isPrivateSession, usePrivacyStore } from '@/stores/privacyStore'
@@ -21,6 +21,8 @@ interface AgentState {
   // panel (e.g. a brand-new chat showing "mira is thinking"). Keyed by session.
   streamingBySession: Record<string, boolean>
   stoppingBySession: Record<string, boolean>
+  /** Active Team group-chat speaker currently streaming or executing per session. */
+  activeSpeakerBySession: Record<string, TeamSpeaker | null>
   // Set once the engine sends turn_started/turn_finished over this socket.
   // (Answering /turns is not enough: a proxy could drop the socket opt-in.)
   // From then on those events alone decide whether a session is working;
@@ -53,7 +55,7 @@ interface AgentState {
   resetSessionUsage: (sessionId: string) => void
   addUserInteraction: (sessionId: string, request: UserInteractionRequest) => void
   resolveUserInteraction: (sessionId: string, interactionId: string) => void
-  clearUserInteractions: (sessionId: string) => void
+  clearUserInteractions: (sessionId: string, options?: { keepTaskScoped?: boolean }) => void
 }
 
 function readUsageFromMetadata(meta: Record<string, unknown> | undefined):
@@ -104,12 +106,41 @@ let logIdCounter = 0
 // delta of a reply still applies synchronously so the bubble appears (and the
 // thinking dots disappear) the instant the model starts talking.
 const STREAM_FLUSH_FALLBACK_MS = 32
-const _pendingDeltas = new Map<string, string>()
+const TEAM_SPEAKERS = new Set<TeamSpeaker>(['user', 'supervisor', 'critic', 'student'])
+
+interface PendingDelta {
+  content: string
+  meta: Record<string, unknown>
+}
+
+const _pendingDeltas = new Map<string, PendingDelta>()
 let _flushHandle: { kind: 'raf'; id: number } | { kind: 'timeout'; id: ReturnType<typeof setTimeout> } | null = null
 
-function appendStreamDelta(list: LogEntry[], content: string): LogEntry[] {
+function readTeamSpeaker(meta: Record<string, unknown> | undefined): TeamSpeaker | null {
+  const raw = meta?.speaker
+  return typeof raw === 'string' && TEAM_SPEAKERS.has(raw as TeamSpeaker) ? (raw as TeamSpeaker) : null
+}
+
+function extractStreamMeta(meta: Record<string, unknown> | undefined): Record<string, unknown> {
+  if (!meta) return {}
+  const picked: Record<string, unknown> = {}
+  for (const key of ['speaker', 'speaker_model', 'message_kind', 'stream_id', 'task_id', 'task_label'] as const) {
+    if (meta[key] !== undefined && meta[key] !== null) picked[key] = meta[key]
+  }
+  return picked
+}
+
+function sameStreamChannel(a: Record<string, unknown> | undefined, b: Record<string, unknown> | undefined): boolean {
+  const streamA = typeof a?.stream_id === 'string' && a.stream_id ? a.stream_id : 'main'
+  const streamB = typeof b?.stream_id === 'string' && b.stream_id ? b.stream_id : 'main'
+  if (streamA !== streamB) return false
+  return (a?.speaker ?? null) === (b?.speaker ?? null)
+}
+
+function appendStreamDelta(list: LogEntry[], content: string, meta?: Record<string, unknown>): LogEntry[] {
   const last = list[list.length - 1]
-  if (last && last.type === 'response' && last.metadata?._streaming) {
+  const picked = extractStreamMeta(meta)
+  if (last && last.type === 'response' && last.metadata?._streaming && sameStreamChannel(last.metadata, picked)) {
     const next = list.slice()
     next[next.length - 1] = { ...last, content: last.content + content }
     return next
@@ -121,14 +152,14 @@ function appendStreamDelta(list: LogEntry[], content: string): LogEntry[] {
       timestamp: new Date().toISOString(),
       content,
       type: 'response',
-      metadata: { _streaming: true },
+      metadata: { ...picked, _streaming: true },
     },
   ]
 }
 
-function hasLiveStreamEntry(list: LogEntry[] | undefined): boolean {
+function hasLiveStreamEntry(list: LogEntry[] | undefined, meta?: Record<string, unknown>): boolean {
   const last = list?.[list.length - 1]
-  return Boolean(last && last.type === 'response' && last.metadata?._streaming)
+  return Boolean(last && last.type === 'response' && last.metadata?._streaming && sameStreamChannel(last.metadata, meta))
 }
 
 function cancelScheduledFlush() {
@@ -161,7 +192,8 @@ const _responseRefreshTimers: Record<string, ReturnType<typeof setTimeout>[]> = 
 function logDedupKey(entry: LogEntry): string {
   const fromUser = entry.metadata?._user ? 'user' : 'agent'
   const fromAuto = entry.metadata?._auto ? 'auto' : 'manual'
-  return `${entry.timestamp}|${entry.type}|${fromUser}|${fromAuto}|${entry.content}`
+  const speaker = typeof entry.metadata?.speaker === 'string' ? entry.metadata.speaker : ''
+  return `${entry.timestamp}|${entry.type}|${fromUser}|${fromAuto}|${speaker}|${entry.content}`
 }
 
 // Timestamp-independent key. An optimistically-added message (e.g. the initial
@@ -171,7 +203,8 @@ function logDedupKey(entry: LogEntry): string {
 function logSoftDedupKey(entry: LogEntry): string {
   const fromUser = entry.metadata?._user ? 'user' : 'agent'
   const fromAuto = entry.metadata?._auto ? 'auto' : 'manual'
-  return `${entry.type}|${fromUser}|${fromAuto}|${entry.content}`
+  const speaker = typeof entry.metadata?.speaker === 'string' ? entry.metadata.speaker : ''
+  return `${entry.type}|${fromUser}|${fromAuto}|${speaker}|${entry.content}`
 }
 
 function ensurePlanPolling(projectId: string | null) {
@@ -255,6 +288,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   logsByProject: {},
   streamingBySession: {},
   stoppingBySession: {},
+  activeSpeakerBySession: {},
   turnEventsSupported: false,
   lastTurnEndBySession: {},
   connected: false,
@@ -271,8 +305,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   hydrateLogs: (projectId, entries) =>
     set((state) => {
-      if (_pendingDeltas.has(projectId)) {
-        state = { ...state, logsByProject: { ...state.logsByProject, [projectId]: appendStreamDelta(state.logsByProject[projectId] ?? [], _pendingDeltas.get(projectId) ?? '') } }
+      const pending = _pendingDeltas.get(projectId)
+      if (pending) {
+        state = { ...state, logsByProject: { ...state.logsByProject, [projectId]: appendStreamDelta(state.logsByProject[projectId] ?? [], pending.content, pending.meta) } }
         discardPendingDeltas(projectId)
       }
       if (entries.length === 0) {
@@ -359,7 +394,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     noteActivity(logSessionId)
 
     if (msg.type === 'turn_started') {
-      get().clearUserInteractions(logSessionId)
+      get().clearUserInteractions(logSessionId, { keepTaskScoped: true })
       set((state) => {
         const lastTurnEnd = { ...state.lastTurnEndBySession }
         delete lastTurnEnd[logSessionId]
@@ -373,7 +408,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     }
 
     if (msg.type === 'turn_finished') {
-      get().clearUserInteractions(logSessionId)
+      get().clearUserInteractions(logSessionId, { keepTaskScoped: true })
       if (msg.session_id) {
         if (readMetadataString(msg.metadata, 'sensitivity') === 'sensitive') {
           usePrivacyStore.getState().notePrivate(msg.session_id)
@@ -389,11 +424,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       set((state) => {
         const stopping = { ...state.stoppingBySession }
         delete stopping[sessionId]
+        const activeSpeakers = { ...state.activeSpeakerBySession }
+        delete activeSpeakers[logSessionId]
         const list = state.logsByProject[logSessionId]
         const cleared = clearStreamingFlags(list)
         return {
           turnEventsSupported: true,
           stoppingBySession: stopping,
+          activeSpeakerBySession: activeSpeakers,
           streamingBySession: setSessionStreaming(state.streamingBySession, logSessionId, false),
           lastTurnEndBySession: { ...state.lastTurnEndBySession, [logSessionId]: { turnId, stopReason } },
           logsByProject: cleared === list || !cleared
@@ -410,10 +448,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     if (msg.type === 'stop_ack') {
       stopPlanPolling(sessionId)
       clearResponseRefreshTimers(sessionId)
+      get().clearUserInteractions(sessionId)
       const prefix = `${sessionId}:run:`
       set((state) => {
         const stopping = { ...state.stoppingBySession }
         delete stopping[sessionId]
+        const activeSpeakers = { ...state.activeSpeakerBySession }
+        delete activeSpeakers[sessionId]
+        delete activeSpeakers[logSessionId]
         let streaming = setSessionStreaming(state.streamingBySession, sessionId, false)
         const targetKeys = new Set<string>([sessionId, logSessionId])
         for (const k of Object.keys(state.streamingBySession)) {
@@ -424,6 +466,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         }
         for (const k of Object.keys(stopping)) {
           if (k.startsWith(prefix)) delete stopping[k]
+        }
+        for (const k of Object.keys(activeSpeakers)) {
+          if (k.startsWith(prefix)) delete activeSpeakers[k]
         }
         let nextLogsByProject = state.logsByProject
         for (const key of targetKeys) {
@@ -442,6 +487,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         }
         return {
           stoppingBySession: stopping,
+          activeSpeakerBySession: activeSpeakers,
           streamingBySession: streaming,
           logsByProject: nextLogsByProject,
         }
@@ -454,18 +500,32 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     // streaming, so this entry is the canonical message until reload.
     if (msg.type === 'stream_delta') {
       if (!msg.content) return
-      if (!_pendingDeltas.has(logSessionId) && !hasLiveStreamEntry(get().logsByProject[logSessionId])) {
+      const streamMeta = extractStreamMeta(msg.metadata)
+      const speaker = readTeamSpeaker(msg.metadata)
+      const buffered = _pendingDeltas.get(logSessionId)
+      if (buffered && !sameStreamChannel(buffered.meta, streamMeta)) {
+        // Different speaker or stream_id started before rAF flushed the previous one.
+        get().flushStreamDeltas()
+      }
+      if (!_pendingDeltas.has(logSessionId) && !hasLiveStreamEntry(get().logsByProject[logSessionId], streamMeta)) {
         // First token of a reply: show it right away.
         set((state) => ({
           logsByProject: {
             ...state.logsByProject,
-            [logSessionId]: appendStreamDelta(state.logsByProject[logSessionId] ?? [], msg.content),
+            [logSessionId]: appendStreamDelta(state.logsByProject[logSessionId] ?? [], msg.content, streamMeta),
           },
           streamingBySession: setSessionStreaming(state.streamingBySession, logSessionId, true),
+          ...(speaker
+            ? { activeSpeakerBySession: { ...state.activeSpeakerBySession, [logSessionId]: speaker } }
+            : {}),
         }))
         return
       }
-      _pendingDeltas.set(logSessionId, (_pendingDeltas.get(logSessionId) ?? '') + msg.content)
+      const existing = _pendingDeltas.get(logSessionId)
+      _pendingDeltas.set(logSessionId, {
+        content: (existing?.content ?? '') + msg.content,
+        meta: existing?.meta ?? streamMeta,
+      })
       scheduleStreamFlush(get().flushStreamDeltas)
       return
     }
@@ -475,12 +535,13 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     // session stays busy, so the thinking indicator comes back.
     if (msg.type === 'stream_reset') {
       discardPendingDeltas(logSessionId)
+      const resetMeta = extractStreamMeta(msg.metadata)
       set((state) => {
         const list = state.logsByProject[logSessionId]
         if (!list) return state
         let idx = -1
         for (let i = list.length - 1; i >= 0; i -= 1) {
-          if (list[i].type === 'response' && list[i].metadata?._streaming === true) {
+          if (list[i].type === 'response' && list[i].metadata?._streaming === true && sameStreamChannel(list[i].metadata, resetMeta)) {
             idx = i
             break
           }
@@ -496,6 +557,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     }
 
     if (msg.type === 'stream_end') {
+      const endMeta = extractStreamMeta(msg.metadata)
+      const hasStreamId = typeof endMeta.stream_id === 'string' && endMeta.stream_id.length > 0
       set((state) => {
         const list = state.logsByProject[logSessionId]
         let nextLogs = state.logsByProject
@@ -504,14 +567,20 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             ...state.logsByProject,
             [logSessionId]: list.map((e) => {
               if (!e.metadata?._streaming) return e
-              const meta = { ...e.metadata }
+              if (hasStreamId && !sameStreamChannel(e.metadata, endMeta)) return e
+              const meta = { ...e.metadata, ...endMeta }
               delete meta._streaming
               return { ...e, metadata: meta }
             }),
           }
         }
+        const activeSpeakers = { ...state.activeSpeakerBySession }
+        if (activeSpeakers[logSessionId] === readTeamSpeaker(msg.metadata)) {
+          delete activeSpeakers[logSessionId]
+        }
         return {
           logsByProject: nextLogs,
+          activeSpeakerBySession: activeSpeakers,
           // stream_end closes one LLM call, not the turn; with lifecycle events
           // turn_finished decides when the session is idle.
           streamingBySession: state.turnEventsSupported
@@ -538,6 +607,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     const projectRefreshId = resolveProjectRefreshId(msg, sessionId)
     const terminalProgress = isTerminalProgressMessage(msg)
 
+    const speaker = readTeamSpeaker(msg.metadata)
     set((state) => {
       const streaming = (msg.type === 'progress' && !terminalProgress) || msg.type === 'tool_call'
       const next: Partial<AgentState> = {
@@ -545,6 +615,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         streamingBySession: state.turnEventsSupported
           ? state.streamingBySession
           : setSessionStreaming(state.streamingBySession, logSessionId, streaming),
+      }
+      if (speaker && (msg.type === 'progress' || msg.type === 'tool_call')) {
+        next.activeSpeakerBySession = { ...state.activeSpeakerBySession, [logSessionId]: speaker }
       }
       if (!statusOnly) {
         next.logsByProject = {
@@ -672,11 +745,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set((state) => {
       const logsByProject = { ...state.logsByProject }
       let streamingBySession = state.streamingBySession
-      for (const [id, content] of pending) {
-        logsByProject[id] = appendStreamDelta(logsByProject[id] ?? [], content)
+      let activeSpeakerBySession = state.activeSpeakerBySession
+      for (const [id, item] of pending) {
+        logsByProject[id] = appendStreamDelta(logsByProject[id] ?? [], item.content, item.meta)
         streamingBySession = setSessionStreaming(streamingBySession, id, true)
+        const sp = readTeamSpeaker(item.meta)
+        if (sp) activeSpeakerBySession = { ...activeSpeakerBySession, [id]: sp }
       }
-      return { logsByProject, streamingBySession }
+      return { logsByProject, streamingBySession, activeSpeakerBySession }
     })
   },
 
@@ -709,6 +785,11 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       for (const key of Object.keys(stopping)) {
         if (key.startsWith(prefix)) delete stopping[key]
       }
+      const activeSpeakers = { ...state.activeSpeakerBySession }
+      delete activeSpeakers[projectId]
+      for (const key of Object.keys(activeSpeakers)) {
+        if (key.startsWith(prefix)) delete activeSpeakers[key]
+      }
       let streaming = setSessionStreaming(state.streamingBySession, projectId, false)
       for (const key of Object.keys(streaming)) {
         if (key.startsWith(prefix)) streaming = setSessionStreaming(streaming, key, false)
@@ -722,6 +803,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         logsByProject: updated,
         streamingBySession: streaming,
         stoppingBySession: stopping,
+        activeSpeakerBySession: activeSpeakers,
         usageBySession: usage,
         userInteractionsBySession: interactions,
         lastTurnEndBySession: lastTurnEnd,
@@ -742,6 +824,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       logsByProject: {},
       streamingBySession: {},
       stoppingBySession: {},
+      activeSpeakerBySession: {},
       lastTurnEndBySession: {},
       usageBySession: {},
       userInteractionsBySession: {},
@@ -771,11 +854,18 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       return { userInteractionsBySession: interactions }
     }),
 
-  clearUserInteractions: (sessionId) =>
+  clearUserInteractions: (sessionId, options) =>
     set((state) => {
       if (!(sessionId in state.userInteractionsBySession)) return state
       const interactions = { ...state.userInteractionsBySession }
-      delete interactions[sessionId]
+      if (options?.keepTaskScoped) {
+        const kept = interactions[sessionId].filter((item) => Boolean(item.task_id))
+        if (kept.length === interactions[sessionId].length) return state
+        if (kept.length > 0) interactions[sessionId] = kept
+        else delete interactions[sessionId]
+      } else {
+        delete interactions[sessionId]
+      }
       return { userInteractionsBySession: interactions }
     }),
 
