@@ -5,6 +5,7 @@ import {
   fetchMeshPeers,
   fetchMeshStatus,
   joinMeshHub,
+  leaveMesh,
   revokeMeshNode,
   updateMeshConfig,
   type MeshPairedNode,
@@ -36,6 +37,7 @@ export function LanMeshSection({ lang }: { lang: Language }) {
   const [joinNodeName, setJoinNodeName] = useState('')
   const [joinAllowInbound, setJoinAllowInbound] = useState(true)
   const [copiedCmd, setCopiedCmd] = useState(false)
+  const [confirmingLeave, setConfirmingLeave] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -146,7 +148,43 @@ export function LanMeshSection({ lang }: { lang: Language }) {
     }
   }
 
+  const handleLeave = async (scope: 'all' | 'lan') => {
+    setBusy(true)
+    setFeedback(null)
+    try {
+      await leaveMesh({ scope, forget_credentials: true })
+      setConfirmingLeave(false)
+      setPairInfo(null)
+      setJoinCode('')
+      setJoinHubUrl('')
+      hubUrlSeededRef.current = false
+      setFeedback({
+        text:
+          scope === 'lan'
+            ? (zh ? '已退出当前局域网 Hub 并清除本地配对凭据。' : 'Left the LAN Hub and cleared saved pairing credentials.')
+            : (zh ? '已离开 Mesh 网络（已断开连接并清除局域网配对凭据）。' : 'Left the Mesh network (disconnected and cleared LAN pairing credentials).'),
+        error: false,
+      })
+      await load()
+    } catch (err) {
+      setFeedback({ text: err instanceof Error ? err.message : String(err), error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const remotePeers = peers.filter((p) => !p.is_self && p.node_id !== status.node_id)
+  const inMesh = Boolean(
+    status.connected
+    || status.enabled
+    || status.hub?.running
+    || status.hub?.enabled
+    || status.hub_url
+    || status.relay?.connected,
+  )
+  const canLeaveLanOnly = Boolean(
+    (status.hub_url || status.hub?.running || status.hub?.enabled) && status.relay?.connected,
+  )
 
   return (
     <fieldset data-testid="lan-mesh-section">
@@ -188,12 +226,65 @@ export function LanMeshSection({ lang }: { lang: Language }) {
             <span className="font-mono text-[var(--color-text-primary)] truncate">{status.node_id}</span>
             <span className="text-[11px] text-[var(--color-text-muted)]">({status.state})</span>
           </div>
-          {status.hub_url && (
-            <span className="font-mono text-[10px] text-[var(--color-text-muted)] break-all">
-              {status.hub_url}
-            </span>
-          )}
+          <div className="flex items-center gap-2 min-w-0">
+            {status.hub_url && (
+              <span className="font-mono text-[10px] text-[var(--color-text-muted)] break-all">
+                {status.hub_url}
+              </span>
+            )}
+            {inMesh && !confirmingLeave && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmingLeave(true)}
+                className="shrink-0 px-2.5 py-1 text-[11px] rounded-md border border-red-400/40 text-red-400 hover:bg-red-500/10 disabled:opacity-40"
+              >
+                {zh ? '离开网络' : 'Leave Network'}
+              </button>
+            )}
+          </div>
         </div>
+
+        {inMesh && confirmingLeave && (
+          <div
+            data-testid="mesh-leave-confirm"
+            className="rounded-md border border-red-400/40 bg-red-500/5 px-3 py-2.5 text-xs space-y-2"
+          >
+            <p className="text-[var(--color-text-primary)] leading-relaxed">
+              {zh
+                ? '确认离开当前 Mesh 网络？将断开连接、关闭本机内嵌 Hub（若已开启）并清除已保存的局域网 Hub 配对凭据。'
+                : 'Leave the current Mesh network? This will disconnect, stop any local embedded Hub, and remove saved LAN Hub pairing credentials.'}
+            </p>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmingLeave(false)}
+                className="px-2.5 py-1 text-[11px] rounded-md border border-[var(--color-border)] bg-[var(--color-bg-secondary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+              >
+                {zh ? '取消' : 'Cancel'}
+              </button>
+              {canLeaveLanOnly && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleLeave('lan')}
+                  className="px-2.5 py-1 text-[11px] rounded-md border border-red-400/40 text-red-400 hover:bg-red-500/10 disabled:opacity-40"
+                >
+                  {zh ? '仅退出局域网 Hub' : 'Leave LAN Hub Only'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleLeave('all')}
+                className="px-2.5 py-1 text-[11px] rounded-md bg-red-500 text-white hover:opacity-90 disabled:opacity-40"
+              >
+                {zh ? '确认离开' : 'Confirm Leave'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Live toggles */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
