@@ -111,6 +111,21 @@ export interface MeshJoinRequest {
   allow_inbound_tools?: boolean
 }
 
+export interface MeshLeaveOptions {
+  scope?: 'all' | 'lan'
+  forget_credentials?: boolean
+}
+
+export interface MeshLeaveResult {
+  ok: boolean
+  scope: 'all' | 'lan'
+  left_hub_url: string
+  stopped_hub: boolean
+  disconnected_relay: boolean
+  credentials_removed: boolean
+  status: MeshStatus
+}
+
 function getApiUrl(): string {
   return useSettingsStore.getState().apiUrl
 }
@@ -194,4 +209,33 @@ export async function revokeMeshNode(nodeId: string): Promise<void> {
     method: 'DELETE',
   })
   if (!resp.ok) throw new Error(await readErrorMessage(resp))
+}
+
+export async function leaveMesh(options: MeshLeaveOptions = {}): Promise<MeshLeaveResult> {
+  const scope = options.scope ?? 'all'
+  const forget_credentials = options.forget_credentials ?? true
+  const resp = await fetch(`${getApiUrl()}/mesh/leave`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scope, forget_credentials }),
+  })
+  // Backwards-compatible fallback for older engines predating POST /api/mesh/leave.
+  if (resp.status === 404 || resp.status === 405) {
+    const status = await updateMeshConfig({
+      enabled: false,
+      hub_enabled: false,
+      ...(scope === 'all' ? { account_auto_join: false } : {}),
+    })
+    return {
+      ok: true,
+      scope,
+      left_hub_url: '',
+      stopped_hub: true,
+      disconnected_relay: scope === 'all',
+      credentials_removed: false,
+      status,
+    }
+  }
+  if (!resp.ok) throw new Error(await readErrorMessage(resp))
+  return (await resp.json()) as MeshLeaveResult
 }
