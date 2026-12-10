@@ -527,7 +527,7 @@ function TabButton({
       type="button"
       onClick={onClick}
       className={cn(
-        'flex-1 px-2 py-2 text-xs font-semibold tracking-wide uppercase transition-colors flex items-center justify-center gap-1 border-b-2',
+        'flex-1 min-w-0 px-1.5 py-2 text-xs font-semibold tracking-wide uppercase transition-colors flex items-center justify-center gap-1 border-b-2',
         active
           ? 'text-[var(--color-text-primary)] border-[var(--color-accent)]'
           : 'text-[var(--color-text-muted)] border-transparent hover:text-[var(--color-text-secondary)]',
@@ -536,7 +536,7 @@ function TabButton({
       <span className="truncate">{children}</span>
       {count > 0 && (
         <span className={cn(
-          'text-[10px] font-mono px-1 rounded tabular-nums',
+          'shrink-0 text-[10px] font-mono px-1 rounded tabular-nums',
           active ? 'bg-[var(--color-accent)]/15 text-[var(--color-accent)]' : 'bg-[var(--color-bg-tertiary)]',
         )}>
           {count}
