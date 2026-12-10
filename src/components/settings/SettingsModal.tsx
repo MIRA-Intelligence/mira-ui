@@ -175,6 +175,8 @@ export function SettingsModal() {
   const store = useSettingsStore(
     useShallow((s) => ({
       settingsOpen: s.settingsOpen,
+      settingsTab: s.settingsTab,
+      setSettingsTab: s.setSettingsTab,
       closeSettings: s.closeSettings,
       engineStatus: s.engineStatus,
       localEnginePhase: s.localEnginePhase,

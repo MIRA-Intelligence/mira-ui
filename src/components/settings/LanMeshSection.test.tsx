@@ -129,4 +129,40 @@ describe('LanMeshSection', () => {
       expect.objectContaining({ method: 'POST' }),
     )
   })
+
+  it('does not refetch on Hub URL keystrokes or snap back when cleared (PR-17)', async () => {
+    let statusCalls = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/mesh/status')) {
+        statusCalls += 1
+        return new Response(
+          JSON.stringify({
+            enabled: true,
+            node_id: 'laptop-a',
+            connected: true,
+            state: 'connected',
+            hub_url: 'ws://192.168.1.208:18795/mesh/ws',
+            allow_inbound_tools: true,
+            exposed_tools: ['exec'],
+            peer_count: 1,
+            remote_peer_count: 0,
+            hub: { enabled: false, running: false },
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response(JSON.stringify({ self_node_id: 'laptop-a', peers: [] }), { status: 200 })
+    })
+
+    const { container } = render(<LanMeshSection lang="en" />)
+    await waitFor(() => expect(statusCalls).toBe(1))
+    const input = container.querySelector<HTMLInputElement>('input[placeholder^="ws://"]')
+    expect(input?.value).toBe('ws://192.168.1.208:18795/mesh/ws')
+
+    fireEvent.change(input!, { target: { value: '' } })
+    fireEvent.change(input!, { target: { value: 'ws://10.0.0.5:18795/mesh/ws' } })
+    expect(input?.value).toBe('ws://10.0.0.5:18795/mesh/ws')
+    expect(statusCalls).toBe(1)
+  })
 })

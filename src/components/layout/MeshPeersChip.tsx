@@ -21,6 +21,7 @@ export function MeshPeersChip() {
   const [status, setStatus] = useState<MeshStatus | null>(null)
   const [peers, setPeers] = useState<MeshPeer[]>([])
   const [unsupported, setUnsupported] = useState(false)
+  const unsupportedRef = useRef(false)
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
 
@@ -34,11 +35,13 @@ export function MeshPeersChip() {
     try {
       const nextStatus = await fetchMeshStatus()
       if (nextStatus === null) {
+        unsupportedRef.current = true
         setUnsupported(true)
         setStatus(null)
         setPeers([])
         return
       }
+      unsupportedRef.current = false
       setUnsupported(false)
       setStatus(nextStatus)
       if (nextStatus.enabled || nextStatus.hub?.running || nextStatus.peer_count > 0) {
@@ -53,12 +56,19 @@ export function MeshPeersChip() {
   }, [])
 
   useEffect(() => {
+    unsupportedRef.current = false
     setUnsupported(false)
-    if (!wsConnected) return
+  }, [apiUrl, wsConnected])
+
+  useEffect(() => {
+    if (!wsConnected || unsupported) return
     void refresh()
-    const timer = setInterval(() => void refresh(), POLL_INTERVAL_MS)
+    const timer = setInterval(() => {
+      if (unsupportedRef.current) return
+      void refresh()
+    }, POLL_INTERVAL_MS)
     return () => clearInterval(timer)
-  }, [wsConnected, apiUrl, refresh])
+  }, [wsConnected, apiUrl, unsupported, refresh])
 
   useEffect(() => {
     if (!open) return
