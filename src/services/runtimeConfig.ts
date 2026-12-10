@@ -99,7 +99,10 @@ export interface DataTerms {
   training: 'no' | 'yes' | 'depends' | 'unknown' | 'local'
   retention_days: number | null
   note: string
+  note_zh?: string
   source: string
+  verified_at?: string
+  provider_name?: string
   origin: 'builtin' | 'config' | 'local' | 'unknown'
 }
 

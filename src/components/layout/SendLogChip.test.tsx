@@ -205,4 +205,74 @@ describe('data terms badge', () => {
     expect(screen.getByText('gpt-x')).toBeInTheDocument()
     expect(screen.queryByTestId('data-terms-badge')).toBeNull()
   })
+
+  it('opens a popover with concrete clause details and clickable official https source on click', () => {
+    useSettingsStore.setState(initialSettings, true)
+    useSettingsStore.setState({
+      language: 'zh', deploymentMode: 'localBundle', engineStatus: 'compatible', localEnginePhase: 'ready',
+      runtimeConfig: {
+        runtime: {
+          provider: 'volcengine',
+          model: 'doubao-seed-2.0',
+          data_terms: terms({
+            provider: 'volcengine',
+            provider_name: 'VolcEngine Ark (火山方舟)',
+            training: 'no',
+            retention_days: 0,
+            note: 'No training without separate consent.',
+            note_zh: '火山方舟专用条款第 3.7.7 条承诺未经单独同意不用于模型训练；默认零留存。',
+            source: 'https://ark.volcengine.com/region:cn-beijing/docs/volcengine-ark-platform-terms',
+            verified_at: '2026-12',
+            origin: 'builtin',
+          }),
+        },
+      } as unknown as RuntimeConfigPayload,
+    })
+    useAgentStore.setState({ connected: true })
+    useProjectStore.setState({ appMode: 'normal' })
+    useChatStore.setState({ activeChatId: null })
+    render(<StatusBar />)
+
+    const badge = screen.getByTestId('data-terms-badge')
+    expect(badge).toHaveTextContent('不用于训练 · 不保留')
+    expect(screen.queryByTestId('data-terms-popover')).toBeNull()
+
+    fireEvent.click(badge)
+    const popover = screen.getByTestId('data-terms-popover')
+    expect(popover).toHaveTextContent('火山方舟专用条款第 3.7.7 条')
+    expect(popover).toHaveTextContent('2026-12')
+
+    const link = screen.getByTestId('data-terms-source-link') as HTMLAnchorElement
+    expect(link.href).toBe('https://ark.volcengine.com/region:cn-beijing/docs/volcengine-ark-platform-terms')
+    expect(link.target).toBe('_blank')
+    expect(link.rel).toContain('noopener')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByTestId('data-terms-popover')).toBeNull()
+  })
+
+  it('omits non-https source links in the popover', () => {
+    useSettingsStore.setState(initialSettings, true)
+    useSettingsStore.setState({
+      language: 'en', deploymentMode: 'localBundle', engineStatus: 'compatible', localEnginePhase: 'ready',
+      runtimeConfig: {
+        runtime: {
+          provider: 'custom',
+          model: 'm1',
+          data_terms: terms({
+            provider: 'custom',
+            training: 'unknown',
+            retention_days: null,
+            note: 'Custom note',
+            source: 'javascript:alert(1)',
+            origin: 'config',
+          }),
+        },
+      } as unknown as RuntimeConfigPayload,
+    })
+    render(<StatusBar />)
+    fireEvent.click(screen.getByTestId('data-terms-badge'))
+    expect(screen.getByTestId('data-terms-popover')).toHaveTextContent('Custom note')
+    expect(screen.queryByTestId('data-terms-source-link')).toBeNull()
+  })
 })
