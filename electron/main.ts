@@ -1,4 +1,4 @@
-import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell } from 'electron'
 import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
 import { LocalEngineManager } from './engine/manager'
 import { getLastDeploymentMode, getSshMiraPath, isDeploymentModeHint, setLastDeploymentMode, setSshMiraPath } from './appState'
@@ -10,6 +10,7 @@ import { SshPromptBroker } from './sshPrompt'
 import { SESSION_FILE, TEAM_SERVER_CHANNELS, TeamServerManager, registerTeamServerIpc, safeStorageCodec } from './teamServer'
 import { initializeDesktopDiagnostics, logDesktopEvent, pruneNativeCrashDumps, recordRendererDiagnostic } from './diagnostics'
 import { isExternalWebUrl, urlScheme } from './externalLinks'
+import { buildContextMenuTemplate } from './contextMenu'
 import { diagnosticLevelFor } from '../src/lib/diagnosticPrivacy'
 import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -108,6 +109,17 @@ function createWindow() {
       logDesktopEvent('shell.open_external_refused', { scheme: urlScheme(url) }, undefined, 'WARNING')
     }
     return { action: 'deny' }
+  })
+  win.webContents.on('context-menu', (_event, params) => {
+    const template = buildContextMenuTemplate(params, {
+      copyText: (text) => clipboard.writeText(text),
+      openExternal: (url) => {
+        shell.openExternal(url).catch((error) => logDesktopEvent('shell.open_external_failed', {}, error, 'WARNING'))
+      },
+    })
+    if (template.length > 0) {
+      Menu.buildFromTemplate(template).popup({ window: win })
+    }
   })
   win.webContents.on('render-process-gone', (_event, details) => {
     logDesktopEvent('renderer.process_gone', { window_id: win.id, reason: details.reason, exit_code: details.exitCode }, undefined, 'CRITICAL')

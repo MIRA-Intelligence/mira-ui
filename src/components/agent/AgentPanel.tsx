@@ -32,6 +32,16 @@ import { isPrivateSession } from '@/stores/privacyStore'
 import { PIPELINE_STAGES } from '@/components/workflow/PipelineOverview'
 import { WorkflowInteractionPanel } from '@/components/workflow/WorkflowInteractionPanel'
 import { UserInteractionPanel } from '@/components/agent/UserInteractionPanel'
+import {
+  QuotedSelectionBar,
+  SelectionContextMenu,
+  SelectionFloatingBar,
+  copyTextToClipboard,
+  formatQuotedPrompt,
+  useChatSelectionActions,
+  type SelectionPayload,
+} from '@/components/agent/SelectionQuickActions'
+import { QuickExplainPopover } from '@/components/agent/QuickExplainPopover'
 import { buildWorkflowCandidates, resolveWorkflowCandidate } from '@/lib/workflowCandidates'
 import type { UserInteractionRequest } from '@/types'
 
@@ -158,6 +168,8 @@ function ChatComposer({
   availableSkills,
   knowledgeScope,
   placeholder,
+  quotedText,
+  onClearQuote,
   teamMentionsEnabled = false,
   onSend,
   onStop,
@@ -169,6 +181,8 @@ function ChatComposer({
   isStopping: boolean
   lang: ReturnType<typeof useSettingsStore.getState>['language']
   availableSkills: string[]
+  quotedText?: string | null
+  onClearQuote?: () => void
   teamMentionsEnabled?: boolean
   onSend: (text: string, selectedSkills: string[]) => void
   onStop: () => void
@@ -331,13 +345,21 @@ function ChatComposer({
     }
   }
 
+  useEffect(() => {
+    if (quotedText && sessionId) {
+      textareaRef.current?.focus()
+    }
+  }, [quotedText, sessionId])
+
   const sendCurrent = () => {
     const text = input.trim()
     if (!text || !sessionId || savingEffort) return
-    onSend(text, Array.from(new Set([...selectedSkills, ...mentionedSkills])))
+    const payload = quotedText ? formatQuotedPrompt(quotedText, text) : text
+    onSend(payload, Array.from(new Set([...selectedSkills, ...mentionedSkills])))
     manualHeight.current = 40
     setInput('')
     setSelectedSkills([])
+    onClearQuote?.()
     setMentionState(null)
   }
 
@@ -375,6 +397,9 @@ function ChatComposer({
 
   return (
     <div className="p-3 border-t border-[var(--color-border)] shrink-0">
+      {quotedText && onClearQuote && (
+        <QuotedSelectionBar text={quotedText} lang={lang} onClear={onClearQuote} />
+      )}
       {selectedSkills.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-1.5">
           {selectedSkills.map((skill) => (
@@ -526,7 +551,9 @@ function ChatComposer({
               }
             }}
             placeholder={sessionId
-              ? placeholder ?? t(sendShortcut === 'enter' ? 'typeMessage' : 'typeMessageShiftEnter', lang)
+              ? quotedText
+                ? t('selectionQuotedPlaceholder', lang)
+                : placeholder ?? t(sendShortcut === 'enter' ? 'typeMessage' : 'typeMessageShiftEnter', lang)
               : t('selectProjectFirst', lang)}
             disabled={!sessionId || isStopping}
             rows={1}
@@ -861,8 +888,31 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   )
 
   const [collapsedProgressGroups, setCollapsedProgressGroups] = useState<Record<string, boolean>>({})
+  const [quotedSelection, setQuotedSelection] = useState<string | null>(null)
+  const [quickExplainTarget, setQuickExplainTarget] = useState<SelectionPayload | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const interactionAnchorRef = useRef<HTMLDivElement>(null)
+  const selectionActions = useChatSelectionActions(scrollRef, true)
+
+  useEffect(() => {
+    setQuotedSelection(null)
+    setQuickExplainTarget(null)
+    selectionActions.dismiss()
+  }, [sessionId, selectionActions.dismiss])
+
+  const handleQuickExplainSelection = useCallback((selection: SelectionPayload) => {
+    setQuickExplainTarget(selection)
+    selectionActions.clearSelection()
+  }, [selectionActions.clearSelection])
+
+  const handleAskSelection = useCallback((selectedText: string) => {
+    setQuotedSelection(selectedText)
+    selectionActions.clearSelection()
+  }, [selectionActions.clearSelection])
+
+  const handleCopySelection = useCallback(async (selectedText: string) => {
+    await copyTextToClipboard(selectedText)
+  }, [])
 
   const renderItems = useMemo<RenderItem[]>(() => {
     const items: RenderItem[] = []
@@ -1127,7 +1177,11 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       {/* Message stream */}
       <div
         ref={scrollRef}
-        onScroll={handleScroll}
+        onScroll={() => {
+          handleScroll()
+          selectionActions.dismiss()
+        }}
+        onContextMenu={selectionActions.handleContextMenu}
         data-testid="agent-message-stream"
         className="flex-1 overflow-y-auto min-h-0"
       >
@@ -1365,6 +1419,44 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         )}
       </div>
 
+      {selectionActions.floating && !selectionActions.contextMenu && (
+        <SelectionFloatingBar
+          state={selectionActions.floating}
+          canAsk={Boolean(composerSessionId)}
+          lang={lang}
+          onQuickExplain={handleQuickExplainSelection}
+          onAsk={handleAskSelection}
+          onCopy={handleCopySelection}
+        />
+      )}
+
+      {selectionActions.contextMenu && (
+        <SelectionContextMenu
+          state={selectionActions.contextMenu}
+          canAsk={Boolean(composerSessionId)}
+          lang={lang}
+          onQuickExplain={handleQuickExplainSelection}
+          onAsk={handleAskSelection}
+          onCopy={handleCopySelection}
+          onClose={selectionActions.dismiss}
+        />
+      )}
+
+      {quickExplainTarget && (
+        <QuickExplainPopover
+          selectedText={quickExplainTarget.text}
+          contextExcerpt={quickExplainTarget.contextExcerpt}
+          lang={lang}
+          sensitive={Boolean(sessionId && isPrivateSession(sessionId))}
+          canPromoteToMain={Boolean(composerSessionId)}
+          onPromoteToMain={(text) => {
+            setQuickExplainTarget(null)
+            setQuotedSelection(text)
+          }}
+          onClose={() => setQuickExplainTarget(null)}
+        />
+      )}
+
       <ChatComposer
         sessionId={composerSessionId}
         isStreaming={isStreaming}
@@ -1372,6 +1464,8 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         availableSkills={availableSkills}
         knowledgeScope={isChat ? 'chat' : 'project'}
         placeholder={composerPlaceholder}
+        quotedText={quotedSelection}
+        onClearQuote={() => setQuotedSelection(null)}
         teamMentionsEnabled={isChat && isTeamGroupView}
         lang={lang}
         onSend={handleSend}
