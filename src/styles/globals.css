@@ -167,3 +167,8 @@ html, body, #root {
 .katex {
   font-size: 1.05em;
 }
+
+.mira-compact-math .katex-display {
+  margin: 0.2em 0;
+  text-align: left;
+}
