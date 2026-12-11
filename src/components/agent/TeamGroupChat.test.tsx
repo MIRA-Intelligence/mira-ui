@@ -59,18 +59,21 @@ describe('Team Multi-Role Group Chat UI', () => {
     vi.restoreAllMocks()
   })
 
-  it('persists Quick Chat agentProfile across remote sync and toggles via PipelineProgress', () => {
+  it('persists Quick Chat agentProfile across remote sync and switches profiles via PipelineProgress', () => {
     render(<PipelineProgress />)
-    const toggle = screen.getByRole('button', { name: 'Team Group Chat' })
-    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    const teamBtn = screen.getByRole('button', { name: 'Team' })
+    expect(teamBtn).toHaveAttribute('aria-pressed', 'true')
 
     useChatStore.getState().replaceFromRemote([
       { id: 'chat-team-1', title: 'Team Chat', created_at: '2026-12-10T00:00:00Z', updated_at: '2026-12-10T00:00:00Z' },
     ])
     expect(useChatStore.getState().chats[0].agentProfile).toBe('team')
 
-    fireEvent.click(toggle)
-    expect(useChatStore.getState().chats[0].agentProfile).toBeUndefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Research' }))
+    expect(useChatStore.getState().chats[0].agentProfile).toBe('research')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Engineer' }))
+    expect(useChatStore.getState().chats[0].agentProfile).toBe('engineer')
   })
 
   it('streams distinct speakers into separate IM bubbles and preserves task-scoped Student questions', () => {

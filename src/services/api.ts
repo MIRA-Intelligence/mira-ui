@@ -1,6 +1,7 @@
 import { useSettingsStore } from '@/stores/settingsStore'
 import { createUuid } from '@/lib/uuid'
 import { withEngineAuth } from './engineAuth'
+import { isValidAgentProfile } from '@/types'
 import type {
   ActiveTurn,
   AgentProfile,
@@ -354,9 +355,7 @@ export async function updateProjectRuntimePreferences(
   const data = await resp.json()
   return {
     runMode: (data?.run_mode === 'manual' || data?.run_mode === 'auto') ? data.run_mode : undefined,
-    agentProfile: (data?.agent_profile === 'engineer' || data?.agent_profile === 'research' || data?.agent_profile === 'team')
-      ? data.agent_profile
-      : undefined,
+    agentProfile: isValidAgentProfile(data?.agent_profile) ? data.agent_profile : undefined,
     contractVersion: (data?.contract_version === 1 || data?.contract_version === 2)
       ? data.contract_version
       : undefined,
@@ -369,11 +368,11 @@ export async function fetchSessionHistory(sessionId: string, workflowRunId?: str
     const resp = await fetch(`${getApiUrl()}/sessions/${encodeURIComponent(sessionId)}/history${query}`)
     if (!resp.ok) return []
     const data = await resp.json()
-    if (!workflowRunId && data?.agent_profile === 'team') {
+    if (!workflowRunId && isValidAgentProfile(data?.agent_profile)) {
       const { useChatStore } = await import('@/stores/chatStore')
       const chat = useChatStore.getState().chats.find((c) => c.id === sessionId)
-      if (chat && chat.agentProfile !== 'team') {
-        useChatStore.getState().setChatProfile(sessionId, 'team')
+      if (chat && chat.agentProfile !== data.agent_profile) {
+        useChatStore.getState().setChatProfile(sessionId, data.agent_profile)
       }
     }
     return Array.isArray(data?.entries) ? (data.entries as LogEntry[]) : []

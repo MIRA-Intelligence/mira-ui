@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { isValidAgentProfile } from '@/types'
 import type {
   ProjectTask, Experiment, ExperimentStatus, PipelineStage,
   NewProjectInput, Stats, TaskPlan, TaskPlanContract, ResearchData, ResultData, AppMode, AgentProfile, ContractVersion,
@@ -96,9 +97,7 @@ function normalizeRunMode(value: unknown, fallback: 'manual' | 'auto' = 'auto'):
 }
 
 function normalizeAgentProfile(value: unknown, fallback: AgentProfile = 'research'): AgentProfile {
-  return typeof value === 'string' && AGENT_PROFILE_SET.has(value as AgentProfile)
-    ? value as AgentProfile
-    : fallback
+  return isValidAgentProfile(value) ? value : fallback
 }
 
 function normalizeContractVersion(value: unknown, fallback: ContractVersion = 1): ContractVersion {

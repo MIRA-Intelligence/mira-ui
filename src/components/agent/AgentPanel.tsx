@@ -1098,9 +1098,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       selected_skill_ids: selectedSkills,
       ...knowledge,
       ...privacy,
-      ...(sendTeamProfile && {
-        agent_profile: 'team' as const,
-      }),
+      ...(isChat && (sendTeamProfile ? { agent_profile: 'team' as const } : activeChatProfile ? { agent_profile: activeChatProfile } : {})),
       ...(appMode === 'project' && {
         mode: currentMode,
         agent_profile: currentAgentProfile,
