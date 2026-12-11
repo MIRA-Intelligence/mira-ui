@@ -1,6 +1,7 @@
 import { Component, StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
+import 'katex/dist/katex.min.css'
 import './styles/globals.css'
 import { installRuntimeDiagnostics, recordDiagnostic, exportDiagnostics } from './services/diagnostics'
 import { useSettingsStore } from './stores/settingsStore'
