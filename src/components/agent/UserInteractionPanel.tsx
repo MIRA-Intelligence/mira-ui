@@ -12,6 +12,8 @@ import { answerInteraction } from '@/services/mcp'
 import { useAgentStore } from '@/stores/agentStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { InteractionContext } from './InteractionContext'
+import { isTeamAgentRole, TEAM_ROLE_VISUALS } from './teamRoles'
+import { t } from '@/i18n'
 import type {
   AskUserInteraction,
   ConfirmToolInteraction,
@@ -291,15 +293,47 @@ function AskUserCard({
     }
   }
 
+  const speakerVisual = isTeamAgentRole(interaction.speaker) ? TEAM_ROLE_VISUALS[interaction.speaker] : null
+
   return (
     <div
       data-testid="ask-user-card"
-      className="mx-4 mb-3 rounded-xl border border-[var(--color-accent)]/30 bg-[var(--color-accent)]/5 p-4"
+      className={cn(
+        'mx-4 mb-3 rounded-xl border p-4',
+        speakerVisual
+          ? speakerVisual.bubbleClass
+          : 'border-[var(--color-accent)]/30 bg-[var(--color-accent)]/5',
+      )}
     >
       <div className="mb-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="text-xs font-semibold text-[var(--color-text-primary)]">
-            {lang === 'zh' ? '需要你确认' : 'Your input is needed'}
+          <div className="flex items-center gap-2 min-w-0">
+            {speakerVisual && (
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold',
+                  speakerVisual.avatarClass,
+                )}
+              >
+                {speakerVisual.monogram}
+              </span>
+            )}
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              {speakerVisual && (
+                <span className={cn('text-xs font-semibold', speakerVisual.nameClass)}>
+                  {t(speakerVisual.labelKey, lang)}
+                </span>
+              )}
+              <span className="text-xs font-semibold text-[var(--color-text-primary)]">
+                {lang === 'zh' ? '需要你确认' : 'Your input is needed'}
+              </span>
+              {interaction.task_label && (
+                <span className="max-w-[180px] truncate rounded bg-[var(--color-bg-tertiary)] px-1.5 py-px text-[10px] text-[var(--color-text-muted)]">
+                  {interaction.task_label}
+                </span>
+              )}
+            </div>
           </div>
           {total > 1 && (
             <span className="shrink-0 text-[10px] font-medium text-[var(--color-text-muted)]">

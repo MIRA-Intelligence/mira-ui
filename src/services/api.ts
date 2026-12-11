@@ -369,6 +369,13 @@ export async function fetchSessionHistory(sessionId: string, workflowRunId?: str
     const resp = await fetch(`${getApiUrl()}/sessions/${encodeURIComponent(sessionId)}/history${query}`)
     if (!resp.ok) return []
     const data = await resp.json()
+    if (!workflowRunId && data?.agent_profile === 'team') {
+      const { useChatStore } = await import('@/stores/chatStore')
+      const chat = useChatStore.getState().chats.find((c) => c.id === sessionId)
+      if (chat && chat.agentProfile !== 'team') {
+        useChatStore.getState().setChatProfile(sessionId, 'team')
+      }
+    }
     return Array.isArray(data?.entries) ? (data.entries as LogEntry[]) : []
   } catch {
     return []
