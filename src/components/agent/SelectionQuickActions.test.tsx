@@ -108,7 +108,7 @@ describe('AgentPanel selection quick actions, quick-explain popover, and context
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('AUC 为 0.912'))
   })
 
-  it('clicking ? opens isolated side popover with pre-filled localized prompt and answers via /api/chat/quick-ask', async () => {
+  it('clicking ? immediately auto-sends localized explain prompt via /api/chat/quick-ask and displays the reply', async () => {
     const wsSendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => true)
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
@@ -129,17 +129,15 @@ describe('AgentPanel selection quick actions, quick-explain popover, and context
     fireEvent.click(await screen.findByTestId('selection-quick-explain-btn'))
 
     const popover = await screen.findByTestId('quick-explain-popover')
-    const input = screen.getByTestId('quick-explain-input') as HTMLTextAreaElement
-    expect(input.value).toBe('解释「AUC 为 0.912」是什么意思？')
-
-    // Press Enter to send inside the isolated side popover.
-    fireEvent.keyDown(input, { key: 'Enter' })
-
     expect(await screen.findByText(/ROC 曲线下面积/)).toBeTruthy()
+    expect(popover).toHaveTextContent('解释「AUC 为 0.912」是什么意思？')
     expect(popover).toHaveTextContent('不写入主对话')
     expect(fetchSpy).toHaveBeenCalledWith(
       'http://127.0.0.1:18890/api/chat/quick-ask',
-      expect.objectContaining({ method: 'POST' }),
+      expect.objectContaining({
+        method: 'POST',
+        body: expect.stringContaining('解释「AUC 为 0.912」是什么意思？'),
+      }),
     )
     // Main session WebSocket did NOT send any chat message.
     const chatMessages = wsSendSpy.mock.calls.filter(([msg]) => (msg as { type?: string })?.type === 'message')
