@@ -136,9 +136,7 @@ describe('PipelineProgress agent profile switch', () => {
     expect(screen.queryByRole('button', { name: /Plan/ })).not.toBeInTheDocument()
   })
 
-  it('renders a minimal toolbar in chat mode without the project profile switch', () => {
-    // The global "Normal" mode pill was removed in favour of per-thread Quick
-    // Chat entries in the queue; chat mode now shows a stripped-down toolbar.
+  it('renders the unified profile switcher and custom + button in chat mode', () => {
     useProjectStore.setState({
       appMode: 'normal',
       tasks: [],
@@ -150,8 +148,10 @@ describe('PipelineProgress agent profile switch', () => {
 
     render(<PipelineProgress />)
 
-    expect(screen.queryByRole('button', { name: 'Engineer' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Research' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Engineer' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Research' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Team' })).toBeInTheDocument()
+    expect(screen.getByTestId('add-custom-profile-btn')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Normal' })).not.toBeInTheDocument()
   })
 })

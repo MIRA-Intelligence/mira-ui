@@ -59,18 +59,21 @@ describe('Team Multi-Role Group Chat UI', () => {
     vi.restoreAllMocks()
   })
 
-  it('persists Quick Chat agentProfile across remote sync and toggles via PipelineProgress', () => {
+  it('persists Quick Chat agentProfile across remote sync and switches profiles via PipelineProgress', () => {
     render(<PipelineProgress />)
-    const toggle = screen.getByRole('button', { name: 'Team Group Chat' })
-    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    const teamBtn = screen.getByRole('button', { name: 'Team' })
+    expect(teamBtn).toHaveAttribute('aria-pressed', 'true')
 
     useChatStore.getState().replaceFromRemote([
       { id: 'chat-team-1', title: 'Team Chat', created_at: '2026-12-10T00:00:00Z', updated_at: '2026-12-10T00:00:00Z' },
     ])
     expect(useChatStore.getState().chats[0].agentProfile).toBe('team')
 
-    fireEvent.click(toggle)
-    expect(useChatStore.getState().chats[0].agentProfile).toBeUndefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Research' }))
+    expect(useChatStore.getState().chats[0].agentProfile).toBe('research')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Engineer' }))
+    expect(useChatStore.getState().chats[0].agentProfile).toBe('engineer')
   })
 
   it('streams distinct speakers into separate IM bubbles and preserves task-scoped Student questions', () => {
@@ -170,5 +173,40 @@ describe('Team Multi-Role Group Chat UI', () => {
       agent_profile: 'team',
     }))
     expect(screen.getByTestId('team-bubble-user')).toHaveTextContent('@Critic review this plan')
+  })
+
+  it('activates visible TeamMembersBar and @mention autocomplete in Project mode when agentProfile=team', () => {
+    const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    useProjectStore.setState({
+      appMode: 'project',
+      selectedTaskId: 'PRJ-TEAM-1',
+      agentProfile: 'team',
+      mode: 'manual',
+    })
+    useAgentStore.setState({ logsByProject: { 'PRJ-TEAM-1': [] } })
+
+    render(<AgentPanel />)
+
+    expect(screen.getByTestId('team-members-bar')).toBeInTheDocument()
+
+    const textarea = screen.getByRole('textbox')
+    fireEvent.change(textarea, { target: { value: '@St', selectionStart: 3 } })
+    const listbox = screen.getByRole('listbox')
+    expect(within(listbox).getByText('@Student')).toBeInTheDocument()
+
+    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' })
+    expect((textarea as HTMLTextAreaElement).value).toBe('@Student ')
+
+    fireEvent.change(textarea, { target: { value: '@Student run ablation', selectionStart: 21 } })
+    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' })
+
+    expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'message',
+      content: '@Student run ablation',
+      session_id: 'PRJ-TEAM-1',
+      loop_mode: 'project',
+      agent_profile: 'team',
+    }))
+    expect(screen.getByTestId('team-bubble-user')).toHaveTextContent('@Student run ablation')
   })
 })

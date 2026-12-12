@@ -802,13 +802,14 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     selectedWorkflowRunId ? s.activityByRun[selectedWorkflowRunId] : undefined
   ))
   const activeStage = useProjectStore((s) => s.activeStage)
+  const activeProjectProfile = useProjectStore((s) => s.agentProfile)
   const activeChatId = useChatStore((s) => s.activeChatId)
   const activeChatProfile = useChatStore((s) => (
     s.activeChatId ? s.chats.find((c) => c.id === s.activeChatId)?.agentProfile : undefined
   ))
   const touchChat = useChatStore((s) => s.touchChat)
   const isChat = appMode === 'normal'
-  const isTeamChat = isChat && activeChatProfile === 'team'
+  const isTeamProfile = isChat ? activeChatProfile === 'team' : activeProjectProfile === 'team'
   // The active surface is either a research project or a Quick Chat thread.
   const sessionId = isChat ? activeChatId : selectedTaskId
   const conversationId = sessionId && !isChat && selectedWorkflowRunId
@@ -822,13 +823,13 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   )
   const composerSessionId = moduleConversationBlocked ? null : sessionId
   const composerPlaceholder = isChat
-    ? (isTeamChat ? t('teamChatMentionHint', lang) : undefined)
+    ? (isTeamProfile ? t('teamChatMentionHint', lang) : undefined)
     : selectedWorkflowRun?.status === 'completed' ? t('composerRevisePlaceholder', lang)
       : selectedWorkflowRun?.status === 'waiting_input' ? t('composerAnswerPlaceholder', lang)
-        : undefined
+        : (isTeamProfile ? t('teamChatMentionHint', lang) : undefined)
 
   const logs = useAgentStore((s) => (conversationId ? s.logsByProject[conversationId] : undefined)) ?? EMPTY_LOGS
-  const isTeamGroupView = isTeamChat || (isChat && hasTeamSpeakerEntries(logs))
+  const isTeamGroupView = isTeamProfile || hasTeamSpeakerEntries(logs)
   const activeSpeaker = useAgentStore((s) => (
     conversationId ? (s.activeSpeakerBySession[conversationId] ?? null) : null
   ))
@@ -1040,7 +1041,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       timestamp: new Date().toISOString(),
       content: text,
       type: 'response',
-      metadata: { _user: true, ...(sendTeamProfile ? { speaker: 'user' } : {}) },
+      metadata: { _user: true, ...(isTeamGroupView ? { speaker: 'user' } : {}) },
     })
     // Show the thinking indicator even while the socket is reconnecting: the
     // client queues the frame and delivers it as soon as the link is back.
@@ -1098,9 +1099,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       selected_skill_ids: selectedSkills,
       ...knowledge,
       ...privacy,
-      ...(sendTeamProfile && {
-        agent_profile: 'team' as const,
-      }),
+      ...(isChat && (sendTeamProfile ? { agent_profile: 'team' as const } : activeChatProfile ? { agent_profile: activeChatProfile } : {})),
       ...(appMode === 'project' && {
         mode: currentMode,
         agent_profile: currentAgentProfile,
@@ -1466,7 +1465,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         placeholder={composerPlaceholder}
         quotedText={quotedSelection}
         onClearQuote={() => setQuotedSelection(null)}
-        teamMentionsEnabled={isChat && isTeamGroupView}
+        teamMentionsEnabled={isTeamGroupView}
         lang={lang}
         onSend={handleSend}
         onStop={handleStop}
