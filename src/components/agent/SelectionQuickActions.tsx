@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react'
 import type { Language } from '@/stores/settingsStore'
 import { t } from '@/i18n'
+import { MarkdownContent } from '@/components/common/MarkdownContent'
+import { extractElementTextWithLatex, extractSelectionWithLatex } from '@/lib/katexSelection'
 
 const MAX_QUOTE_CHARS = 4000
 const MAX_CONTEXT_EXCERPT_CHARS = 1500
@@ -59,7 +61,7 @@ function extractContextExcerpt(node: Node, container: HTMLElement): string {
   while (el && el !== container) {
     const tag = el.tagName
     if (tag === 'P' || tag === 'LI' || tag === 'PRE' || tag === 'BLOCKQUOTE' || tag === 'DIV') {
-      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim()
+      const txt = extractElementTextWithLatex(el)
       if (txt.length >= 24) {
         return txt.length > MAX_CONTEXT_EXCERPT_CHARS ? `${txt.slice(0, MAX_CONTEXT_EXCERPT_CHARS)}…` : txt
       }
@@ -73,12 +75,12 @@ function getSelectionWithin(container: HTMLElement | null): { text: string; cont
   if (!container) return null
   const selection = window.getSelection()
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null
-  const text = selection.toString().trim()
-  if (!text) return null
   const range = selection.getRangeAt(0)
   const common = range.commonAncestorContainer
   if (!container.contains(common)) return null
   if (isEditableElement(selection.anchorNode) || isEditableElement(selection.focusNode)) return null
+  const text = (extractSelectionWithLatex(selection) ?? '').trim()
+  if (!text) return null
 
   const contextExcerpt = extractContextExcerpt(common, container)
   const rect = range.getBoundingClientRect()
@@ -164,7 +166,7 @@ export function useChatSelectionActions(
     }
     const onSelectionChange = () => {
       const sel = window.getSelection()
-      if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
         setFloating(null)
       }
     }
@@ -412,9 +414,9 @@ export function QuotedSelectionBar({
         <polyline points="15 10 20 15 15 20" />
         <path d="M4 4v7a4 4 0 0 0 4 4h12" />
       </svg>
-      <p className="min-w-0 flex-1 line-clamp-2 whitespace-pre-wrap break-words leading-relaxed text-[var(--color-text-secondary)]">
-        {text}
-      </p>
+      <div className="mira-compact-math min-w-0 flex-1 max-h-16 overflow-y-auto break-words leading-relaxed text-[var(--color-text-secondary)]">
+        <MarkdownContent content={text} />
+      </div>
       <button
         type="button"
         onClick={onClear}

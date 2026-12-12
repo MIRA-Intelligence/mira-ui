@@ -1,9 +1,11 @@
-import { memo } from 'react'
+import { memo, useMemo } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import { MarkdownImage } from '@/components/markdown/MarkdownImage'
-import remarkGfm from 'remark-gfm'
-
-const REMARK_PLUGINS = [remarkGfm]
+import {
+  MARKDOWN_REHYPE_PLUGINS,
+  MARKDOWN_REMARK_PLUGINS,
+  normalizeMathDelimiters,
+} from '@/lib/markdownMath'
 
 const MARKDOWN_COMPONENTS: Components = {
   p: ({ children }) => <p className="mb-2 last:mb-0">{children}</p>,
@@ -54,13 +56,15 @@ const MARKDOWN_COMPONENTS: Components = {
 }
 
 export const MarkdownContent = memo(function MarkdownContent({ content }: { content: string }) {
+  const normalized = useMemo(() => normalizeMathDelimiters(content), [content])
   return (
     <ReactMarkdown
-      remarkPlugins={REMARK_PLUGINS}
+      remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+      rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
       components={MARKDOWN_COMPONENTS}
       skipHtml
     >
-      {content}
+      {normalized}
     </ReactMarkdown>
   )
 })
