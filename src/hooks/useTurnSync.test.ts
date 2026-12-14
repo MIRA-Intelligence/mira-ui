@@ -1,4 +1,4 @@
-import { renderHook } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/services/api'
 import { useAgentStore } from '@/stores/agentStore'
@@ -37,6 +37,25 @@ describe('useTurnSync', () => {
 
     expect(useAgentStore.getState().streamingBySession['PRJ-1']).toBe(true)
     expect(useAgentStore.getState().turnEventsSupported).toBe(false)
+  })
+
+  it('restores a writer when opening a different Quick Chat after reconnect', async () => {
+    vi.spyOn(api, 'fetchActiveTurns').mockImplementation(async (id) =>
+      id === 'chat-other' ? [{ turn_id: 'writer', workflow_run_id: null }] : [])
+    useAgentStore.setState({ connected: true })
+    renderHook(() => useTurnSync())
+    await act(async () => useChatStore.setState({ activeChatId: 'chat-other' }))
+    expect(useAgentStore.getState().activeTurnIdBySession).toEqual({ 'chat-other': 'writer' })
+  })
+
+  it('does not allow a delayed poll to overwrite a queued writer’s start', async () => {
+    vi.spyOn(api, 'fetchActiveTurns').mockResolvedValue([{ turn_id: 'old', workflow_run_id: null }])
+    const pending = syncTurns(['chat-open'])
+    useAgentStore.getState().handleWsMessage({
+      type: 'turn_started', session_id: 'chat-open', content: '', metadata: { turn_id: 'queued' },
+    })
+    await pending
+    expect(useAgentStore.getState().activeTurnIdBySession['chat-open']).toBe('queued')
   })
 
   it('syncs on connect and then only while something looks busy', async () => {

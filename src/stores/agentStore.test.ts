@@ -454,6 +454,166 @@ describe('agentStore session usage tracking', () => {
   })
 })
 
+describe('agentStore live subagent waits', () => {
+  const task = { id: 'a', label: 'Review', status: 'running', phase: 'tools', step: 3, tool: 'search' }
+  const snapshot = { elapsed_s: 25, timeout_s: 60, tasks: [{ ...task, result: 'private' }] }
+  const ping = (session_id: string, wait: unknown, metadata: Record<string, unknown> = {}) =>
+    useAgentStore.getState().handleWsMessage({
+      type: 'progress', session_id, content: 'not a log',
+      metadata: { _activity_ping: true, _progress: true, turn_id: 't', _subagent_wait: wait, ...metadata },
+    })
+  const waits = () => useAgentStore.getState().subagentWaitBySession
+
+  beforeEach(() => {
+    useAgentStore.setState(initialAgentState, true)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('keeps just the latest safe snapshot through heartbeats, never live or hydrated history', () => {
+    const store = useAgentStore.getState()
+    ping('chat-a', snapshot)
+    ping('chat-a', undefined)
+    ping('chat-a', { elapsed_s: 26, tasks: [null, {}] })
+    ping('chat-a', null, { turn_id: 'older' })
+    expect(waits()['chat-a']).toEqual({ turnId: 't', elapsedSeconds: 25, tasks: [task] })
+    ping('chat-a', { ...snapshot, elapsed_s: 36, tasks: [{ ...task, status: 'ok' }] })
+    expect(waits()['chat-a']).toMatchObject({ elapsedSeconds: 36, tasks: [{ status: 'ok' }] })
+    expect(waits()['chat-a'].tasks[0].tool).toBeUndefined()
+    ping('chat-a', null)
+    expect(waits()).toEqual({})
+    expect(store.isSessionStreaming('chat-a')).toBe(true)
+    store.hydrateLogs('chat-a', [{
+      id: 'old', type: 'progress', content: 'private', timestamp: '', metadata: { _subagent_wait: snapshot },
+    }])
+    expect(store.getProjectLogs('chat-a')).toEqual([])
+  })
+
+  it('isolates workflow runs and clears their waits on project stop, without touching another chat', () => {
+    const store = useAgentStore.getState()
+    ping('chat-b', snapshot)
+    ping('project', snapshot, { workflow_run_id: 'one' })
+    ping('project', snapshot, { workflow_run_id: 'two' })
+    ping('project', null, { workflow_run_id: 'one' })
+    expect(Object.keys(waits())).toEqual(['chat-b', 'project:run:two'])
+    store.markSessionStopping('project')
+    ping('project', snapshot, { workflow_run_id: 'two' })
+    expect(Object.keys(waits())).toEqual(['chat-b'])
+    store.handleWsMessage({ type: 'stop_ack', session_id: 'chat-b', content: '' })
+    expect(waits()).toEqual({})
+  })
+
+  it.each(['ask', 'steer', 'queue'])('logs a %s side reply without touching writer status before lifecycle events resume', (busy_action) => {
+    vi.useFakeTimers()
+    const store = useAgentStore.getState()
+    const session_id = 'chat-a'
+    store.syncActiveTurns(session_id, [{ turn_id: 't', workflow_run_id: null }])
+    store.addUserInteraction(session_id, { kind: 'question', interaction_id: 'pending', questions: [] })
+    ping(session_id, snapshot)
+    store.handleWsMessage({ type: 'stream_delta', session_id, content: 'A', metadata: { speaker: 'student' } })
+    const before = useAgentStore.getState()
+    expect(before.turnEventsSupported).toBe(false)
+    vi.advanceTimersByTime(30_000)
+    const metadata = { _side_reply: true, busy_action, turn_id: 'side', parent_turn_id: 't' }
+    store.handleWsMessage({ type: 'response', session_id, content: 'Side answer', metadata })
+    const after = useAgentStore.getState()
+    expect(after.getProjectLogs(session_id)).toMatchObject([
+      { content: 'A', metadata: { speaker: 'student', _streaming: true } },
+      { content: 'Side answer', metadata },
+    ])
+    expect(after.streamingBySession).toBe(before.streamingBySession)
+    expect(after.activeTurnIdBySession).toBe(before.activeTurnIdBySession)
+    expect(after.subagentWaitBySession).toBe(before.subagentWaitBySession)
+    expect(after.activeSpeakerBySession).toBe(before.activeSpeakerBySession)
+    expect(after.lastTurnEndBySession).toBe(before.lastTurnEndBySession)
+    expect(after.userInteractionsBySession).toBe(before.userInteractionsBySession)
+    // Neither a side reply nor its ack extends the writer's /turns grace period.
+    store.syncActiveTurns(session_id, [])
+    expect(store.isSessionStreaming(session_id)).toBe(false)
+    expect(useAgentStore.getState().activeTurnIdBySession).toEqual({})
+    expect(waits()).toEqual({})
+  })
+
+  it('isolates queued handoff, late replies and cleanup by session', () => {
+    const store = useAgentStore.getState()
+    const session_id = 'chat-a'
+    const writers = () => useAgentStore.getState().activeTurnIdBySession
+    store.markSessionPending('chat-b', 'other')
+    store.handleWsMessage({ type: 'turn_started', session_id, content: '', metadata: { turn_id: 't' } })
+    ping(session_id, snapshot)
+    store.syncActiveTurns(session_id, [{ turn_id: 'queued', workflow_run_id: null }])
+    ping(session_id, snapshot) // A delayed ping for t cannot reinstate its wait.
+    expect(waits()).toEqual({})
+    ping(session_id, snapshot, { turn_id: 'queued' })
+    store.handleWsMessage({ type: 'turn_finished', session_id, content: '', metadata: { turn_id: 't' } })
+    const late = () => store.handleWsMessage({
+      type: 'response', session_id, content: 'Late answer',
+      metadata: { _side_reply: true, busy_action: 'ask', turn_id: 'old-question', parent_turn_id: 't' },
+    })
+    late()
+    expect(writers()).toEqual({ 'chat-a': 'queued', 'chat-b': 'other' })
+    expect(waits()[session_id]?.turnId).toBe('queued')
+    store.handleWsMessage({ type: 'turn_finished', session_id, content: '', metadata: { turn_id: 'queued', stop_reason: 'max_tokens' } })
+    late()
+    expect(writers()).toEqual({ 'chat-b': 'other' })
+    expect(store.isSessionStreaming(session_id)).toBe(false)
+    expect(useAgentStore.getState().lastTurnEndBySession[session_id]).toEqual({ turnId: 'queued', stopReason: 'max_tokens' })
+    store.handleWsMessage({ type: 'stop_ack', session_id: 'chat-b', content: '' })
+    expect(writers()).toEqual({})
+  })
+
+  it('does not freeze a successor when a stale stop targets the previous writer', () => {
+    const store = useAgentStore.getState()
+    const session_id = 'chat-a'
+    store.markSessionPending(session_id, 'new')
+    store.markSessionStopping(session_id)
+    store.handleWsMessage({
+      type: 'response', session_id, content: 'That request is no longer active.',
+      metadata: { _side_reply: true, busy_action: 'stop', turn_id: 'old', parent_turn_id: 'new' },
+    })
+    expect(useAgentStore.getState().stoppingBySession[session_id]).toBeUndefined()
+    expect(useAgentStore.getState().activeTurnIdBySession[session_id]).toBe('new')
+    expect(store.isSessionStreaming(session_id)).toBe(true)
+  })
+
+  it('clears on turn boundaries and ignores late snapshots after turn_finished', () => {
+    const store = useAgentStore.getState()
+    ping('chat-a', snapshot)
+    store.handleWsMessage({ type: 'turn_started', session_id: 'chat-a', content: '', metadata: { turn_id: 'next' } })
+    expect(waits()).toEqual({})
+    ping('chat-a', snapshot, { turn_id: 'next' })
+    expect(waits()['chat-a']).toBeDefined()
+    store.handleWsMessage({ type: 'turn_finished', session_id: 'chat-a', content: '', metadata: { turn_id: 'next' } })
+    ping('chat-a', snapshot, { turn_id: 'next' })
+    expect(waits()).toEqual({})
+    expect(store.isSessionStreaming('chat-a')).toBe(false)
+  })
+
+  it('drops stale waits on idle, turn reconciliation, history clearing, disconnect and workspace reset', () => {
+    vi.useFakeTimers()
+    const store = useAgentStore.getState()
+    store.setConnected(true)
+    ping('chat-a', snapshot)
+    store.markSessionIdle('chat-a')
+    expect(waits()).toEqual({})
+    ping('chat-a', snapshot)
+    vi.advanceTimersByTime(30_000)
+    store.syncActiveTurns('chat-a', [])
+    expect(waits()).toEqual({})
+    ping('project', snapshot, { workflow_run_id: 'one' })
+    store.clearLogs('project')
+    expect(waits()).toEqual({})
+    ping('chat-a', snapshot)
+    store.setConnected(false)
+    expect(waits()).toEqual({})
+    ping('chat-a', snapshot)
+    store.resetWorkspaceState()
+    expect(waits()).toEqual({})
+  })
+})
+
 describe('agentStore turn lifecycle', () => {
   const send = (type: string, metadata: Record<string, unknown> = {}, content = '') =>
     useAgentStore.getState().handleWsMessage({ type, session_id: 'PRJ-1', content, metadata } as never)
