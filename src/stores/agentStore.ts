@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { ActiveTurn, LogEntry, TeamSpeaker, TurnEnd, TurnStopReason, UserInteractionRequest, WsResponse } from '@/types'
 import { isChatSessionId, isProjectSessionId } from '@/lib/sessions'
+import { readDeliveries } from '@/services/deliveries'
 import { parseOutboundConfirmRequest, useOutboundConfirmStore } from '@/stores/outboundConfirmStore'
 import { isPrivateSession, usePrivacyStore } from '@/stores/privacyStore'
 import { useProjectStore } from '@/stores/projectStore'
@@ -253,10 +254,7 @@ const _pollTimers: Record<string, ReturnType<typeof setInterval>> = {}
 const _responseRefreshTimers: Record<string, ReturnType<typeof setTimeout>[]> = {}
 
 function logDedupKey(entry: LogEntry): string {
-  const fromUser = entry.metadata?._user ? 'user' : 'agent'
-  const fromAuto = entry.metadata?._auto ? 'auto' : 'manual'
-  const speaker = typeof entry.metadata?.speaker === 'string' ? entry.metadata.speaker : ''
-  return `${entry.timestamp}|${entry.type}|${fromUser}|${fromAuto}|${speaker}|${entry.content}`
+  return `${entry.timestamp}|${logSoftDedupKey(entry)}`
 }
 
 // Timestamp-independent key. An optimistically-added message (e.g. the initial
@@ -267,7 +265,9 @@ function logSoftDedupKey(entry: LogEntry): string {
   const fromUser = entry.metadata?._user ? 'user' : 'agent'
   const fromAuto = entry.metadata?._auto ? 'auto' : 'manual'
   const speaker = typeof entry.metadata?.speaker === 'string' ? entry.metadata.speaker : ''
-  return `${entry.type}|${fromUser}|${fromAuto}|${speaker}|${entry.content}`
+  // Distinct attachment-only replies can have identical (empty) content.
+  const deliveries = entry.metadata?.attachments ? readDeliveries(entry).map((file) => file.id).join(',') : ''
+  return `${entry.type}|${fromUser}|${fromAuto}|${speaker}|${deliveries}|${entry.content}`
 }
 
 function ensurePlanPolling(projectId: string | null) {
@@ -685,6 +685,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
               if (!e.metadata?._streaming) return e
               if (hasStreamId && !sameStreamChannel(e.metadata, endMeta)) return e
               const meta = { ...e.metadata, ...endMeta }
+              // A streamed reply can carry its delivery only on the final frame.
+              if (Array.isArray(msg.metadata?.attachments) && sameStreamChannel(e.metadata, endMeta)) {
+                meta.attachments = msg.metadata.attachments
+              }
               delete meta._streaming
               return { ...e, metadata: meta }
             }),
