@@ -2,6 +2,7 @@ import { app } from 'electron'
 import { appendFileSync, chmodSync, closeSync, existsSync, fsyncSync, lstatSync,
   mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync,
   unlinkSync, writeFileSync } from 'node:fs'
+import { appendFile as appendFileAsync, chmod as chmodAsync, rename as renameAsync, unlink as unlinkAsync } from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import JSZip from 'jszip'
@@ -20,6 +21,10 @@ export class DesktopDiagnostics {
   writeErrors = 0
   private readonly statePath: string
   private readonly identity: Record<string, unknown>
+  private currentBytes = 0
+  private fileInitialized = false
+  private pendingLines: string[] = []
+  private flushChain: Promise<void> = Promise.resolve()
 
   constructor(readonly directory: string, version: string, private maxBytes = MAX_BYTES,
     private backups = BACKUPS) {
@@ -49,6 +54,7 @@ export class DesktopDiagnostics {
   }
 
   markCleanShutdown(): void {
+    this.flushSync()
     this.write('desktop', 'app.quit_requested', { count: this.writeErrors })
     this.saveSession(true)
   }
@@ -69,28 +75,101 @@ export class DesktopDiagnostics {
     if (record) this.append(component, record)
   }
 
+  private rotateSync(): void {
+    for (let i = this.backups; i >= 1; i -= 1) {
+      const from = i === 1 ? this.logPath : `${this.logPath}.${i - 1}`
+      const to = `${this.logPath}.${i}`
+      if (existsSync(to)) unlinkSync(to)
+      if (existsSync(from)) renameSync(from, to)
+    }
+    this.currentBytes = 0
+    this.fileInitialized = false
+  }
+
+  private async rotateAsync(): Promise<void> {
+    for (let i = this.backups; i >= 1; i -= 1) {
+      const from = i === 1 ? this.logPath : `${this.logPath}.${i - 1}`
+      const to = `${this.logPath}.${i}`
+      try { await unlinkAsync(to) } catch { /* absent */ }
+      try { await renameAsync(from, to) } catch { /* absent */ }
+    }
+    this.currentBytes = 0
+    this.fileInitialized = false
+  }
+
+  private writeLineSync(line: string, fsync: boolean): void {
+    const bytes = Buffer.byteLength(line)
+    if (this.fileInitialized && this.currentBytes + bytes > this.maxBytes) {
+      this.rotateSync()
+    }
+    appendFileSync(this.logPath, line, { mode: 0o600 })
+    if (!this.fileInitialized) {
+      chmodSync(this.logPath, 0o600)
+      this.fileInitialized = true
+    }
+    this.currentBytes += bytes
+    if (fsync) {
+      const fd = openSync(this.logPath, 'r+')
+      try { fsyncSync(fd) } finally { closeSync(fd) }
+    }
+  }
+
+  flushSync(): void {
+    if (this.pendingLines.length === 0) return
+    const batch = this.pendingLines.splice(0, this.pendingLines.length).join('')
+    try {
+      this.writeLineSync(batch, false)
+    } catch { this.writeErrors += 1 }
+  }
+
+  async flush(): Promise<void> {
+    await this.flushChain
+    if (this.pendingLines.length > 0) {
+      this.flushSync()
+    }
+  }
+
   append(component: 'desktop' | 'renderer', record: DiagnosticEvent): void {
     try {
       const line = JSON.stringify({ ...this.identity, component, ...record }) + '\n'
-      if (existsSync(this.logPath) && statSync(this.logPath).size + Buffer.byteLength(line) > this.maxBytes) {
-        for (let i = this.backups; i >= 1; i -= 1) {
-          const from = i === 1 ? this.logPath : `${this.logPath}.${i-1}`
-          const to = `${this.logPath}.${i}`
-          if (existsSync(to)) unlinkSync(to)
-          if (existsSync(from)) renameSync(from,to)
+      const critical = record.level === 'ERROR' || record.level === 'CRITICAL'
+      if (this.pendingLines.length > 0) this.flushSync()
+      this.writeLineSync(line, critical)
+    } catch { this.writeErrors += 1 }
+  }
+
+  appendAsync(component: 'desktop' | 'renderer', record: DiagnosticEvent): void {
+    if (record.level === 'ERROR' || record.level === 'CRITICAL') {
+      this.append(component, record)
+      return
+    }
+    try {
+      const line = JSON.stringify({ ...this.identity, component, ...record }) + '\n'
+      this.pendingLines.push(line)
+      if (this.pendingLines.length > 1) return
+      this.flushChain = this.flushChain.then(async () => {
+        while (this.pendingLines.length > 0) {
+          const chunk = this.pendingLines.splice(0, this.pendingLines.length).join('')
+          const bytes = Buffer.byteLength(chunk)
+          try {
+            if (this.fileInitialized && this.currentBytes + bytes > this.maxBytes) {
+              await this.rotateAsync()
+            }
+            await appendFileAsync(this.logPath, chunk, { mode: 0o600 })
+            if (!this.fileInitialized) {
+              await chmodAsync(this.logPath, 0o600)
+              this.fileInitialized = true
+            }
+            this.currentBytes += bytes
+          } catch { this.writeErrors += 1 }
         }
-      }
-      appendFileSync(this.logPath, line, { mode: 0o600 })
-      chmodSync(this.logPath, 0o600)
-      if (record.level === 'ERROR' || record.level === 'CRITICAL') {
-        const fd = openSync(this.logPath, 'r+')
-        try { fsyncSync(fd) } finally { closeSync(fd) }
-      }
+      })
     } catch { this.writeErrors += 1 }
   }
 
   async exportBundle(destination: string, engine?: { path?: string; error?: string },
     crashDirectory?: string): Promise<void> {
+    await this.flush()
     const zip = new JSZip()
     const files: string[] = []
     const omissions: string[] = []
@@ -163,7 +242,7 @@ export function logDesktopEvent(event: string, fields: DiagnosticEvent['fields']
 
 export function recordRendererDiagnostic(input: unknown): void {
   const record = sanitizeDiagnosticEvent(input)
-  if (record) active?.append('renderer',record)
+  if (record) active?.appendAsync('renderer', record)
 }
 
 // Bounded walk shared by retention and export counts; never follows symlinks.

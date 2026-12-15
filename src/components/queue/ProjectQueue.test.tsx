@@ -331,8 +331,10 @@ describe('ProjectQueue mode switch', () => {
     expect(screen.getByText('Project directory: /tmp/my projects/lung-ct-study')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Create Project' }))
 
-    await waitFor(() => expect(useProjectStore.getState().selectedTaskId).toBe('PRJ-new'))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => {
+      expect(useProjectStore.getState().selectedTaskId).toBe('PRJ-new')
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
       project_id: 'lung-ct-study',
       display_name: 'Lung CT Study',

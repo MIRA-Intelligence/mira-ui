@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { isValidAgentProfile } from '@/types'
 import type {
   ProjectTask, Experiment, ExperimentStatus, PipelineStage,
   NewProjectInput, Stats, TaskPlan, TaskPlanContract, ResearchData, ResultData, AppMode, AgentProfile, ContractVersion,
@@ -67,7 +68,7 @@ interface ProjectState {
   deleteTask: (id: string, deleteFiles?: boolean) => Promise<boolean>
   duplicateTask: (id: string) => void
   createProject: (input: NewProjectInput) => Promise<string>
-  createProjectShell: (displayName: string, options?: Pick<NewProjectInput, 'projectId' | 'projectParentDir' | 'allowExistingDir'>) => Promise<string>
+  createProjectShell: (displayName: string, options?: Pick<NewProjectInput, 'projectId' | 'projectParentDir' | 'allowExistingDir' | 'vaultConsent' | 'agentProfile'>) => Promise<string>
   loadProjects: (options?: { replaceMissing?: boolean; refreshAll?: boolean }) => Promise<void>
   resetWorkspaceState: () => void
 }
@@ -77,6 +78,8 @@ interface RefreshPlanOptions {
 }
 
 let dupCounter = 0
+let workspaceRevision = 0
+const pendingProfileWrites = new Map<string, symbol>()
 
 const EXPERIMENT_STATUS_SET: ReadonlySet<ExperimentStatus> = new Set([
   'pending',
@@ -86,7 +89,6 @@ const EXPERIMENT_STATUS_SET: ReadonlySet<ExperimentStatus> = new Set([
   'skipped',
 ])
 const MODE_SET = new Set(['manual', 'auto'] as const)
-const AGENT_PROFILE_SET = new Set(['engineer', 'research', 'team'] as const)
 const CONTRACT_VERSION_SET = new Set([1, 2] as const)
 
 function normalizeRunMode(value: unknown, fallback: 'manual' | 'auto' = 'auto'): 'manual' | 'auto' {
@@ -96,9 +98,7 @@ function normalizeRunMode(value: unknown, fallback: 'manual' | 'auto' = 'auto'):
 }
 
 function normalizeAgentProfile(value: unknown, fallback: AgentProfile = 'research'): AgentProfile {
-  return typeof value === 'string' && AGENT_PROFILE_SET.has(value as AgentProfile)
-    ? value as AgentProfile
-    : fallback
+  return isValidAgentProfile(value) ? value : fallback
 }
 
 function normalizeContractVersion(value: unknown, fallback: ContractVersion = 1): ContractVersion {
@@ -187,6 +187,8 @@ function parseResearch(raw: any): ResearchData {
     year: r.year,
     venue: r.venue,
     url: r.url,
+    source: r.source,
+    doi: r.doi,
     summary: r.summary,
     relevance: r.relevance,
   })) : []
@@ -419,7 +421,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       selectedExpId: activeExp,
       activeStage: 'modules',
       mode: normalizeRunMode(task?.runMode, get().mode),
-      agentProfile: normalizeAgentProfile(task?.agentProfile, get().agentProfile),
+      agentProfile: normalizeAgentProfile(task?.agentProfile),
       contractVersion: normalizeContractVersion(task?.contractVersion, get().contractVersion),
     })
   },
@@ -441,6 +443,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   setActiveStage: (stage) => set({ activeStage: stage }),
   setAgentProfile: (agentProfile) => {
     const selectedId = get().selectedTaskId
+    const previous = get().agentProfile
+    const prevTaskProfile = selectedId
+      ? get().tasks.find((task) => task.id === selectedId)?.agentProfile
+      : undefined
     set((state) => ({
       agentProfile,
       tasks: selectedId
@@ -450,10 +456,30 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         : state.tasks,
     }))
     if (!selectedId) return
-    void updateProjectRuntimePreferences(selectedId, { agentProfile })
+    const write = Symbol()
+    pendingProfileWrites.set(selectedId, write)
+    void updateProjectRuntimePreferences(selectedId, { agentProfile }).catch(() => {
+      if (pendingProfileWrites.get(selectedId) !== write) return
+      set((state) => ({
+        agentProfile: state.agentProfile === agentProfile && state.selectedTaskId === selectedId
+          ? previous
+          : state.agentProfile,
+        tasks: state.tasks.map((task) => (
+          task.id === selectedId && task.agentProfile === agentProfile
+            ? { ...task, agentProfile: prevTaskProfile }
+            : task
+        )),
+      }))
+    }).finally(() => {
+      if (pendingProfileWrites.get(selectedId) === write) pendingProfileWrites.delete(selectedId)
+    })
   },
   setMode: (mode) => {
     const selectedId = get().selectedTaskId
+    const previous = get().mode
+    const prevTaskMode = selectedId
+      ? get().tasks.find((task) => task.id === selectedId)?.runMode
+      : undefined
     set((state) => ({
       mode,
       tasks: selectedId
@@ -463,10 +489,23 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         : state.tasks,
     }))
     if (!selectedId) return
-    void updateProjectRuntimePreferences(selectedId, { runMode: mode })
+    void updateProjectRuntimePreferences(selectedId, { runMode: mode }).catch(() => {
+      set((state) => ({
+        mode: state.mode === mode && state.selectedTaskId === selectedId ? previous : state.mode,
+        tasks: state.tasks.map((task) => (
+          task.id === selectedId && task.runMode === mode
+            ? { ...task, runMode: prevTaskMode }
+            : task
+        )),
+      }))
+    })
   },
   setContractVersion: (contractVersion) => {
     const selectedId = get().selectedTaskId
+    const previous = get().contractVersion
+    const prevTaskVersion = selectedId
+      ? get().tasks.find((task) => task.id === selectedId)?.contractVersion
+      : undefined
     set((state) => ({
       contractVersion,
       tasks: selectedId
@@ -476,7 +515,18 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         : state.tasks,
     }))
     if (!selectedId) return
-    void updateProjectRuntimePreferences(selectedId, { contractVersion })
+    void updateProjectRuntimePreferences(selectedId, { contractVersion }).catch(() => {
+      set((state) => ({
+        contractVersion: state.contractVersion === contractVersion && state.selectedTaskId === selectedId
+          ? previous
+          : state.contractVersion,
+        tasks: state.tasks.map((task) => (
+          task.id === selectedId && task.contractVersion === contractVersion
+            ? { ...task, contractVersion: prevTaskVersion }
+            : task
+        )),
+      }))
+    })
   },
 
   renameTask: (id, label) => {
@@ -508,6 +558,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   deleteTask: async (id, deleteFiles = false) => {
     await deleteProject(id, { deleteFiles })
     await clearAgentLogs(id)
+    _lastApplied.delete(id)
     useWorkflowStore.getState().removeProject(id)
     const { tasks, selectedTaskId } = get()
     const filtered = tasks.filter((t) => t.id !== id)
@@ -523,7 +574,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         Object.entries(get().contractsByTask).filter(([taskId]) => taskId !== id),
       ),
       mode: normalizeRunMode(nextSelectedTask?.runMode, get().mode),
-      agentProfile: normalizeAgentProfile(nextSelectedTask?.agentProfile, get().agentProfile),
+      agentProfile: normalizeAgentProfile(nextSelectedTask?.agentProfile),
       contractVersion: normalizeContractVersion(nextSelectedTask?.contractVersion, get().contractVersion),
     })
     return true
@@ -533,24 +584,21 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const { tasks } = get()
     const source = tasks.find((t) => t.id === id)
     if (!source) return
-    const newId = `${source.id}-dup${++dupCounter}`
-    const copy: ProjectTask = {
-      ...structuredClone(source),
-      id: newId,
-      label: `${source.label} (copy)`,
-      status: 'in_progress',
-      startedAt: new Date().toISOString(),
-    }
-    const idx = tasks.indexOf(source)
-    const updated = [...tasks]
-    updated.splice(idx + 1, 0, copy)
-    set({ tasks: updated, selectedTaskId: newId })
+    void get().createProjectShell(`${source.label} (copy)`, {
+      agentProfile: normalizeAgentProfile(source.agentProfile),
+    }).catch(() => {
+      // Errors are surfaced through createProjectShell / UI notifications; never create phantom client-only tasks.
+    })
   },
 
   resetWorkspaceState: () => {
+    workspaceRevision++
+    pendingProfileWrites.clear()
+    _lastApplied.clear()
     useWorkflowStore.getState().clear()
     set({
       tasks: [],
+      agentProfile: 'research',
       selectedTaskId: null,
       selectedExpId: null,
       activeStage: 'modules',
@@ -563,10 +611,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   createProject: async (input) => {
     const current = get()
     const mode = normalizeRunMode(current.mode, 'auto')
-    const agentProfile = normalizeAgentProfile(
-      input.agentProfile ?? current.agentProfile,
-      current.agentProfile,
-    )
+    const agentProfile = normalizeAgentProfile(input.agentProfile ?? (
+      current.appMode === 'project' ? current.agentProfile : 'research'
+    ))
     const contractVersion = normalizeContractVersion(
       input.contractVersion ?? current.contractVersion,
       current.contractVersion,
@@ -577,6 +624,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       projectParentDir: input.projectParentDir,
       projectDir: input.projectDir,
       allowExistingDir: input.allowExistingDir,
+      vaultConsent: input.vaultConsent,
       runMode: mode,
       agentProfile,
       contractVersion,
@@ -624,13 +672,20 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     projectId: options?.projectId ?? newProjectSessionId(),
     projectParentDir: options?.projectParentDir,
     allowExistingDir: options?.allowExistingDir,
+    vaultConsent: options?.vaultConsent,
+    agentProfile: options?.agentProfile,
     displayName,
     description: '',
   }),
 
   loadProjects: async (options) => {
+    const revision = workspaceRevision
+    // A reconnect can read old metadata while the user is switching profiles.
+    const stableProfiles = new Map(get().tasks
+      .filter((task) => !pendingProfileWrites.has(task.id))
+      .map((task) => [task.id, task.agentProfile]))
     const remotes = await fetchProjects()
-    if (!remotes) return
+    if (!remotes || revision !== workspaceRevision) return
 
     const { appMode, tasks, selectedTaskId } = get()
     const remoteProjectIds = new Set(
@@ -676,7 +731,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       const displayName = (remote.display_name && remote.display_name.trim()) || task.id
       const status: ProjectTask['status'] = remote.status === 'completed' ? 'completed' : 'in_progress'
       const runMode = normalizeRunMode(remote.run_mode, task.runMode ?? 'auto')
-      const agentProfile = normalizeAgentProfile(remote.agent_profile, task.agentProfile ?? 'research')
+      const profileChanged = !stableProfiles.has(task.id) || stableProfiles.get(task.id) !== task.agentProfile
+        || pendingProfileWrites.has(task.id)
+      const agentProfile = normalizeAgentProfile(profileChanged ? task.agentProfile : remote.agent_profile ?? task.agentProfile)
       const contractVersion = normalizeContractVersion(remote.contract_version, task.contractVersion ?? 1)
       const title = remote.title || task.title
       const coreQuestion = remote.core_question ?? task.coreQuestion
@@ -728,15 +785,24 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       selectedTaskId: nextSelectedTaskId,
       selectedExpId: hasSelected ? get().selectedExpId : null,
       mode: normalizeRunMode(selectedTask?.runMode, get().mode),
-      agentProfile: normalizeAgentProfile(selectedTask?.agentProfile, get().agentProfile),
+      agentProfile: selectedTask ? normalizeAgentProfile(selectedTask.agentProfile) : get().agentProfile,
       contractVersion: normalizeContractVersion(selectedTask?.contractVersion, get().contractVersion),
     })
 
     const tasksToRefresh = options?.refreshAll ? merged : newTasks
-    await Promise.all(tasksToRefresh.map(async (task) => {
-      await get().refreshPlan(task.id)
-    }))
+    const concurrency = 4
+    let cursor = 0
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, tasksToRefresh.length) }, async () => {
+        while (cursor < tasksToRefresh.length) {
+          const task = tasksToRefresh[cursor]
+          cursor += 1
+          await get().refreshPlan(task.id)
+        }
+      }),
+    )
     await Promise.all(removedTaskIds.map(async (projectId) => {
+      _lastApplied.delete(projectId)
       await clearAgentLogs(projectId)
     }))
   },

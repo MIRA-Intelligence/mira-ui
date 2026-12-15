@@ -1,8 +1,10 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { LogEntry } from './LogEntry'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useAccountStore } from '@/stores/accountStore'
+import { useUiStore } from '@/stores/uiStore'
 import { t } from '@/i18n'
 import type { LogEntry as LogEntryType } from '@/types'
 
@@ -50,5 +52,40 @@ describe('LogEntry error localization', () => {
     const entry = makeErrorEntry({ _error: true })
     render(<LogEntry entry={entry} />)
     expect(screen.getByText(entry.content)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['en', 'Out of Mira AI credits'],
+    ['zh', 'Mira AI 积分不足'],
+  ] as const)('localizes credits_exhausted (%s)', (lang, text) => {
+    useSettingsStore.setState({ language: lang })
+    render(<LogEntry entry={makeErrorEntry({ _error: true, error_code: 'credits_exhausted' })} />)
+    expect(screen.getByText(t('errorCreditsExhausted', lang))).toBeInTheDocument()
+    expect(t('errorCreditsExhausted', lang)).toContain(text)
+  })
+
+  it('offers Redeem and Account for credits_exhausted', () => {
+    useSettingsStore.setState({ language: 'en', settingsOpen: false })
+    useAccountStore.setState({ redeemOpen: false })
+    render(<LogEntry entry={makeErrorEntry({ _error: true, error_code: 'credits_exhausted' })} />)
+    fireEvent.click(screen.getByRole('button', { name: t('accountRedeem', 'en') }))
+    expect(useAccountStore.getState().redeemOpen).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: t('accountTitle', 'en') }))
+    expect(useSettingsStore.getState().settingsOpen).toBe(true)
+  })
+
+  it('localizes model_not_allowed and points at Model Providers', () => {
+    useSettingsStore.setState({ language: 'en' })
+    useUiStore.setState({ providersOpen: false })
+    render(<LogEntry entry={makeErrorEntry({ _error: true, error_code: 'model_not_allowed' })} />)
+    expect(screen.getByText(t('errorModelNotAllowed', 'en'))).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: t('providersTitle', 'en') }))
+    expect(useUiStore.getState().providersOpen).toBe(true)
+  })
+
+  it('offers no actions for other errors', () => {
+    useSettingsStore.setState({ language: 'en' })
+    render(<LogEntry entry={makeErrorEntry({ _error: true, error_code: 'auth' })} />)
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 })

@@ -904,7 +904,7 @@ describe('install script', () => {
     const script = buildInstallScript(DEFAULT_INSTALL_SPEC)
     expect(script).toContain('MIRA_HOME="${MIRA_HOME:-$HOME/.mira}"')
     expect(script).toContain('venv="$MIRA_HOME/venv"')
-    expect(script).toContain("spec='mira-engine>=0.4.0rc1'")
+    expect(script).toContain(`spec='${DEFAULT_INSTALL_SPEC}'`)
     expect(script).toContain('set -e')
     expect(script).toContain(`uv venv --python '>=3.11' "$venv"`)
     expect(script).toContain('uv pip install --python "$venv/bin/python" -U "$spec"')
@@ -1030,7 +1030,7 @@ case "$1" in -c) exit 0 ;; -m) d="$3"; ${MAKE_VENV} ;; esac
       const calls = await box.calls()
       expect(calls).toContain(`python3.12 -m venv ${venv}`)
       expect(calls).toContain('venv-python -m pip install -U pip')
-      expect(calls).toContain('venv-python -m pip install -U mira-engine>=0.4.0rc1')
+      expect(calls).toContain(`venv-python -m pip install -U ${DEFAULT_INSTALL_SPEC}`)
       expect(calls.at(-1)).toBe('venv-mira remote setup --json')
       expect(parseInstallOutput(out)).toMatchObject({ ok: true })
     } finally {
@@ -1155,5 +1155,30 @@ describe('RemoteSshManager install', () => {
     expect(child.args).not.toContain('BatchMode=yes')
     expect(h.envs[h.children.indexOf(child)]).toMatchObject({ SSH_ASKPASS: '/askpass.sh' })
     await vi.waitFor(() => expect(h.manager.status().phase).toBe('connected'))
+  })
+
+  it('aborts waitForFile and waitForPort immediately when AbortSignal fires', async () => {
+    const { waitForFile, waitForPort } = await import('./remoteSsh')
+    const ac = new AbortController()
+    const started = Date.now()
+    setTimeout(() => ac.abort(), 30)
+    const [fileOk, portOk] = await Promise.all([
+      waitForFile('/nonexistent-mira-qa-path-for-abort', 30_000, 100, ac.signal),
+      waitForPort(1, 30_000, 200, ac.signal),
+    ])
+    expect(fileOk).toBe(false)
+    expect(portOk).toBe(false)
+    expect(Date.now() - started).toBeLessThan(1500)
+  })
+
+  it('converts infrastructure throws in establish() into error state instead of unhandled rejection', async () => {
+    const h = muxHarness({
+      attach: [],
+    })
+    h.deps.openAskpass = async () => { throw new Error('askpass socket failed') }
+    const status = await h.manager.connect('lab')
+    expect(status.phase).toBe('error')
+    expect(status.error?.code).toBe('ssh_failed')
+    expect(status.error?.message).toContain('askpass socket failed')
   })
 })

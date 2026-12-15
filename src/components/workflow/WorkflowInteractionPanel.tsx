@@ -3,11 +3,11 @@ import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { isWorkflowCandidateInteraction } from '@/lib/workflowCandidates'
 import { wsClient } from '@/services/websocket'
-import { useAgentStore } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useWorkflowStore } from '@/stores/workflowStore'
 import type { WorkflowInteraction, WorkflowRun } from '@/types'
+import { sendWorkflowTurn } from './sendWorkflowTurn'
 
 // The engine owns the countdown (interaction.auto_decide); the form only shows it
 // and tells the engine when the user takes over.
@@ -25,7 +25,7 @@ export function WorkflowInteractionPanel({
 }) {
   const interaction = run.module_data.interaction as WorkflowInteraction | undefined
   if (run.status !== 'waiting_input' || !interaction || interaction.response != null) return null
-  return <InteractionForm key={`${run.run_id}:${interaction.interaction_id}`} projectId={projectId} run={run} />
+  return <InteractionForm key={`${projectId}:${run.run_id}:${interaction.interaction_id}`} projectId={projectId} run={run} />
 }
 
 function InteractionForm({
@@ -209,6 +209,8 @@ function InteractionForm({
         disabled={!canSubmit || pending}
         onClick={() => {
           const response = buildResponse()
+          // The project selection may change while the answer is being saved.
+          const { mode, agentProfile } = useProjectStore.getState()
           setPending(true)
           setError(null)
           void commandRun(projectId, run.run_id, 'submit_interaction', {
@@ -216,30 +218,13 @@ function InteractionForm({
             response,
           }).then(() => {
             if (!wsClient.connected) return
-            const conversationId = `${projectId}:run:${run.run_id}`
             const continuation = lang === 'zh'
               ? `继续执行。结构化交互 ${interaction.interaction_id} 的回答已保存。`
               : `Continue execution. The response to structured interaction ${interaction.interaction_id} is saved.`
-            useAgentStore.getState().addLog(conversationId, {
-              id: `interaction-${Date.now()}`,
-              timestamp: new Date().toISOString(),
-              content: `${interaction.title}: ${JSON.stringify(response)}`,
-              type: 'response',
-              metadata: { _user: true, _structured_interaction: true },
-            })
-            useAgentStore.getState().markSessionPending(conversationId)
-            const projectState = useProjectStore.getState()
-            wsClient.send({
-              type: 'message',
+            sendWorkflowTurn({
+              projectId, runId: run.run_id, moduleType: run.module_type, mode, agentProfile,
               content: continuation,
-              session_id: projectId,
-              user_id: 'ui_user',
-              loop_mode: 'project',
-              stream: useSettingsStore.getState().streamResponses,
-              mode: projectState.mode,
-              agent_profile: projectState.agentProfile,
-              workflow_run_id: run.run_id,
-              workflow_module_type: run.module_type,
+              interactionAnswer: `${interaction.title}: ${JSON.stringify(response)}`,
             })
           }).catch((reason) => {
             setError(reason instanceof Error ? reason.message : String(reason))

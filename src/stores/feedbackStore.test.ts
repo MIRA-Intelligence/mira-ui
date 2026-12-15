@@ -4,6 +4,7 @@ import { installLocalStorage } from '@/test/localStorage'
 
 vi.mock('@/services/feedback', () => ({
   flushPendingQueue: vi.fn().mockResolvedValue(undefined),
+  discardPendingQueue: vi.fn(),
   getActiveChannelId: vi.fn(() => 'feishu'),
   pendingQueueLength: vi.fn(() => 0),
   submitFeedback: vi.fn(),
@@ -99,5 +100,12 @@ describe('feedbackStore', () => {
     await useFeedbackStore.getState().flushPending()
     expect(mocked.flushPendingQueue).toHaveBeenCalled()
     expect(useFeedbackStore.getState().pendingCount).toBe(2)
+  })
+
+  it('discardPending drops the unsent reports', () => {
+    useFeedbackStore.setState({ pendingCount: 3 })
+    useFeedbackStore.getState().discardPending()
+    expect(mocked.discardPendingQueue).toHaveBeenCalled()
+    expect(useFeedbackStore.getState().pendingCount).toBe(0)
   })
 })

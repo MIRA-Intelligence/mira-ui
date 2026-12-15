@@ -263,9 +263,10 @@ export class TeamServerManager {
     }
     const tokens = parseTokenResponse(result.body)
     if (!tokens) return failure('invalid_response', '', result.status)
-    if (this.generation(origin) !== generation) return failure('signed_out')
+    if (this.disposed || this.generation(origin) !== generation) return failure('signed_out')
     this.log('team_server.login', { duration_ms: this.now() - started })
-    return { ok: true, session: await this.adopt(origin, tokens, 'login') }
+    const adopted = await this.adopt(origin, tokens, 'login', generation)
+    return adopted ? { ok: true, session: adopted } : failure('signed_out')
   }
 
   // The current access session for an origin, refreshing it (silently, with
@@ -297,21 +298,30 @@ export class TeamServerManager {
     return pending
   }
 
-  // POST /server/auth/logout, then forget the session locally whatever the
-  // server says (it may be unreachable).
+  // Immediately forget the session locally, then best-effort POST
+  // /server/auth/logout to revoke server-side without resurrecting local state.
   async logout(originInput: string): Promise<boolean> {
     const origin = serverOrigin(originInput)
     if (!origin) return false
-    let accessToken = this.live.get(origin)?.accessToken ?? null
     const live = this.live.get(origin)
-    if (!live || live.expiresAt <= this.now()) {
-      // Revoke server-side too: an expired access token cannot call logout,
-      // so trade the refresh token for a fresh one first.
-      const refreshed = await this.refresh(origin).catch(() => null)
-      accessToken = refreshed?.ok ? refreshed.session.accessToken : null
-    }
+    let accessToken = live && live.expiresAt > this.now() ? live.accessToken : null
+    const savedRefresh = accessToken ? null : await this.loadRefreshToken(origin)
+
     this.bump(origin)
     await this.forget(origin, 'logout')
+
+    if (!accessToken && savedRefresh) {
+      // Trade the old refresh token directly for a revocation access token
+      // without adopting into local state or emitting a spurious refresh event.
+      const refreshRes = await this.request(origin, '/server/auth/refresh', {
+        method: 'POST',
+        body: JSON.stringify({ refresh_token: savedRefresh }),
+      })
+      if (!isFailure(refreshRes) && refreshRes.status === 200) {
+        const parsed = parseTokenResponse(refreshRes.body)
+        accessToken = parsed?.accessToken ?? null
+      }
+    }
     if (accessToken) {
       const result = await this.request(origin, '/server/auth/logout', {
         method: 'POST',
@@ -324,19 +334,32 @@ export class TeamServerManager {
 
   // Timers may have been delayed by sleep; refresh sessions that are due.
   handleResume(): void {
+    if (this.disposed) return
     for (const [origin, live] of this.live) {
       if (live.expiresAt - REFRESH_LEAD_MS <= this.now()) void this.refresh(origin)
     }
   }
 
   dispose(): void {
+    this.disposed = true
+    const origins = new Set<string>([
+      ...this.live.keys(),
+      ...this.refreshTokens.keys(),
+      ...this.generations.keys(),
+    ])
+    for (const origin of origins) this.bump(origin)
     for (const live of this.live.values()) if (live.timer) this.clearTimer(live.timer)
     this.live.clear()
+    this.refreshTokens.clear()
+    this.listeners.clear()
   }
 
   // ---------------------------------------------------------------------
 
+  private disposed = false
+
   private async doRefresh(origin: string): Promise<TeamServerSessionResult> {
+    if (this.disposed) return failure('signed_out')
     const generation = this.generation(origin)
     const refreshToken = await this.loadRefreshToken(origin)
     if (!refreshToken) return failure('signed_out')
@@ -344,10 +367,10 @@ export class TeamServerManager {
       method: 'POST',
       body: JSON.stringify({ refresh_token: refreshToken }),
     })
-    if (this.generation(origin) !== generation) {
-      // Signed out or signed in again while this was in flight.
+    if (this.disposed || this.generation(origin) !== generation) {
+      // Signed out, disposed, or signed in again while this was in flight.
       const live = this.live.get(origin)
-      return live ? { ok: true, session: this.view(live) } : failure('signed_out')
+      return !this.disposed && live ? { ok: true, session: this.view(live) } : failure('signed_out')
     }
     if (isFailure(result)) {
       // Offline: keep the refresh token and try again later.
@@ -370,12 +393,25 @@ export class TeamServerManager {
     const tokens = parseTokenResponse(result.body)
     if (!tokens) return failure('invalid_response', '', result.status)
     // Rotation: the old refresh token is now revoked; store the new one.
-    return { ok: true, session: await this.adopt(origin, tokens, 'refresh') }
+    const adopted = await this.adopt(origin, tokens, 'refresh', generation)
+    return adopted ? { ok: true, session: adopted } : failure('signed_out')
   }
 
-  private async adopt(origin: string, tokens: TokenResponse, reason: TeamServerSessionReason): Promise<TeamServerSession> {
-    this.refreshTokens.set(origin, tokens.refreshToken)
+  private async adopt(
+    origin: string,
+    tokens: TokenResponse,
+    reason: TeamServerSessionReason,
+    expectedGeneration: number,
+  ): Promise<TeamServerSession | null> {
+    if (this.disposed || this.generation(origin) !== expectedGeneration) return null
     await this.persist(origin, tokens.refreshToken)
+    if (this.disposed || this.generation(origin) !== expectedGeneration) {
+      if (!this.live.has(origin) && !this.refreshTokens.has(origin)) {
+        await this.persist(origin, null)
+      }
+      return null
+    }
+    this.refreshTokens.set(origin, tokens.refreshToken)
     const previous = this.live.get(origin)
     if (previous?.timer) this.clearTimer(previous.timer)
     const live: LiveSession = {

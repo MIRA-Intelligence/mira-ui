@@ -68,12 +68,41 @@ describe('workflowStore', () => {
     expect(useWorkflowStore.getState().selectedRunByProject['PRJ-1']).toBe('run-1')
   })
 
+  it('does not repopulate a new workspace with a previous run or continue its profile-bound turn', async () => {
+    const store = useWorkflowStore.getState()
+    useWorkflowStore.setState({ snapshots: { 'PRJ-1': snapshot } })
+    vi.mocked(createWorkflowRun).mockResolvedValueOnce({ run_id: 'old', project_sequence: 4 })
+    const load = store.loadProject('PRJ-1')
+    const create = store.createRun('PRJ-1', 'delivery', 'Old', { moduleData: { agent_profile: 'team' } })
+    const resume = store.commandRun('PRJ-1', 'run-1', 'enqueue')
+    store.clear()
+    await load
+    await expect(create).rejects.toThrow('Workspace changed')
+    await expect(resume).rejects.toThrow('Workspace changed')
+    expect(useWorkflowStore.getState().snapshots).toEqual({})
+    expect(useWorkflowStore.getState().selectedRunByProject).toEqual({})
+    expect(fetchWorkflowSnapshot).toHaveBeenCalledTimes(1)
+  })
+
   it('synchronizes experiment candidate selection with the detail without leaving overview', () => {
     useWorkflowStore.setState({ snapshots: { 'PRJ-1': experimentSnapshot() } })
     useProjectStore.setState({ selectedTaskId: 'PRJ-1', selectedExpId: null, activeStage: 'modules' })
     useWorkflowStore.getState().selectCandidate('PRJ-1', 'experiment', { runId: 'run-1', itemId: 'Exp002' })
     expect(useProjectStore.getState().selectedExpId).toBe('workflow:run-1:Exp002')
     expect(useProjectStore.getState().activeStage).toBe('modules')
+  })
+
+  it('selects an imported legacy experiment by its own id when it links to the candidate Run', () => {
+    useWorkflowStore.setState({ snapshots: { 'PRJ-1': experimentSnapshot() } })
+    useProjectStore.setState({
+      selectedTaskId: 'PRJ-1', selectedExpId: null, activeStage: 'modules',
+      tasks: [{
+        id: 'PRJ-1',
+        experiments: [{ id: 'Exp002', workflow_run_id: 'run-1', experiment_id: 'Exp002' }],
+      }] as unknown as ReturnType<typeof useProjectStore.getState>['tasks'],
+    })
+    useWorkflowStore.getState().selectCandidate('PRJ-1', 'experiment', { runId: 'run-1', itemId: 'Exp002' })
+    expect(useProjectStore.getState().selectedExpId).toBe('Exp002')
   })
 
   it('hands off only the selected experiment record and its owned/shared attachments', async () => {

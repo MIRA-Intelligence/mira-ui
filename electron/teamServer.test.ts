@@ -366,6 +366,33 @@ describe('TeamServerManager', () => {
       expect(await manager.logout(ORIGIN)).toBe(true)
       expect(JSON.parse(await readFile(file, 'utf8')).sessions).toEqual({})
     })
+
+    it('does not resurrect a session when dispose() runs while refresh is in flight', async () => {
+      const { manager, server, timers, events } = setup()
+      await manager.login(ORIGIN, 'alice', 'correct horse')
+      let release!: () => void
+      server.state.holdRefresh = new Promise((resolve) => { release = resolve })
+
+      const refreshing = manager.refresh(ORIGIN)
+      const countBeforeDispose = events.length
+      manager.dispose()
+      release()
+      await refreshing
+
+      expect(events.length).toBe(countBeforeDispose)
+      // No new refresh timer may be armed after dispose().
+      expect(timers.filter((t) => !t.cleared)).toHaveLength(0)
+    })
+
+    it('logout with expired access token does not emit a spurious refresh session event', async () => {
+      const { manager, clock, events } = setup()
+      await manager.login(ORIGIN, 'alice', 'correct horse')
+      clock.now += 901_000
+      events.length = 0
+
+      await manager.logout(ORIGIN)
+      expect(events.map((e) => e.reason)).toEqual(['logout'])
+    })
   })
 
   it('keeps sessions for different servers apart', async () => {

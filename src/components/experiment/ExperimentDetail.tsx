@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Experiment, ExperimentEvidenceRef } from '@/types'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -160,37 +160,40 @@ export function ExperimentDetail({ experiment }: { experiment: Experiment }) {
     setUseSnapshotView(false)
   }, [experiment.id])
 
-  const liveSignature = JSON.stringify({
-    title: experiment.title,
-    question: experiment.question,
-    hypothesis: experiment.hypothesis,
-    prediction: experiment.prediction,
-    method: experiment.method,
-    results: experiment.results,
-    conclusion: experiment.conclusion,
-    next: experiment.next,
-    commit: experiment.commit,
-    theoretical_proof: experiment.theoretical_proof,
-    isolation_test: experiment.isolation_test,
-    post_mortem: experiment.post_mortem,
-    evidence_refs: experiment.evidence_refs,
-  })
-  const snapshotSignature = experiment.snapshot ? JSON.stringify({
-    title: experiment.snapshot.title,
-    question: experiment.snapshot.question,
-    hypothesis: experiment.snapshot.hypothesis,
-    prediction: experiment.snapshot.prediction,
-    method: experiment.snapshot.method,
-    results: experiment.snapshot.results,
-    conclusion: experiment.snapshot.conclusion,
-    next: experiment.snapshot.next,
-    commit: experiment.snapshot.commit,
-    theoretical_proof: experiment.snapshot.theoretical_proof,
-    isolation_test: experiment.snapshot.isolation_test,
-    post_mortem: experiment.snapshot.post_mortem,
-    evidence_refs: experiment.snapshot.evidence_refs,
-  }) : ''
-  const snapshotDiffers = !!experiment.snapshot && liveSignature !== snapshotSignature
+  const snapshotDiffers = useMemo(() => {
+    if (!experiment.snapshot) return false
+    const liveSignature = JSON.stringify({
+      title: experiment.title,
+      question: experiment.question,
+      hypothesis: experiment.hypothesis,
+      prediction: experiment.prediction,
+      method: experiment.method,
+      results: experiment.results,
+      conclusion: experiment.conclusion,
+      next: experiment.next,
+      commit: experiment.commit,
+      theoretical_proof: experiment.theoretical_proof,
+      isolation_test: experiment.isolation_test,
+      post_mortem: experiment.post_mortem,
+      evidence_refs: experiment.evidence_refs,
+    })
+    const snapshotSignature = JSON.stringify({
+      title: experiment.snapshot.title,
+      question: experiment.snapshot.question,
+      hypothesis: experiment.snapshot.hypothesis,
+      prediction: experiment.snapshot.prediction,
+      method: experiment.snapshot.method,
+      results: experiment.snapshot.results,
+      conclusion: experiment.snapshot.conclusion,
+      next: experiment.snapshot.next,
+      commit: experiment.snapshot.commit,
+      theoretical_proof: experiment.snapshot.theoretical_proof,
+      isolation_test: experiment.snapshot.isolation_test,
+      post_mortem: experiment.snapshot.post_mortem,
+      evidence_refs: experiment.snapshot.evidence_refs,
+    })
+    return liveSignature !== snapshotSignature
+  }, [experiment])
   const showSnapshotToggle = experiment.status === 'completed'
     && !!experiment.snapshot
     && (snapshotDiffers || useSnapshotView)

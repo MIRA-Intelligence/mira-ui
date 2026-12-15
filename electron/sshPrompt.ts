@@ -41,7 +41,11 @@ export class SshPromptBroker {
       this.pending.set(id, finish)
       signal?.addEventListener('abort', onAbort, { once: true })
       const event: SshPromptEvent = { id, ...request }
-      if (!this.options.send('remote-ssh:prompt', event)) finish(null, false)
+      try {
+        if (!this.options.send('remote-ssh:prompt', event)) finish(null, false)
+      } catch {
+        finish(null, false)
+      }
     })
   }
 

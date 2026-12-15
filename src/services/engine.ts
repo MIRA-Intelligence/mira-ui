@@ -1,5 +1,5 @@
 import compatibility from '../../compatibility.json'
-import type { RuntimeConfigPayload } from './runtimeConfig'
+import type { RuntimeConfigPayload, RuntimeSetupCode } from './runtimeConfig'
 import { t } from '@/i18n'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { usesDesktopEngineToken } from './engineAuth'
@@ -15,6 +15,8 @@ export interface EngineProbeResult {
   // Seconds the engine process has been running, as reported by /version.
   // null when unreachable or when the engine predates the uptime field.
   uptimeSeconds: number | null
+  // Why setup is required (only with status 'setup_required').
+  setupCode?: RuntimeSetupCode | null
 }
 
 // Sourced from the repo-root compatibility.json (single source of truth shared
@@ -59,13 +61,26 @@ function isVersionLower(lhs: string, rhs: string): boolean {
   return false
 }
 
+// The desktop bundle seeds a placeholder runtime (electron/engine/manager.ts)
+// that engines report as a missing API base of "Custom". It means no provider
+// has been chosen yet.
+const BUNDLE_SETUP_MODEL = 'custom/mira-ui-bundle-setup'
+
+// Why setup is required. An engine that does not flag setup_required but has
+// no provider/model is missing its runtime.
+function runtimeSetupCode(payload: Partial<RuntimeConfigPayload>): RuntimeSetupCode | null {
+  if (!payload.runtime?.setup_required) return 'missing_runtime'
+  if (payload.runtime.model === BUNDLE_SETUP_MODEL) return 'missing_runtime'
+  return payload.runtime.setup_code ?? null
+}
+
 function explainRuntimeSetup(payload: Partial<RuntimeConfigPayload>): string | null {
   const provider = typeof payload.runtime?.provider === 'string' ? payload.runtime.provider.trim() : ''
   const model = typeof payload.runtime?.model === 'string' ? payload.runtime.model.trim() : ''
   const lang = currentLanguage()
 
   if (payload.runtime?.setup_required) {
-    const setupCode = payload.runtime.setup_code
+    const setupCode = runtimeSetupCode(payload)
     const setupSubject = typeof payload.runtime.setup_subject === 'string'
       ? payload.runtime.setup_subject.trim()
       : ''
@@ -207,6 +222,7 @@ export async function probeEngineCompatibility(apiUrl: string): Promise<EnginePr
         message: setupMessage,
         version,
         uptimeSeconds,
+        setupCode: runtimeSetupCode(runtimePayload),
       }
     }
 
@@ -219,4 +235,21 @@ export async function probeEngineCompatibility(apiUrl: string): Promise<EnginePr
       uptimeSeconds: null,
     }
   }
+}
+
+// Probe the active engine again and publish the result, e.g. after the runtime
+// config changed (provider saved, Mira sign-in) so an engine that was waiting
+// for setup becomes compatible and the WebSocket connects.
+export async function refreshEngineStatus(): Promise<EngineProbeResult> {
+  const settings = useSettingsStore.getState()
+  const apiUrl = settings.deploymentMode === 'localBundle' ? 'http://127.0.0.1:18790/api' : settings.apiUrl
+  const probe = await probeEngineCompatibility(apiUrl)
+  useSettingsStore.getState().setEngineBootstrap({
+    status: probe.status,
+    message: probe.status === 'compatible' ? null : probe.message,
+    version: probe.version,
+    uptimeSeconds: probe.uptimeSeconds,
+    setupCode: probe.setupCode,
+  })
+  return probe
 }

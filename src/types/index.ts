@@ -2,7 +2,21 @@
 
 export type PipelineStage = 'modules' | 'research' | 'plan' | 'experiment' | 'result'
 export type AppMode = 'normal' | 'project'
-export type AgentProfile = 'engineer' | 'research' | 'team'
+export type BuiltinAgentProfile = 'engineer' | 'research' | 'team'
+export type CustomAgentProfile = `custom:${string}`
+export type AgentProfile = BuiltinAgentProfile | CustomAgentProfile
+
+const CUSTOM_PROFILE_ID_RE = /^custom:[a-z0-9][a-z0-9_-]{0,47}$/
+
+export function isCustomAgentProfile(value: unknown): value is CustomAgentProfile {
+  return typeof value === 'string' && CUSTOM_PROFILE_ID_RE.test(value)
+}
+
+export function isValidAgentProfile(value: unknown): value is AgentProfile {
+  return value === 'engineer' || value === 'research' || value === 'team' || isCustomAgentProfile(value)
+}
+export type TeamSpeaker = 'user' | 'supervisor' | 'critic' | 'student'
+export type TeamMessageKind = 'chat' | 'critique' | 'delegation' | 'task_report' | 'question' | 'answer'
 export type ContractVersion = 1 | 2
 
 /* ── Experiment status ──────────────────────────── */
@@ -506,6 +520,7 @@ export interface InitiationResearchResult extends ResearchData {
 
 export interface NewProjectInput {
   allowExistingDir?: boolean
+  vaultConsent?: boolean
   projectId?: string
   displayName?: string
   projectParentDir?: string
@@ -524,8 +539,11 @@ export interface NewProjectInput {
 
 /* ── WebSocket protocol ─────────────────────────── */
 
+export type BusyAction = 'ask' | 'steer' | 'queue'
+
 export interface WsMessage {
-  type: 'message' | 'command' | 'set_mode' | 'bind' | 'plan_answer' | 'plan_decision' | 'stop' | 'skill_fallback_response'
+  include_privacy?: boolean
+  type: 'message' | 'command' | 'set_mode' | 'bind' | 'plan_answer' | 'plan_decision' | 'stop' | 'skill_fallback_response' | 'outbound_confirm_response'
   content: string
   session_id: string
   user_id?: string
@@ -539,25 +557,123 @@ export interface WsMessage {
   // Opt-in token streaming for this message (defaults on in the UI).
   stream?: boolean
   turn_id?: string
+  // A busy Quick Chat send has its own turn_id; only ask/steer target the writer.
+  busy_action?: BusyAction
+  target_turn_id?: string
   request_id?: string
   selected_skill_ids?: string[]
   selected_kb_ids?: string[]
   approved?: boolean
   // Interactive plan-mode payloads.
   answers?: Record<string, string | string[]>
-  decision?: 'approve' | 'revise'
+  decision?: 'approve' | 'revise' | 'allow' | 'deny'
+  // A private session: the engine asks before anything leaves the computer.
+  sensitivity?: 'sensitive'
+  confirmation_id?: string
   feedback?: string
   workflow_run_id?: string
   workflow_module_type?: WorkflowModuleType
 }
 
 export interface WsResponse {
-  type: 'response' | 'progress' | 'tool_call' | 'error' | 'stream_delta' | 'stream_reset' | 'stream_end' | 'stop_ack' | 'skill_fallback_required' | 'skill_loaded' | 'token_usage' | 'turn_started' | 'turn_finished'
+  type: 'response' | 'progress' | 'tool_call' | 'error' | 'stream_delta' | 'stream_reset' | 'stream_end' | 'stop_ack' | 'skill_fallback_required' | 'skill_loaded' | 'token_usage' | 'turn_started' | 'turn_finished' | 'session_private' | 'outbound_confirm_request' | 'user_interaction'
   session_id?: string
   content: string
   media?: string[]
   metadata?: Record<string, unknown>
+  // outbound_confirm_request: what a private session wants to send off the computer.
+  confirmation_id?: string
+  tool?: string
+  kind?: 'network' | 'message' | 'mcp' | 'install' | 'write' | 'unsandboxed'
+  target?: string
+  summary?: string
+  attachments?: string[]
+  expires_at?: number
 }
+
+export interface UserQuestionOption {
+  label: string
+  value: string
+  description?: string
+}
+
+export interface UserQuestion {
+  id: string
+  header?: string
+  question: string
+  kind: 'single' | 'multi' | 'text'
+  options: UserQuestionOption[]
+  allow_custom?: boolean
+  default?: string | string[]
+  required?: boolean
+}
+
+interface InteractionBase {
+  workflow_run_id?: string
+  interaction_id: string
+  created_at?: number
+  locale?: 'zh' | 'en'
+  context?: string
+  context_markdown?: string
+  attachments?: InteractionAttachment[]
+  /** Present when a Team group-chat role (e.g. Student sub-agent) asks the user. */
+  speaker?: TeamSpeaker
+  task_id?: string
+  task_label?: string
+}
+
+export interface InteractionImageAttachment {
+  type: 'image'
+  url: string
+  alt?: string
+  caption?: string
+}
+
+export type InteractionAttachment = InteractionImageAttachment
+
+export interface AskUserInteraction extends InteractionBase {
+  kind: 'question'
+  questions: UserQuestion[]
+}
+
+export interface McpFormInteraction extends InteractionBase {
+  kind: 'mcp_form'
+  server: string
+  tool: string
+  title?: string
+  description?: string
+  schema: Record<string, unknown>
+  prefill?: Record<string, unknown>
+  annotations?: Record<string, unknown>
+  permission?: 'auto' | 'confirm' | 'blocked'
+}
+
+export interface ConfirmToolInteraction extends InteractionBase {
+  kind: 'confirmation'
+  /** Plain fallback heading; prefer ``labels.title`` when the server ships a manifest. */
+  title?: string
+  /** Prose is rendered by the UI in the user's language, not sent by the engine. */
+  question?: string
+  server?: string
+  tool?: string
+  /** Optional manifest labels, so the card follows the user's language. */
+  labels?: {
+    title?: LocalizedText
+    description?: LocalizedText
+  }
+  /** True when the server marks the tool as destructive. */
+  destructive?: boolean
+  /** Arguments flattened into labelled rows; raw ``arguments`` stays collapsed. */
+  fields?: Array<{
+    name: string
+    label: string
+    value: string
+    primary?: boolean
+  }>
+  arguments?: Record<string, unknown>
+}
+
+export type UserInteractionRequest = AskUserInteraction | McpFormInteraction | ConfirmToolInteraction
 
 /** Why the engine ended a turn (turn_finished.metadata.stop_reason). */
 export type TurnStopReason =
@@ -578,6 +694,79 @@ export interface TurnEnd {
 export interface ActiveTurn {
   turn_id: string
   workflow_run_id: string | null
+}
+
+/** One entry of a conversation's send log (发送记录): an LLM request or an outbound tool decision. */
+export interface SendLogRecord {
+  id: string
+  time: string
+  kind: 'llm' | 'tool'
+  session: string
+  chat_id: string
+  sensitivity: 'normal' | 'sensitive'
+  provider?: string
+  model?: string
+  endpoint?: string
+  messages?: number
+  characters?: number
+  images?: number
+  tools?: number
+  sha256?: string
+  tool?: string
+  target?: string
+  decision?: 'allow' | 'confirm' | 'deny'
+  reason?: string
+  has_payload: boolean
+  payload?: unknown
+}
+
+export type VaultWarning = 'missing' | 'macos_privacy' | 'permission' | 'icloud' | 'onedrive' | 'policy'
+
+export interface VaultRoot {
+  path: string
+  default: boolean
+  exists: boolean
+  readable: boolean
+  warnings: VaultWarning[]
+  /** The folder as configured; null for the default vault. */
+  source: string | null
+}
+
+export interface VaultStatus {
+  paths: string[]
+  roots: VaultRoot[]
+  allowed_roots: string[]
+  platform: string
+}
+
+export type SandboxNetwork = 'full' | 'proxy' | 'none'
+
+/** The hosts commands may reach through the sandbox egress proxy (`sandboxNetwork = "proxy"`). */
+export interface SandboxAllowlist {
+  hosts: string[]
+  admin_hosts: string[]
+  preset: string[]
+  llm_hosts: string[]
+  network: SandboxNetwork
+  /** What the host policy leaves to the user; empty when the policy cannot be read. */
+  network_choices: SandboxNetwork[]
+  sandbox: string | null
+  /** The command sandbox switch for normal chats (missing on older engines). */
+  enabled?: boolean
+  /** The backend the switch uses: seatbelt (macOS) or bwrap (Linux); null where there is none. */
+  backend?: string | null
+  available?: boolean
+  reason?: string | null
+  /** The host policy sets the sandbox, so the switch is fixed. */
+  locked_by_policy?: boolean
+  /** Ask whether to run a command the sandbox stopped outside it. */
+  ask_outside?: boolean
+}
+
+export interface SendLogPage {
+  records: SendLogRecord[]
+  total: number
+  next_offset: number | null
 }
 
 export interface SkillLoadEvent {
@@ -653,4 +842,87 @@ export interface ProjectFileEntry extends ProjectFileInfo {
   relativePath: string
   /** Set for files outside a project (Quick Chat folders); served by the engine's fs endpoint. */
   absolutePath?: string
+}
+
+export type FileExplorerScope = 'all' | 'project'
+
+/** One tool as the engine sees it, straight from the MCP `inputSchema`. */
+export interface McpToolDefinition {
+  name: string
+  description: string
+  input_schema: Record<string, unknown>
+  annotations?: Record<string, unknown>
+  permission?: 'auto' | 'confirm' | 'blocked'
+}
+
+export interface McpToolsResponse {
+  ok: boolean
+  server: string
+  transport?: string
+  /** The server's configured tool timeout, in seconds. */
+  timeout?: number
+  tools: McpToolDefinition[]
+  error?: string
+  elapsed_ms?: number
+}
+
+export type LocalizedText = { zh?: string; en?: string }
+
+export interface McpUiRole {
+  tool: string
+  primary_fields?: string[]
+  label?: LocalizedText
+}
+
+export interface McpUiToolMeta {
+  label?: LocalizedText
+  description?: LocalizedText
+}
+
+export interface McpUiManifest {
+  schema_version?: number
+  name?: string
+  title?: LocalizedText
+  description?: LocalizedText
+  roles?: Record<string, McpUiRole>
+  tools?: Record<string, McpUiToolMeta>
+  task_explanations?: Record<string, LocalizedText>
+  regions?: Array<{
+    id: string
+    label?: LocalizedText
+    classes?: string[]
+    pattern?: string
+  }>
+  recommendations?: Array<{ pattern: string; tasks: string[] }>
+}
+
+export interface McpManifestResponse {
+  ok: boolean
+  server: string
+  manifest: McpUiManifest | null
+  source?: string | null
+  error?: string
+}
+
+/** Normalized MCP content block; the UI never imports the MCP SDK. */
+export interface McpContentBlock {
+  type: string
+  text?: string
+  mime_type?: string | null
+  data?: string
+  uri?: string
+  name?: string
+  blob?: string
+  raw?: string
+}
+
+export interface McpCallResult {
+  ok: boolean
+  server: string
+  tool: string
+  is_error: boolean
+  content: McpContentBlock[]
+  structured?: unknown
+  elapsed_ms?: number
+  error?: string
 }

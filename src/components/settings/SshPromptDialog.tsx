@@ -68,10 +68,10 @@ export function SshPromptDialog() {
             {t('sshPromptTitle', lang, { host: prompt.host })}
           </h2>
           {hostKey && (
-            <p className="mt-1 text-xs leading-relaxed text-amber-300">{t('sshPromptHostKeyHint', lang)}</p>
+            <p className="mt-1 text-xs leading-relaxed text-[var(--color-notice-text)]">{t('sshPromptHostKeyHint', lang)}</p>
           )}
           {!hostKey && prompt.retry && (
-            <p className="mt-1 text-xs leading-relaxed text-red-300" role="alert">{t('sshPromptRetry', lang)}</p>
+            <p className="mt-1 text-xs leading-relaxed text-[var(--color-error-text)]" role="alert">{t('sshPromptRetry', lang)}</p>
           )}
         </div>
 

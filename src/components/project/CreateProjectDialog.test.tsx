@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ProjectDirectoryExistsError } from '@/services/api'
+import { ProjectDirectoryExistsError, VaultConsentRequiredError } from '@/services/api'
+import { usePrivacyStore } from '@/stores/privacyStore'
 import { CreateProjectDialog } from './CreateProjectDialog'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -128,6 +129,26 @@ describe('CreateProjectDialog', () => {
     })
   })
 
+  it('asks for consent before opening a vault folder as a project', async () => {
+    const create = vi.fn()
+      .mockRejectedValueOnce(new VaultConsentRequiredError('/vault/zhang', '/vault'))
+      .mockResolvedValueOnce('zhang')
+    const close = vi.fn()
+    const notePrivate = vi.fn()
+    usePrivacyStore.setState({ notePrivate })
+    useProjectStore.setState({ createProjectShell: create })
+    render(<CreateProjectDialog onClose={close} />)
+    fireEvent.change(screen.getByLabelText('Project Name'), { target: { value: 'Zhang' } })
+    fireEvent.change(screen.getByLabelText('Project Location'), { target: { value: '/vault' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create Project' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('/vault/zhang is inside your vault (/vault)')
+    expect(close).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Open as a private project' }))
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    expect(create).toHaveBeenLastCalledWith('Zhang', { projectId: 'zhang', projectParentDir: '/vault', vaultConsent: true })
+    expect(notePrivate).toHaveBeenCalledWith('zhang')
+  })
+
   it.each(['Project Name', 'Project Location'])('clears reuse confirmation when %s changes', async (field) => {
     const create = vi.fn().mockRejectedValue(new ProjectDirectoryExistsError('/projects/study'))
     useProjectStore.setState({ createProjectShell: create })
@@ -165,7 +186,8 @@ describe('CreateProjectDialog', () => {
       useAgentStore.setState({ logsByProject: { 'chat-1': [] } })
     })
 
-    it('attaches the chat and requests the chosen module start dialog', async () => {
+    it.each(['team', 'custom:review', undefined] as const)('promotes a chat with profile %s and requests the chosen module', async (agentProfile) => {
+      useChatStore.getState().setChatProfile('chat-1', agentProfile)
       const create = vi.fn().mockResolvedValue('study')
       useProjectStore.setState({ createProjectShell: create })
       vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
@@ -178,6 +200,7 @@ describe('CreateProjectDialog', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Create Project' }))
 
       await waitFor(() => expect(close).toHaveBeenCalledOnce())
+      expect(create).toHaveBeenCalledWith('Study', expect.objectContaining({ agentProfile: agentProfile ?? 'research' }))
       expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('/projects/study/context/from-chat')
       expect(useUiStore.getState().pendingModuleStart).toMatchObject({
         projectId: 'study',

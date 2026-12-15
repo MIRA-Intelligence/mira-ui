@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import ReactMarkdown, { type Components } from 'react-markdown'
+import {
+  MARKDOWN_REHYPE_PLUGINS,
+  MARKDOWN_REMARK_PLUGINS,
+  normalizeMathDelimiters,
+} from '@/lib/markdownMath'
 
 import {
   fetchWorkflowArtifact,
@@ -8,6 +12,9 @@ import {
   getWorkflowArtifactContentUrl,
 } from '@/services/api'
 import type { WorkflowArtifact, WorkflowRun } from '@/types'
+import { MarkdownImage } from '@/components/markdown/MarkdownImage'
+
+const MARKDOWN_COMPONENTS: Components = { img: MarkdownImage }
 
 type PreviewArtifact = {
   id: string
@@ -238,7 +245,13 @@ function TextPreview({ artifact }: { artifact: PreviewArtifact }) {
   if (error) return <div className="p-5 text-xs text-[var(--color-danger)]">{error}</div>
   return (
     <div className="prose prose-sm max-w-none overflow-auto p-5 text-[var(--color-text-primary)]">
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+      <ReactMarkdown
+        remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+        rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
+        components={MARKDOWN_COMPONENTS}
+      >
+        {normalizeMathDelimiters(content)}
+      </ReactMarkdown>
     </div>
   )
 }
@@ -302,7 +315,13 @@ function NotebookPreview({ artifact }: { artifact: PreviewArtifact }) {
         if (cell.cell_type === 'markdown') {
           return (
             <div key={index} className="prose prose-sm max-w-none text-[var(--color-text-primary)]">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{source}</ReactMarkdown>
+              <ReactMarkdown
+                remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+                rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
+                components={MARKDOWN_COMPONENTS}
+              >
+                {normalizeMathDelimiters(source)}
+              </ReactMarkdown>
             </div>
           )
         }

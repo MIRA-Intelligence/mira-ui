@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { engineTokenOrigin, useSettingsStore, type DeploymentMode, type Theme, type Language, type SendShortcut } from '@/stores/settingsStore'
 import { probeEngineCompatibility } from '@/services/engine'
 import {
@@ -12,7 +13,10 @@ import { cn } from '@/lib/utils'
 import { useAgentStore } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useUiStore } from '@/stores/uiStore'
+import { SettingsPanel, SettingsTabs, navigateTabs } from './SettingsTabs'
+import { EnginePrivacySettings } from './EnginePrivacySettings'
 import { EngineLifecycleControls } from './EngineLifecycleControls'
+import { LanMeshSection } from './LanMeshSection'
 import { exportDiagnostics, recordDiagnostic } from '@/services/diagnostics'
 import { isUnencryptedRemoteEndpoint, sshTunnelSuggestion } from '@/lib/connectionSecurity'
 import { connectRemoteSsh, disconnectRemoteSsh, hasRemoteSshBridge, listSshHosts } from '@/services/remoteSsh'
@@ -27,6 +31,8 @@ import {
   teamServerFailureMessage,
 } from '@/services/teamServer'
 import { requestTeamServerLogin, useTeamServerStore } from '@/stores/teamServerStore'
+import { useAccountStore } from '@/stores/accountStore'
+import { AccountPanel } from '@/components/account/AccountPanel'
 
 const LOCAL_API_URL = 'http://127.0.0.1:18790/api'
 const LOCAL_WS_URL = 'ws://127.0.0.1:18790/ws'
@@ -62,12 +68,31 @@ function remoteWsFallback(): string {
   return `${proto}://${host}:18790/ws`
 }
 
-function storedEngineToken(store: ReturnType<typeof useSettingsStore.getState>, apiUrl: string): string {
+type SettingsDraftSource = Pick<
+  ReturnType<typeof useSettingsStore.getState>,
+  | 'engineTokens'
+  | 'workspacePath'
+  | 'theme'
+  | 'language'
+  | 'deploymentMode'
+  | 'apiUrl'
+  | 'wsUrl'
+  | 'sshHost'
+  | 'sshMiraCommand'
+  | 'serverUrl'
+  | 'showProgressMessages'
+  | 'showToolCallHistory'
+  | 'streamResponses'
+  | 'sendShortcut'
+  | 'receivePrereleases'
+>
+
+function storedEngineToken(store: Pick<SettingsDraftSource, 'engineTokens'>, apiUrl: string): string {
   const origin = engineTokenOrigin(apiUrl)
   return origin ? store.engineTokens[origin] ?? '' : ''
 }
 
-function createDraft(store: ReturnType<typeof useSettingsStore.getState>): SettingsDraft {
+function createDraft(store: SettingsDraftSource): SettingsDraft {
   return {
     workspacePath: store.workspacePath,
     theme: store.theme,
@@ -147,11 +172,62 @@ function latestStoredProfile(
 }
 
 export function SettingsModal() {
-  const store = useSettingsStore()
+  const store = useSettingsStore(
+    useShallow((s) => ({
+      settingsOpen: s.settingsOpen,
+      settingsTab: s.settingsTab,
+      setSettingsTab: s.setSettingsTab,
+      closeSettings: s.closeSettings,
+      engineStatus: s.engineStatus,
+      localEnginePhase: s.localEnginePhase,
+      engineVersion: s.engineVersion,
+      localEngineExecutablePath: s.localEngineExecutablePath,
+      engineMessage: s.engineMessage,
+      runtimeConfig: s.runtimeConfig,
+      engineProfiles: s.engineProfiles,
+      engineTokens: s.engineTokens,
+      workspacePath: s.workspacePath,
+      theme: s.theme,
+      language: s.language,
+      deploymentMode: s.deploymentMode,
+      apiUrl: s.apiUrl,
+      wsUrl: s.wsUrl,
+      sshHost: s.sshHost,
+      sshMiraCommand: s.sshMiraCommand,
+      serverUrl: s.serverUrl,
+      showProgressMessages: s.showProgressMessages,
+      showToolCallHistory: s.showToolCallHistory,
+      streamResponses: s.streamResponses,
+      sendShortcut: s.sendShortcut,
+      receivePrereleases: s.receivePrereleases,
+      setTheme: s.setTheme,
+      setLanguage: s.setLanguage,
+      setShowProgressMessages: s.setShowProgressMessages,
+      setShowToolCallHistory: s.setShowToolCallHistory,
+      setStreamResponses: s.setStreamResponses,
+      setSendShortcut: s.setSendShortcut,
+      setReceivePrereleases: s.setReceivePrereleases,
+      setEngineToken: s.setEngineToken,
+      setDeploymentMode: s.setDeploymentMode,
+      setConnectionEndpoints: s.setConnectionEndpoints,
+      setRuntimeConfig: s.setRuntimeConfig,
+      setRuntimeConfigLoaded: s.setRuntimeConfigLoaded,
+      setRuntimeConfigError: s.setRuntimeConfigError,
+      setEngineBootstrap: s.setEngineBootstrap,
+      setSshMiraCommand: s.setSshMiraCommand,
+      setSshManuallyDisconnected: s.setSshManuallyDisconnected,
+      setSshHost: s.setSshHost,
+      setTeamServer: s.setTeamServer,
+      setConnectionMessage: s.setConnectionMessage,
+    })),
+  )
   const { settingsOpen, closeSettings } = store
   const remoteSshStatus = useRemoteSshStore((s) => s.status)
   const [sshHosts, setSshHosts] = useState<string[]>([])
   const openProviders = useUiStore((s) => s.openProviders)
+  // Mira Account belongs to the connected engine; not offered in Team server mode.
+  const accountPhase = useAccountStore((s) => s.phase)
+  const showAccount = store.deploymentMode !== 'teamServer' && (accountPhase === 'signedIn' || accountPhase === 'signedOut')
   const showEngineWarning = store.engineStatus === 'incompatible' || store.engineStatus === 'unreachable' || store.engineStatus === 'setup_required' || store.localEnginePhase === 'error'
 
   const [draft, setDraft] = useState<SettingsDraft>(() => createDraft(store))
@@ -199,10 +275,10 @@ export function SettingsModal() {
         store.setRuntimeConfigLoaded(true)
         store.setRuntimeConfigError(null)
       }
-      setWorkspaceEdited(false)
+      if (!preserveEdits) setWorkspaceEdited(false)
       const endpoints = {
         apiUrl: targetApiUrl,
-        wsUrl: mode === 'localBundle' ? LOCAL_WS_URL : (seedRef.current.wsUrl || draft.wsUrl),
+        wsUrl: mode === 'localBundle' ? LOCAL_WS_URL : (draft.wsUrl || seedRef.current.wsUrl),
       }
       setDraft((current) => {
         // Background "refresh on open" preserves edits the user may have already
@@ -241,11 +317,10 @@ export function SettingsModal() {
     setDiagnosticsFeedback(null)
     setWorkspaceEdited(false)
     if (hasRemoteSshBridge()) void listSshHosts().then(setSshHosts)
-    // A Remote-SSH engine is only reachable while its tunnel is up.
-    if (store.deploymentMode === 'remoteSsh' && useRemoteSshStore.getState().status.phase !== 'connected') return
-    // A Team server engine is only reachable while signed in.
-    if (store.deploymentMode === 'teamServer' && useTeamServerStore.getState().phase !== 'signedIn') return
-    void loadRuntimeConfig(store.deploymentMode, store.apiUrl, true, true)
+    const sshOffline = store.deploymentMode === 'remoteSsh' && useRemoteSshStore.getState().status.phase !== 'connected'
+    const teamSignedOut = store.deploymentMode === 'teamServer' && useTeamServerStore.getState().phase !== 'signedIn'
+    if (!sshOffline && !teamSignedOut) void loadRuntimeConfig(store.deploymentMode, store.apiUrl, true, true)
+    return () => { loadTokenRef.current++ }
   }, [settingsOpen])
 
   useEffect(() => {
@@ -315,7 +390,11 @@ export function SettingsModal() {
     setWorkspaceEdited(false)
   }
 
-  const handleSave = async () => {
+  const needsConnectionSave = store.settingsTab === 'connection' || workspaceEdited
+    || (['deploymentMode', 'apiUrl', 'wsUrl', 'engineToken', 'sshHost', 'sshMiraCommand', 'serverUrl'] as const)
+      .some((field) => draft[field] !== seedRef.current[field])
+
+  const saveConnection = async () => {
     const nextApiUrl = draft.apiUrl.trim()
     const nextWsUrl = draft.wsUrl.trim()
     const nextWorkspacePath = draft.workspacePath.trim()
@@ -323,11 +402,83 @@ export function SettingsModal() {
     const previousWsUrl = store.wsUrl
     const previousWorkspacePath = store.workspacePath
     const local = draft.deploymentMode === 'localBundle'
+
+    if (draft.deploymentMode === 'remoteSsh') {
+      await saveRemoteSsh(nextWorkspacePath)
+      return
+    }
+
+    if (draft.deploymentMode === 'teamServer') {
+      await saveTeamServer(nextWorkspacePath)
+      return
+    }
+
+    if (!local && (!nextApiUrl || !nextWsUrl)) {
+      throw new Error(t('settingsRemoteRequiresUrls', curLang))
+    }
+
+    const targetApiUrl = local ? LOCAL_API_URL : nextApiUrl
+    const targetWsUrl = local ? LOCAL_WS_URL : nextWsUrl
+    // The token must be in place before the engine is contacted below.
+    if (!local) store.setEngineToken(targetApiUrl, draft.engineToken)
+
+    // Saving preferences must not undo an explicit Stop. Engine lifecycle
+    // is handled by the dedicated controls; runtime writes require it online.
+
+    const switchedEngine = store.deploymentMode !== draft.deploymentMode
+      || endpointChanged(previousApiUrl, previousWsUrl, targetApiUrl, targetWsUrl)
+
+    // Provider credentials, model lists, and runtime knobs all live on the
+    // dedicated Providers page now and persist to whichever engine is active,
+    // so local and remote behave identically. Settings only reads the config
+    // and (optionally) moves the workspace root.
+    let payload = await fetchRuntimeConfig(targetApiUrl)
+    const engineCustomDirsAllowed = payload.project_location?.custom_dir_allowed ?? true
+    const engineWorkspacePath = runtimeWorkspacePath(payload)
+    const shouldUpdateWorkspace = engineCustomDirsAllowed
+      && workspaceEdited
+      && workspacePathChanged(engineWorkspacePath, nextWorkspacePath)
+    if (shouldUpdateWorkspace) {
+      payload = await updateProjectsRoot(nextWorkspacePath, targetApiUrl)
+    }
+
+    const resolvedWorkspacePath = runtimeWorkspacePath(payload)
+    const workspaceChanged = switchedEngine || workspacePathChanged(previousWorkspacePath, resolvedWorkspacePath)
+    if (workspaceChanged) {
+      resetWorkspaceScopedState()
+    }
+    store.setDeploymentMode(draft.deploymentMode)
+    store.setConnectionEndpoints(targetApiUrl, targetWsUrl)
+    store.setRuntimeConfig(payload)
+    store.setRuntimeConfigLoaded(true)
+    store.setRuntimeConfigError(null)
+    setWorkspaceEdited(false)
+    setDraft((current) => applyRuntimePayload(current, payload, {
+      apiUrl: targetApiUrl,
+      wsUrl: targetWsUrl,
+    }))
+
+    const probe = await probeEngineCompatibility(targetApiUrl)
+    store.setEngineBootstrap({
+      status: probe.status,
+      message: probe.status === 'compatible' ? null : probe.message,
+      version: probe.version,
+      uptimeSeconds: probe.uptimeSeconds,
+      setupCode: probe.setupCode,
+    })
+    // The project list only changes when the workspace root moves; skip the
+    // expensive per-project plan/contract refetch otherwise.
+    if (workspaceChanged) {
+      await useProjectStore.getState().loadProjects({ replaceMissing: true, refreshAll: true })
+    }
+  }
+
+  const handleSave = async () => {
     setBusy(true)
     setFeedback(null)
     setFeedbackError(false)
-
     try {
+      if (needsConnectionSave) await saveConnection()
       store.setTheme(draft.theme)
       store.setLanguage(draft.language)
       store.setShowProgressMessages(draft.showProgressMessages)
@@ -335,79 +486,9 @@ export function SettingsModal() {
       store.setStreamResponses(draft.streamResponses)
       store.setSendShortcut(draft.sendShortcut)
       store.setReceivePrereleases(draft.receivePrereleases)
-
-      if (draft.deploymentMode === 'remoteSsh') {
-        await saveRemoteSsh(nextWorkspacePath)
-        closeSettings()
-        return
-      }
-
-      if (draft.deploymentMode === 'teamServer') {
-        await saveTeamServer(nextWorkspacePath)
-        closeSettings()
-        return
-      }
-
-      if (!local && (!nextApiUrl || !nextWsUrl)) {
-        throw new Error(t('settingsRemoteRequiresUrls', curLang))
-      }
-
-      const targetApiUrl = local ? LOCAL_API_URL : nextApiUrl
-      const targetWsUrl = local ? LOCAL_WS_URL : nextWsUrl
-      // The token must be in place before the engine is contacted below.
-      if (!local) store.setEngineToken(targetApiUrl, draft.engineToken)
-
-      // Saving preferences must not undo an explicit Stop. Engine lifecycle
-      // is handled by the dedicated controls; runtime writes require it online.
-
-      const switchedEngine = store.deploymentMode !== draft.deploymentMode
-        || endpointChanged(previousApiUrl, previousWsUrl, targetApiUrl, targetWsUrl)
-
-      // Provider credentials, model lists, and runtime knobs all live on the
-      // dedicated Providers page now and persist to whichever engine is active,
-      // so local and remote behave identically. Settings only reads the config
-      // and (optionally) moves the workspace root.
-      let payload = await fetchRuntimeConfig(targetApiUrl)
-      const engineCustomDirsAllowed = payload.project_location?.custom_dir_allowed ?? true
-      const engineWorkspacePath = runtimeWorkspacePath(payload)
-      const shouldUpdateWorkspace = engineCustomDirsAllowed
-        && workspaceEdited
-        && workspacePathChanged(engineWorkspacePath, nextWorkspacePath)
-      if (shouldUpdateWorkspace) {
-        payload = await updateProjectsRoot(nextWorkspacePath, targetApiUrl)
-      }
-
-      const resolvedWorkspacePath = runtimeWorkspacePath(payload)
-      const workspaceChanged = switchedEngine || workspacePathChanged(previousWorkspacePath, resolvedWorkspacePath)
-      if (workspaceChanged) {
-        resetWorkspaceScopedState()
-      }
-      store.setDeploymentMode(draft.deploymentMode)
-      store.setConnectionEndpoints(targetApiUrl, targetWsUrl)
-      store.setRuntimeConfig(payload)
-      store.setRuntimeConfigLoaded(true)
-      store.setRuntimeConfigError(null)
-      setWorkspaceEdited(false)
-      setDraft((current) => applyRuntimePayload(current, payload, {
-        apiUrl: targetApiUrl,
-        wsUrl: targetWsUrl,
-      }))
-
-      const probe = await probeEngineCompatibility(targetApiUrl)
-      store.setEngineBootstrap({
-        status: probe.status,
-        message: probe.status === 'compatible' ? null : probe.message,
-        version: probe.version,
-        uptimeSeconds: probe.uptimeSeconds,
-      })
-      // The project list only changes when the workspace root moves; skip the
-      // expensive per-project plan/contract refetch otherwise.
-      if (workspaceChanged) {
-        await useProjectStore.getState().loadProjects({ replaceMissing: true, refreshAll: true })
-      }
-
       closeSettings()
     } catch (error) {
+      store.setSettingsTab('connection')
       setFeedbackError(true)
       setFeedback(error instanceof Error ? error.message : String(error))
     } finally {
@@ -561,222 +642,222 @@ export function SettingsModal() {
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center">
       <div className="absolute inset-0 bg-[var(--color-overlay)]" />
-      <div className="relative w-[680px] max-w-[calc(100vw-32px)] max-h-[84vh] rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] shadow-2xl flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--color-border)]">
-          <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
+      <div role="dialog" aria-modal="true" aria-labelledby="settings-title" className="relative w-[740px] max-w-[calc(100vw-1rem)] h-[min(680px,88dvh)] sm:max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] shadow-2xl flex flex-col overflow-hidden">
+        <div className="flex shrink-0 items-center justify-between px-4 pt-4 pb-2 sm:px-6">
+          <h2 id="settings-title" className="text-lg font-semibold text-[var(--color-text-primary)]">
             {t('settings', curLang)}
           </h2>
           <button
             onClick={closeSettings}
+            aria-label={t('settingsClose', curLang)}
             disabled={busy}
             className="text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors text-lg leading-none"
           >
             ✕
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
-          <Section title={t('connection', curLang)}>
-            <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] overflow-hidden">
-              <DeploymentModeTabs mode={draft.deploymentMode} onChange={handleSwitchMode} lang={curLang} />
-              <div
-                role="tabpanel"
-                id={deploymentPanelId}
-                aria-labelledby={deploymentTabId(draft.deploymentMode)}
-                className="px-4 py-4"
-              >
-                <p className="text-[11px] text-[var(--color-text-muted)] leading-relaxed">
-                  {t(localMode ? 'deploymentLocalHint' : sshMode ? 'deploymentSshHint' : teamMode ? 'deploymentTeamServerHint' : 'deploymentDirectHint', curLang)}
-                </p>
+        <SettingsTabs lang={curLang} showAccount={showAccount} />
+        <SettingsPanel id="connection">
+          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] overflow-hidden">
+            <DeploymentModeTabs mode={draft.deploymentMode} onChange={handleSwitchMode} lang={curLang} />
+            <div
+              role="tabpanel"
+              id={deploymentPanelId}
+              aria-labelledby={deploymentTabId(draft.deploymentMode)}
+              className="px-4 py-4"
+            >
+              <p className="text-[11px] text-[var(--color-text-muted)] leading-relaxed">
+                {t(localMode ? 'deploymentLocalHint' : sshMode ? 'deploymentSshHint' : teamMode ? 'deploymentTeamServerHint' : 'deploymentDirectHint', curLang)}
+              </p>
 
-                {localMode && (
-                  <div className="mt-4">
-                    <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-3 space-y-1">
-                      <p className="text-sm text-[var(--color-text-primary)]">
-                        Phase: <span className="font-medium">{store.localEnginePhase}</span>
+              {localMode && (
+                <div className="mt-4">
+                  <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-3 space-y-1">
+                    <p className="text-sm text-[var(--color-text-primary)]">
+                      Phase: <span className="font-medium">{store.localEnginePhase}</span>
+                    </p>
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      {store.engineVersion ? `Version ${store.engineVersion}` : 'Version unknown'}
+                    </p>
+                    {store.localEngineExecutablePath && (
+                      <p className="text-[11px] text-[var(--color-text-muted)] break-all">
+                        Executable: {store.localEngineExecutablePath}
                       </p>
-                      <p className="text-xs text-[var(--color-text-muted)]">
-                        {store.engineVersion ? `Version ${store.engineVersion}` : 'Version unknown'}
+                    )}
+                    {showEngineWarning && (
+                      <p className="text-[11px] text-[var(--color-notice-text)] leading-relaxed">
+                        {store.engineMessage || 'Local engine needs provider setup or an engine update.'}
                       </p>
-                      {store.localEngineExecutablePath && (
-                        <p className="text-[11px] text-[var(--color-text-muted)] break-all">
-                          Executable: {store.localEngineExecutablePath}
-                        </p>
-                      )}
-                      {showEngineWarning && (
-                        <p className="text-[11px] text-amber-300 leading-relaxed">
-                          {store.engineMessage || 'Local engine needs provider setup or an engine update.'}
-                        </p>
-                      )}
-                      {store.runtimeConfig?.config_path && (
-                        <p className="text-[11px] text-[var(--color-text-muted)] break-all">
-                          Runtime config path: {store.runtimeConfig.config_path}
-                        </p>
-                      )}
-                    </div>
-                    <EngineLifecycleControls busy={busy || runtimeLoading} onBusyChange={setBusy} />
+                    )}
+                    {store.runtimeConfig?.config_path && (
+                      <p className="text-[11px] text-[var(--color-text-muted)] break-all">
+                        Runtime config path: {store.runtimeConfig.config_path}
+                      </p>
+                    )}
                   </div>
-                )}
-
-                {sshMode && (
-                  <div className="mt-4">
-                    <Label text={t('sshHostLabel', curLang)} />
-                    <input
-                      value={draft.sshHost}
-                      list="mira-ssh-hosts"
-                      autoComplete="off"
-                      spellCheck={false}
-                      placeholder={t('sshHostPlaceholder', curLang)}
-                      onChange={(e) => setDraft((current) => ({ ...current, sshHost: e.target.value }))}
-                      className={inputClass}
-                    />
-                    <datalist id="mira-ssh-hosts">
-                      {sshHosts.map((host) => <option key={host} value={host} />)}
-                    </datalist>
-                    <p className="text-[11px] text-[var(--color-text-muted)] mt-1 leading-relaxed">
-                      {t('sshHostHint', curLang)}
-                    </p>
-                    <Label text={t('sshMiraCommandLabel', curLang)} className="mt-3" />
-                    <input
-                      ref={miraCommandRef}
-                      aria-label={t('sshMiraCommandLabel', curLang)}
-                      value={draft.sshMiraCommand}
-                      autoComplete="off"
-                      spellCheck={false}
-                      placeholder="mira"
-                      onChange={(e) => setDraft((current) => ({ ...current, sshMiraCommand: e.target.value }))}
-                      className={inputClass}
-                    />
-                    <p className="text-[11px] text-[var(--color-text-muted)] mt-1 leading-relaxed">
-                      {t('sshMiraCommandHint', curLang)}
-                    </p>
-                    <RemoteSshStatusLine
-                      lang={curLang}
-                      host={draft.sshHost.trim()}
-                      active={sameSshEngine(draft.sshHost.trim())}
-                    />
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <ActionButton disabled={busy || !draft.sshHost.trim()} onClick={() => void handleSshConnect()}>
-                        {sameSshEngine(draft.sshHost.trim()) && remoteSshStatus.phase === 'error'
-                          ? t('sshReconnect', curLang)
-                          : t('sshConnect', curLang)}
-                      </ActionButton>
-                      {sameSshEngine(draft.sshHost.trim()) && remoteSshStatus.phase !== 'idle' && (
-                        <ActionButton disabled={busy} onClick={() => void handleSshDisconnect()}>
-                          {t('sshDisconnect', curLang)}
-                        </ActionButton>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {teamMode && (
-                  <div className="mt-4">
-                    <Label text={t('teamServerUrlLabel', curLang)} />
-                    <input
-                      aria-label={t('teamServerUrlLabel', curLang)}
-                      value={draft.serverUrl}
-                      autoComplete="off"
-                      spellCheck={false}
-                      placeholder={t('teamServerUrlPlaceholder', curLang)}
-                      onChange={(e) => setDraft((current) => ({ ...current, serverUrl: e.target.value }))}
-                      className={inputClass}
-                    />
-                    <p className="text-[11px] text-[var(--color-text-muted)] mt-1 leading-relaxed">
-                      {t('teamServerUrlHint', curLang)}
-                    </p>
-                    <TeamServerStatusLine
-                      lang={curLang}
-                      origin={draftServerOrigin}
-                      active={draftServerOrigin !== null && sameTeamServer(draftServerOrigin)}
-                    />
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <ActionButton disabled={busy || !draft.serverUrl.trim()} onClick={() => void handleTeamServerSignIn()}>
-                        {t('teamServerSignIn', curLang)}
-                      </ActionButton>
-                      {draftServerOrigin && sameTeamServer(draftServerOrigin) && (
-                        <TeamServerSignOutButton disabled={busy} lang={curLang} origin={draftServerOrigin} onClick={() => void handleTeamServerSignOut()} />
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {directMode && (
-                  <div className="mt-4">
-                    <Label text={t('apiUrl', curLang)} />
-                    <input
-                      value={draft.apiUrl}
-                      onChange={(e) => setDraft((current) => ({ ...current, apiUrl: e.target.value }))}
-                      className={inputClass}
-                    />
-                    <Label text={t('wsUrl', curLang)} className="mt-3" />
-                    <input
-                      value={draft.wsUrl}
-                      onChange={(e) => setDraft((current) => ({ ...current, wsUrl: e.target.value }))}
-                      className={inputClass}
-                    />
-                    <InsecureRemoteWarning apiUrl={draft.apiUrl} wsUrl={draft.wsUrl} lang={curLang} />
-                    <Label text={t('engineToken', curLang)} className="mt-3" />
-                    <input
-                      type="password"
-                      autoComplete="off"
-                      spellCheck={false}
-                      value={draft.engineToken}
-                      placeholder={t('engineTokenPlaceholder', curLang)}
-                      onChange={(e) => setDraft((current) => ({ ...current, engineToken: e.target.value }))}
-                      className={inputClass}
-                    />
-                    <p className="text-[11px] text-[var(--color-text-muted)] mt-1 leading-relaxed">
-                      {t('engineTokenHint', curLang)}
-                    </p>
-                    <p className="text-[11px] text-[var(--color-text-muted)] mt-2 leading-relaxed">
-                      Remote deployment is not bundled. Install `mira` on your remote server separately, then enter its API and WebSocket endpoints here.
-                    </p>
-                    <div className="mt-3">
-                      <ActionButton
-                        disabled={busy || runtimeLoading || !draft.apiUrl.trim()}
-                        onClick={() => {
-                          store.setEngineToken(draft.apiUrl, draft.engineToken)
-                          void loadRuntimeConfig('remoteManual', draft.apiUrl, false)
-                        }}
-                      >
-                        {runtimeLoading ? 'Refreshing...' : 'Refresh from engine'}
-                      </ActionButton>
-                    </div>
-                  </div>
-                )}
-
-                {/* The projects root belongs to whichever engine this tab connects to. */}
-                <div className="mt-5 pt-4 border-t border-[var(--color-border)]">
-                  <Label text={t('workspacePath', curLang)} />
-                  <input
-                    value={draft.workspacePath}
-                    onChange={(e) => {
-                      setWorkspaceEdited(true)
-                      setDraft((current) => ({ ...current, workspacePath: e.target.value }))
-                    }}
-                    disabled={!customProjectDirsAllowed}
-                    className={cn(inputClass, !customProjectDirsAllowed && 'cursor-not-allowed opacity-70')}
-                  />
-                  <p className="text-[11px] text-[var(--color-text-muted)] mt-1">
-                    {customProjectDirsAllowed
-                      ? t('workspacePathHint', curLang)
-                      : t('managedProjectLocationHint', curLang)}
-                  </p>
+                  <EngineLifecycleControls busy={busy || runtimeLoading} onBusyChange={setBusy} />
                 </div>
+              )}
 
-                {feedback && (
-                  <p className={cn('mt-4 text-xs leading-relaxed whitespace-pre-wrap break-words', feedbackError ? 'text-red-300' : 'text-[var(--color-text-muted)]')}>
-                    {feedback}
+              {sshMode && (
+                <div className="mt-4">
+                  <Label text={t('sshHostLabel', curLang)} />
+                  <input
+                    value={draft.sshHost}
+                    list="mira-ssh-hosts"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={t('sshHostPlaceholder', curLang)}
+                    onChange={(e) => setDraft((current) => ({ ...current, sshHost: e.target.value }))}
+                    className={inputClass}
+                  />
+                  <datalist id="mira-ssh-hosts">
+                    {sshHosts.map((host) => <option key={host} value={host} />)}
+                  </datalist>
+                  <p className="text-[11px] text-[var(--color-text-muted)] mt-1 leading-relaxed">
+                    {t('sshHostHint', curLang)}
                   </p>
-                )}
+                  <Label text={t('sshMiraCommandLabel', curLang)} className="mt-3" />
+                  <input
+                    ref={miraCommandRef}
+                    aria-label={t('sshMiraCommandLabel', curLang)}
+                    value={draft.sshMiraCommand}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="mira"
+                    onChange={(e) => setDraft((current) => ({ ...current, sshMiraCommand: e.target.value }))}
+                    className={inputClass}
+                  />
+                  <p className="text-[11px] text-[var(--color-text-muted)] mt-1 leading-relaxed">
+                    {t('sshMiraCommandHint', curLang)}
+                  </p>
+                  <RemoteSshStatusLine
+                    lang={curLang}
+                    host={draft.sshHost.trim()}
+                    active={sameSshEngine(draft.sshHost.trim())}
+                  />
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <ActionButton disabled={busy || !draft.sshHost.trim()} onClick={() => void handleSshConnect()}>
+                      {sameSshEngine(draft.sshHost.trim()) && remoteSshStatus.phase === 'error'
+                        ? t('sshReconnect', curLang)
+                        : t('sshConnect', curLang)}
+                    </ActionButton>
+                    {sameSshEngine(draft.sshHost.trim()) && remoteSshStatus.phase !== 'idle' && (
+                      <ActionButton disabled={busy} onClick={() => void handleSshDisconnect()}>
+                        {t('sshDisconnect', curLang)}
+                      </ActionButton>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {teamMode && (
+                <div className="mt-4">
+                  <Label text={t('teamServerUrlLabel', curLang)} />
+                  <input
+                    aria-label={t('teamServerUrlLabel', curLang)}
+                    value={draft.serverUrl}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={t('teamServerUrlPlaceholder', curLang)}
+                    onChange={(e) => setDraft((current) => ({ ...current, serverUrl: e.target.value }))}
+                    className={inputClass}
+                  />
+                  <p className="text-[11px] text-[var(--color-text-muted)] mt-1 leading-relaxed">
+                    {t('teamServerUrlHint', curLang)}
+                  </p>
+                  <TeamServerStatusLine
+                    lang={curLang}
+                    origin={draftServerOrigin}
+                    active={draftServerOrigin !== null && sameTeamServer(draftServerOrigin)}
+                  />
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <ActionButton disabled={busy || !draft.serverUrl.trim()} onClick={() => void handleTeamServerSignIn()}>
+                      {t('teamServerSignIn', curLang)}
+                    </ActionButton>
+                    {draftServerOrigin && sameTeamServer(draftServerOrigin) && (
+                      <TeamServerSignOutButton disabled={busy} lang={curLang} origin={draftServerOrigin} onClick={() => void handleTeamServerSignOut()} />
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {directMode && (
+                <div className="mt-4">
+                  <Label text={t('apiUrl', curLang)} />
+                  <input
+                    value={draft.apiUrl}
+                    onChange={(e) => setDraft((current) => ({ ...current, apiUrl: e.target.value }))}
+                    className={inputClass}
+                  />
+                  <Label text={t('wsUrl', curLang)} className="mt-3" />
+                  <input
+                    value={draft.wsUrl}
+                    onChange={(e) => setDraft((current) => ({ ...current, wsUrl: e.target.value }))}
+                    className={inputClass}
+                  />
+                  <InsecureRemoteWarning apiUrl={draft.apiUrl} wsUrl={draft.wsUrl} lang={curLang} />
+                  <Label text={t('engineToken', curLang)} className="mt-3" />
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={draft.engineToken}
+                    placeholder={t('engineTokenPlaceholder', curLang)}
+                    onChange={(e) => setDraft((current) => ({ ...current, engineToken: e.target.value }))}
+                    className={inputClass}
+                  />
+                  <p className="text-[11px] text-[var(--color-text-muted)] mt-1 leading-relaxed">
+                    {t('engineTokenHint', curLang)}
+                  </p>
+                  <p className="text-[11px] text-[var(--color-text-muted)] mt-2 leading-relaxed">
+                    Remote deployment is not bundled. Install `mira` on your remote server separately, then enter its API and WebSocket endpoints here.
+                  </p>
+                  <div className="mt-3">
+                    <ActionButton
+                      disabled={busy || runtimeLoading || !draft.apiUrl.trim()}
+                      onClick={() => {
+                        store.setEngineToken(draft.apiUrl, draft.engineToken)
+                        void loadRuntimeConfig('remoteManual', draft.apiUrl, false)
+                      }}
+                    >
+                      {runtimeLoading ? 'Refreshing...' : 'Refresh from engine'}
+                    </ActionButton>
+                  </div>
+                </div>
+              )}
+
+              {/* The projects root belongs to whichever engine this tab connects to. */}
+              <div className="mt-5 pt-4 border-t border-[var(--color-border)]">
+                <Label text={t('workspacePath', curLang)} />
+                <input
+                  value={draft.workspacePath}
+                  onChange={(e) => {
+                    setWorkspaceEdited(true)
+                    setDraft((current) => ({ ...current, workspacePath: e.target.value }))
+                  }}
+                  disabled={!customProjectDirsAllowed}
+                  className={cn(inputClass, !customProjectDirsAllowed && 'cursor-not-allowed opacity-70')}
+                />
+                <p className="text-[11px] text-[var(--color-text-muted)] mt-1">
+                  {customProjectDirsAllowed
+                    ? t('workspacePathHint', curLang)
+                    : t('managedProjectLocationHint', curLang)}
+                </p>
               </div>
+
+              {feedback && (
+                <p className={cn('mt-4 text-xs leading-relaxed whitespace-pre-wrap break-words', feedbackError ? 'text-[var(--color-error-text)]' : 'text-[var(--color-text-muted)]')}>
+                  {feedback}
+                </p>
+              )}
             </div>
-          </Section>
+          </div>
 
           <Section title={t('manageProviders', curLang)}>
             <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-3 py-3">
               <div className="flex items-center justify-between gap-4">
-                <p className="text-[11px] text-[var(--color-text-muted)] leading-relaxed flex-1">
+                <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed flex-1">
                   {t('settingsProvidersHint', curLang)}
                 </p>
                 <ActionButton
@@ -790,13 +871,15 @@ export function SettingsModal() {
               </div>
             </div>
           </Section>
-
-          <Section title={t('general', curLang)}>
+        </SettingsPanel>
+        <SettingsPanel id="general">
+          <div>
             <Label text={t('theme', curLang)} />
             <div className="flex gap-2">
               {(['dark', 'light'] as const).map((th) => (
                 <button
                   key={th}
+                  aria-pressed={draft.theme === th}
                   onClick={() => setDraft((current) => ({ ...current, theme: th as Theme }))}
                   className={cn(
                     'flex-1 py-2 text-sm rounded-lg border transition-colors',
@@ -819,6 +902,7 @@ export function SettingsModal() {
               ]).map((opt) => (
                 <button
                   key={opt.value}
+                  aria-pressed={draft.language === opt.value}
                   onClick={() => setDraft((current) => ({ ...current, language: opt.value }))}
                   className={cn(
                     'flex-1 py-2 text-sm rounded-lg border transition-colors',
@@ -870,6 +954,7 @@ export function SettingsModal() {
               ]).map((option) => (
                 <button
                   key={option.value}
+                  aria-pressed={draft.sendShortcut === option.value}
                   type="button"
                   onClick={() => setDraft((current) => ({ ...current, sendShortcut: option.value }))}
                   className={cn(
@@ -883,28 +968,49 @@ export function SettingsModal() {
                 </button>
               ))}
             </div>
-          </Section>
+          </div>
+        </SettingsPanel>
+        <SettingsPanel id="vault">
+          <EnginePrivacySettings page="vault" lang={curLang} />
+        </SettingsPanel>
+        <SettingsPanel id="privacy">
+          <EnginePrivacySettings page="privacy" lang={curLang} />
+        </SettingsPanel>
+        <SettingsPanel id="mesh">
+          <LanMeshSection lang={curLang} />
+        </SettingsPanel>
+        {showAccount && (
+          <SettingsPanel id="account">
+            <Section title={t('accountTitle', curLang)}>
+              <AccountPanel lang={curLang} />
+            </Section>
+          </SettingsPanel>
+        )}
+        {window.electronAPI && (
+          <SettingsPanel id="updates">
 
-          <AppUpdatesSection
-            lang={curLang}
-            receivePrereleases={draft.receivePrereleases}
-            setReceivePrereleases={(receivePrereleases) => setDraft((current) => ({ ...current, receivePrereleases }))}
-          />
-
+            <AppUpdatesSection
+              lang={curLang}
+              receivePrereleases={draft.receivePrereleases}
+              setReceivePrereleases={(receivePrereleases) => setDraft((current) => ({ ...current, receivePrereleases }))}
+            />
+          </SettingsPanel>
+        )}
+        <SettingsPanel id="support">
           <Section title={t('diagnosticsTitle', curLang)}>
             <p className="text-xs text-[var(--color-text-muted)] mb-3">{t('diagnosticsHint', curLang)}</p>
             <ActionButton disabled={busy} onClick={handleExportDiagnostics}>
               {t('diagnosticsExport', curLang)}
             </ActionButton>
             {diagnosticsFeedback && (
-              <p className={cn('mt-2 text-xs leading-relaxed', diagnosticsFeedback.error ? 'text-red-300' : 'text-[var(--color-text-muted)]')}>
+              <p className={cn('mt-2 text-xs leading-relaxed', diagnosticsFeedback.error ? 'text-[var(--color-error-text)]' : 'text-[var(--color-text-muted)]')}>
                 {diagnosticsFeedback.message}
               </p>
             )}
           </Section>
 
           <FeedbackSection lang={curLang} onClose={closeSettings} />
-        </div>
+        </SettingsPanel>
 
         <div className="flex justify-end gap-3 px-6 py-4 border-t border-[var(--color-border)]">
           <button
@@ -916,10 +1022,10 @@ export function SettingsModal() {
           </button>
           <button
             onClick={() => void handleSave()}
-            disabled={busy || runtimeLoading}
+            disabled={busy || (needsConnectionSave && runtimeLoading)}
             className={cn(
               'px-4 py-2 text-sm rounded-lg bg-[var(--color-accent)] text-white font-medium transition-colors',
-              busy || runtimeLoading ? 'opacity-60 cursor-not-allowed' : 'hover:bg-[var(--color-accent)]/80',
+              busy || (needsConnectionSave && runtimeLoading) ? 'opacity-60 cursor-not-allowed' : 'hover:bg-[var(--color-accent)]/80',
             )}
           >
             {busy ? 'Saving...' : t('save', curLang)}
@@ -936,8 +1042,8 @@ function InsecureRemoteWarning({ apiUrl, wsUrl, lang }: { apiUrl: string; wsUrl:
   if (!insecureUrl || !suggestion) return null
   const scheme = new URL(insecureUrl.trim()).protocol.replace(':', '')
   return (
-    <div role="alert" className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
-      <p className="text-xs font-medium text-amber-300">{t('insecureRemoteTitle', lang)}</p>
+    <div role="alert" className="mt-3 rounded-lg border border-[var(--color-notice-border)] bg-[var(--color-notice-bg)] px-3 py-2">
+      <p className="text-xs font-medium text-[var(--color-notice-text)]">{t('insecureRemoteTitle', lang)}</p>
       <p className="text-[11px] text-[var(--color-text-secondary)] mt-1 leading-relaxed break-words">
         {t('insecureRemoteWarning', lang, { scheme, ...suggestion })}
       </p>
@@ -983,27 +1089,11 @@ function DeploymentModeTabs(
     ...(hasTeamServerBridge() || mode === 'teamServer' ? [{ value: 'teamServer' as const, label: t('deploymentTeamServer', lang) }] : []),
     { value: 'remoteManual', label: t('deploymentDirect', lang), deprecated: true },
   ]
-  const tabRefs = useRef<Partial<Record<DeploymentMode, HTMLButtonElement | null>>>({})
-
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    const index = options.findIndex((option) => option.value === mode)
-    let next: number
-    if (event.key === 'ArrowRight') next = (index + 1) % options.length
-    else if (event.key === 'ArrowLeft') next = (index - 1 + options.length) % options.length
-    else if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = options.length - 1
-    else return
-    event.preventDefault()
-    const target = options[next].value
-    onChange(target)
-    tabRefs.current[target]?.focus()
-  }
-
   return (
     <div
       role="tablist"
       aria-label={t('deploymentModeTitle', lang)}
-      onKeyDown={handleKeyDown}
+      onKeyDown={navigateTabs}
       className="flex border-b border-[var(--color-border)] bg-[var(--color-bg-secondary)]"
     >
       {options.map((option) => {
@@ -1011,7 +1101,6 @@ function DeploymentModeTabs(
         return (
           <button
             key={option.value}
-            ref={(el) => { tabRefs.current[option.value] = el }}
             id={deploymentTabId(option.value)}
             type="button"
             role="tab"
@@ -1045,7 +1134,7 @@ function RemoteSshStatusLine({ lang, host, active }: { lang: Language; host: str
   // connected host has no status to show.
   if (!active || status.phase === 'idle') return null
   const tone = status.phase === 'error'
-    ? 'text-red-300'
+    ? 'text-[var(--color-error-text)]'
     : status.phase === 'connected' ? 'text-[var(--color-text-secondary)]' : 'text-[var(--color-notice-text)]'
   return (
     <>
@@ -1170,6 +1259,24 @@ function AppUpdatesSection(
 
   const isDesktop = typeof window !== 'undefined' && !!window.electronAPI
   const setAvailableUpdate = useUiStore((s) => s.setAvailableUpdate)
+  const [autoCheck, setAutoCheck] = useState<boolean | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void window.electronAPI?.getAutoUpdateCheck?.()
+      .then((value) => { if (!cancelled) setAutoCheck(value) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+
+  const toggleAutoCheck = () => {
+    if (autoCheck === null) return
+    const next = !autoCheck
+    setAutoCheck(next)
+    void window.electronAPI?.setAutoUpdateCheck?.(next)
+      .then((ok) => { if (!ok) setAutoCheck(!next) })
+      .catch(() => setAutoCheck(!next))
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -1231,7 +1338,7 @@ function AppUpdatesSection(
           <p className="text-[11px] text-[var(--color-text-muted)]">{t('updateUpToDate', lang)}</p>
         )}
         {status.kind === 'error' && (
-          <p className="text-[11px] text-[var(--color-error)]">
+          <p className="text-[11px] text-[var(--color-error-text)]">
             {t('updateCheckFailed', lang)}: {status.message}
           </p>
         )}
@@ -1241,6 +1348,20 @@ function AppUpdatesSection(
           {checking ? t('updateChecking', lang) : t('updateCheckNow', lang)}
         </ActionButton>
       </div>
+
+      {autoCheck !== null && (
+        <>
+          <ToggleRow
+            className="mt-4"
+            label={t('updateAutoCheck', lang)}
+            checked={autoCheck}
+            onToggle={toggleAutoCheck}
+          />
+          <p className="text-[11px] text-[var(--color-text-muted)] mt-1">
+            {t('updateAutoCheckHint', lang)}
+          </p>
+        </>
+      )}
 
       <ToggleRow
         className="mt-4"
@@ -1258,7 +1379,9 @@ function AppUpdatesSection(
 function FeedbackSection({ lang, onClose }: { lang: Language; onClose: () => void }) {
   const openDialog = useFeedbackStore((s) => s.openDialog)
   const pendingCount = useFeedbackStore((s) => s.pendingCount)
-  const [expanded, setExpanded] = useState(false)
+  const flushPending = useFeedbackStore((s) => s.flushPending)
+  const discardPending = useFeedbackStore((s) => s.discardPending)
+  const [resending, setResending] = useState(false)
 
   const handleOpenForm = () => {
     onClose()
@@ -1266,44 +1389,45 @@ function FeedbackSection({ lang, onClose }: { lang: Language; onClose: () => voi
   }
 
   return (
-    <div className="border-t border-[var(--color-border)] pt-4 mt-2">
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        aria-expanded={expanded}
-        className="w-full flex items-center justify-between gap-2 group"
-      >
-        <span className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)] group-hover:text-[var(--color-text-secondary)] transition-colors flex items-center gap-2">
-          <span className="inline-block w-3 text-center">{expanded ? '▾' : '▸'}</span>
-          {t('feedbackHelpSection', lang)}
-          {pendingCount > 0 && (
-            <span className="ml-1 px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] normal-case tracking-normal">
-              {pendingCount}
-            </span>
-          )}
-        </span>
-      </button>
-      {expanded && (
-        <div className="mt-3 space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <p className="text-[11px] text-[var(--color-text-muted)] leading-relaxed flex-1">
-              {t('feedbackHelpHint', lang)}
-            </p>
-            <button
-              type="button"
-              onClick={handleOpenForm}
-              className="px-3 py-1.5 text-xs rounded-lg border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] transition-colors shrink-0"
-            >
-              {t('feedbackOpenForm', lang)}
-            </button>
-          </div>
-          {pendingCount > 0 && (
-            <p className="text-[11px] text-amber-300">
-              {t('feedbackPendingNotice', lang, { count: pendingCount })}
-            </p>
-          )}
+    <Section title={t('feedbackHelpSection', lang)}>
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed flex-1">
+          {t('feedbackHelpHint', lang)}
+        </p>
+        <button
+          type="button"
+          onClick={handleOpenForm}
+          className="px-3 py-1.5 text-xs rounded-lg border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] transition-colors shrink-0"
+        >
+          {t('feedbackOpenForm', lang)}
+        </button>
+      </div>
+      {pendingCount > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <p className="text-xs text-[var(--color-notice-text)] flex-1">
+            {t('feedbackPendingNotice', lang, { count: pendingCount })}
+          </p>
+          <button
+            type="button"
+            disabled={resending}
+            onClick={() => {
+              setResending(true)
+              void flushPending().finally(() => setResending(false))
+            }}
+            className="px-2 py-1 text-[11px] rounded-md border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
+          >
+            {t('feedbackResend', lang)}
+          </button>
+          <button
+            type="button"
+            disabled={resending}
+            onClick={discardPending}
+            className="px-2 py-1 text-[11px] rounded-md border border-[var(--color-border)] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
+          >
+            {t('feedbackDiscard', lang)}
+          </button>
         </div>
       )}
-    </div>
+    </Section>
   )
 }

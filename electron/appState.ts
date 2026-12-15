@@ -1,7 +1,8 @@
 import { app } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import { isRememberablePath } from './remoteSsh'
+import { isRememberablePath } from './rememberablePath'
 
 // Single main-process state file under userData. Holds small, app-level bits
 // that the main process needs before (or independently of) the renderer's
@@ -20,6 +21,8 @@ export interface AppState {
   // Remote-SSH: the remote mira path that last worked, per SSH host. A path,
   // not a credential.
   sshMiraPaths: Record<string, string>
+  // Whether Mira asks GitHub for a newer release on its own (at start-up).
+  autoCheckUpdates: boolean
 }
 
 const MAX_SSH_MIRA_PATHS = 100
@@ -29,7 +32,7 @@ const STATE_FILENAME = 'app-state.json'
 const LEGACY_STATE_FILENAME = 'update-state.json'
 
 function emptyState(): AppState {
-  return { skippedVersions: [], lastDeploymentMode: null, sshMiraPaths: {} }
+  return { skippedVersions: [], lastDeploymentMode: null, sshMiraPaths: {}, autoCheckUpdates: true }
 }
 
 function stateFile(): string {
@@ -53,7 +56,8 @@ function sanitize(parsed: unknown): AppState {
       if (host && host.length <= 255 && isRememberablePath(value)) sshMiraPaths[host] = value
     }
   }
-  return { skippedVersions, lastDeploymentMode, sshMiraPaths }
+  const autoCheckUpdates = obj.autoCheckUpdates !== false
+  return { skippedVersions, lastDeploymentMode, sshMiraPaths, autoCheckUpdates }
 }
 
 async function readFromFile(file: string): Promise<AppState | null> {
@@ -65,16 +69,23 @@ async function readFromFile(file: string): Promise<AppState | null> {
   }
 }
 
+let stateQueue: Promise<void> = Promise.resolve()
+
 async function writeAppState(state: AppState): Promise<void> {
+  const dir = app.getPath('userData')
+  const file = stateFile()
+  const tmp = join(dir, `.${STATE_FILENAME}.${randomUUID()}.tmp`)
   try {
-    await fs.mkdir(app.getPath('userData'), { recursive: true })
-    await fs.writeFile(stateFile(), JSON.stringify(state, null, 2), 'utf8')
+    await fs.mkdir(dir, { recursive: true })
+    await fs.writeFile(tmp, JSON.stringify(state, null, 2), 'utf8')
+    await fs.rename(tmp, file)
   } catch {
+    await fs.unlink(tmp).catch(() => {})
     /* best-effort — persisted app state is non-critical */
   }
 }
 
-export async function readAppState(): Promise<AppState> {
+async function readAppStateUnlocked(): Promise<AppState> {
   const current = await readFromFile(stateFile())
   if (current) return current
 
@@ -90,14 +101,40 @@ export async function readAppState(): Promise<AppState> {
   return emptyState()
 }
 
+function enqueueMutation(mutator: (state: AppState) => void): Promise<void> {
+  const task = stateQueue.then(async () => {
+    const state = await readAppStateUnlocked()
+    mutator(state)
+    await writeAppState(state)
+  })
+  stateQueue = task.catch(() => {})
+  return task
+}
+
+export async function readAppState(): Promise<AppState> {
+  await stateQueue
+  return readAppStateUnlocked()
+}
+
 export async function getSkippedVersions(): Promise<string[]> {
   return (await readAppState()).skippedVersions
 }
 
 export async function setSkippedVersions(versions: string[]): Promise<void> {
-  const state = await readAppState()
-  state.skippedVersions = versions.filter((v) => typeof v === 'string')
-  await writeAppState(state)
+  const filtered = versions.filter((v) => typeof v === 'string')
+  await enqueueMutation((state) => {
+    state.skippedVersions = filtered
+  })
+}
+
+export async function getAutoCheckUpdates(): Promise<boolean> {
+  return (await readAppState()).autoCheckUpdates
+}
+
+export async function setAutoCheckUpdates(value: boolean): Promise<void> {
+  await enqueueMutation((state) => {
+    state.autoCheckUpdates = value
+  })
 }
 
 export async function getLastDeploymentMode(): Promise<DeploymentModeHint | null> {
@@ -105,9 +142,9 @@ export async function getLastDeploymentMode(): Promise<DeploymentModeHint | null
 }
 
 export async function setLastDeploymentMode(mode: DeploymentModeHint): Promise<void> {
-  const state = await readAppState()
-  state.lastDeploymentMode = mode
-  await writeAppState(state)
+  await enqueueMutation((state) => {
+    state.lastDeploymentMode = mode
+  })
 }
 
 export async function getSshMiraPath(host: string): Promise<string | null> {
@@ -116,11 +153,11 @@ export async function getSshMiraPath(host: string): Promise<string | null> {
 
 export async function setSshMiraPath(host: string, path: string): Promise<void> {
   if (!host || host.length > 255 || !isRememberablePath(path)) return
-  const state = await readAppState()
-  // Most recent last; the oldest hosts are forgotten past the cap.
-  delete state.sshMiraPaths[host]
-  state.sshMiraPaths[host] = path
-  const hosts = Object.keys(state.sshMiraPaths)
-  for (const stale of hosts.slice(0, Math.max(0, hosts.length - MAX_SSH_MIRA_PATHS))) delete state.sshMiraPaths[stale]
-  await writeAppState(state)
+  await enqueueMutation((state) => {
+    // Most recent last; the oldest hosts are forgotten past the cap.
+    delete state.sshMiraPaths[host]
+    state.sshMiraPaths[host] = path
+    const hosts = Object.keys(state.sshMiraPaths)
+    for (const stale of hosts.slice(0, Math.max(0, hosts.length - MAX_SSH_MIRA_PATHS))) delete state.sshMiraPaths[stale]
+  })
 }

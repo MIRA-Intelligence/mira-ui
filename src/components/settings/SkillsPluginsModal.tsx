@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 
 import { GLOBAL_SKILLS_SESSION_ID, useSkillPluginsStore } from '@/stores/skillPluginsStore'
 import { useUiStore } from '@/stores/uiStore'
@@ -9,7 +10,9 @@ import type { SkillPlugin, SkillPluginGroup, SkillPluginScope, SkillPluginToggle
 import { t } from '@/i18n'
 
 export function SkillsPluginsModal() {
-  const { skillsPluginsOpen, closeSkillsPlugins } = useUiStore()
+  const { skillsPluginsOpen, closeSkillsPlugins } = useUiStore(
+    useShallow((s) => ({ skillsPluginsOpen: s.skillsPluginsOpen, closeSkillsPlugins: s.closeSkillsPlugins })),
+  )
   const lang = useSettingsStore((s) => s.language)
   const {
     plugins,
@@ -24,7 +27,22 @@ export function SkillsPluginsModal() {
     installFromZip,
     toggle,
     uninstall,
-  } = useSkillPluginsStore()
+  } = useSkillPluginsStore(
+    useShallow((s) => ({
+      plugins: s.plugins,
+      scope: s.scope,
+      loading: s.loading,
+      error: s.error,
+      installPath: s.installPath,
+      setInstallPath: s.setInstallPath,
+      clearError: s.clearError,
+      load: s.load,
+      installFromDirectory: s.installFromDirectory,
+      installFromZip: s.installFromZip,
+      toggle: s.toggle,
+      uninstall: s.uninstall,
+    })),
+  )
   const [zipInputKey, setZipInputKey] = useState(0)
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
 

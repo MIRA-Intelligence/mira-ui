@@ -28,7 +28,7 @@ export function ProviderIcon({ provider, displayName, size = 24, className }: Pr
         alt=""
         width={size}
         height={size}
-        className={cn('rounded object-contain', className)}
+        className={cn('rounded object-contain', entry.iconClassName, className)}
         style={{ width: size, height: size }}
         onError={() => setErrored(true)}
       />

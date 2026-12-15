@@ -8,6 +8,7 @@ import {
   type RemoteChat,
 } from '@/services/api'
 import { useUiStore } from '@/stores/uiStore'
+import { isValidAgentProfile, type AgentProfile } from '@/types'
 
 /**
  * A lightweight Quick Chat conversation (basic loop). Unlike a research
@@ -21,6 +22,8 @@ export interface ChatThread {
   title: string
   createdAt: number
   updatedAt: number
+  /** Optional profile for Quick Chat (e.g. `'team'` enables 3-role IM group chat). */
+  agentProfile?: AgentProfile
 }
 
 const STORAGE_PREFIX = 'mira.chats:'
@@ -36,10 +39,13 @@ function readChats(workspaceKey: string): ChatThread[] {
     if (!raw) return []
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed.filter(
+    const chats: ChatThread[] = parsed.filter(
       (c): c is ChatThread =>
         !!c && typeof c.id === 'string' && typeof c.title === 'string',
     )
+    return chats.map((chat) => chat.agentProfile !== undefined && !isValidAgentProfile(chat.agentProfile)
+      ? { ...chat, agentProfile: 'research' }
+      : chat)
   } catch {
     return []
   }
@@ -69,8 +75,9 @@ interface ChatState {
 
   loadForWorkspace: (workspaceKey: string) => void
   replaceFromRemote: (chats: RemoteChat[]) => void
-  createChat: () => string
+  createChat: (options?: { agentProfile?: AgentProfile }) => string
   selectChat: (id: string) => void
+  setChatProfile: (id: string, profile: AgentProfile | undefined) => void
   renameChat: (id: string, title: string) => void
   touchChat: (id: string, fallbackTitle?: string) => void
   deleteChat: (id: string) => void
@@ -91,12 +98,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   replaceFromRemote: (remoteChats) => {
     set((state) => {
+      const existingProfiles = new Map(
+        state.chats
+          .filter((c) => c.agentProfile)
+          .map((c) => [c.id, c.agentProfile]),
+      )
       const chats = remoteChats
         .map((chat): ChatThread => ({
           id: chat.id,
           title: chat.title,
           createdAt: Date.parse(chat.created_at) || Date.now(),
           updatedAt: Date.parse(chat.updated_at) || Date.now(),
+          ...(existingProfiles.get(chat.id) ? { agentProfile: existingProfiles.get(chat.id) } : {}),
         }))
         .sort((a, b) => b.updatedAt - a.updatedAt)
       writeChats(state.workspaceKey, chats)
@@ -107,10 +120,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
     })
   },
 
-  createChat: () => {
+  createChat: (options) => {
     const id = newChatSessionId()
     const now = Date.now()
-    const chat: ChatThread = { id, title: '', createdAt: now, updatedAt: now }
+    const chat: ChatThread = {
+      id,
+      title: '',
+      createdAt: now,
+      updatedAt: now,
+      // Newly created chats start with the switcher's visible default. Only
+      // restored legacy threads need to infer a missing profile from history.
+      agentProfile: options?.agentProfile ?? 'research',
+    }
     set((s) => {
       const chats = [chat, ...s.chats]
       writeChats(s.workspaceKey, chats)
@@ -131,6 +152,25 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set({ activeChatId: id })
     useProjectStore.getState().setAppMode('normal')
     useUiStore.getState().focusQuickChatWorkbench()
+  },
+
+  setChatProfile: (id, profile) => {
+    set((s) => {
+      let changed = false
+      const chats = s.chats.map((c) => {
+        if (c.id !== id) return c
+        if (c.agentProfile === profile) return c
+        changed = true
+        if (!profile) {
+          const { agentProfile: _dropped, ...rest } = c
+          return rest
+        }
+        return { ...c, agentProfile: profile }
+      })
+      if (!changed) return s
+      writeChats(s.workspaceKey, chats)
+      return { chats }
+    })
   },
 
   renameChat: (id, title) => {

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import {
+  discardPendingQueue,
   flushPendingQueue,
   getActiveChannelId,
   pendingQueueLength,
@@ -47,7 +48,9 @@ interface FeedbackState {
   closeDialog: () => void
   resetForm: () => void
   submit: (input: SubmitInput) => Promise<FeedbackSubmitOutcome>
+  /** Resend feedback that failed earlier; only when the user asks. */
   flushPending: () => Promise<void>
+  discardPending: () => void
   setOverride: (channel: FeedbackChannelId, config: FeedbackChannelConfig | null) => void
 }
 
@@ -189,6 +192,11 @@ export const useFeedbackStore = create<FeedbackState>((set, get) => ({
     const override = state.channelOverrides[channelId] ?? null
     await flushPendingQueue(override)
     set({ pendingCount: pendingQueueLength() })
+  },
+
+  discardPending: () => {
+    discardPendingQueue()
+    set({ pendingCount: 0 })
   },
 
   setOverride: (channel, config) => {

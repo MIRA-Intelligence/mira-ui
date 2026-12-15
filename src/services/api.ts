@@ -1,12 +1,18 @@
 import { useSettingsStore } from '@/stores/settingsStore'
 import { createUuid } from '@/lib/uuid'
 import { withEngineAuth } from './engineAuth'
+import { isValidAgentProfile } from '@/types'
 import type {
   ActiveTurn,
   AgentProfile,
   ContractVersion,
   LogEntry,
   SkillPlugin,
+  SendLogPage,
+  VaultStatus,
+  SandboxAllowlist,
+  SandboxNetwork,
+  SendLogRecord,
   SkillLoadEvent,
   SkillPluginScope,
   SkillPluginTargetType,
@@ -47,9 +53,9 @@ export async function fetchPlanContract(sessionId?: string): Promise<TaskPlanCon
   }
 }
 
-export async function fetchStatus(): Promise<Record<string, unknown> | null> {
+export async function fetchStatus(apiUrl = getApiUrl(), signal?: AbortSignal): Promise<Record<string, unknown> | null> {
   try {
-    const resp = await fetch(`${getApiUrl()}/status`)
+    const resp = await fetch(`${apiUrl}/status`, { signal })
     if (!resp.ok) return null
     return await resp.json()
   } catch {
@@ -234,12 +240,20 @@ export class ProjectDirectoryExistsError extends Error {
   }
 }
 
+export class VaultConsentRequiredError extends Error {
+  constructor(public readonly projectDir: string, public readonly vault: string) {
+    super(`Project folder is in the vault: ${projectDir}`)
+    this.name = 'VaultConsentRequiredError'
+  }
+}
+
 export async function createRemoteProject(payload: {
   projectId?: string
   displayName?: string
   projectParentDir?: string
   projectDir?: string
   allowExistingDir?: boolean
+  vaultConsent?: boolean
   runMode?: 'manual' | 'auto'
   agentProfile?: AgentProfile
   contractVersion?: ContractVersion
@@ -251,6 +265,7 @@ export async function createRemoteProject(payload: {
   if (payload.projectParentDir) body.project_parent_dir = payload.projectParentDir
   if (payload.projectDir) body.project_dir = payload.projectDir
   if (payload.allowExistingDir === true) body.allow_existing_dir = true
+  if (payload.vaultConsent === true) body.vault_consent = true
   if (payload.runMode) body.run_mode = payload.runMode
   if (payload.agentProfile) body.agent_profile = payload.agentProfile
   if (payload.contractVersion) body.contract_version = payload.contractVersion
@@ -263,10 +278,13 @@ export async function createRemoteProject(payload: {
   })
   if (!resp.ok) {
     const message = await resp.text()
-    let details: { code?: string; project_dir?: string } | null = null
+    let details: { code?: string; project_dir?: string; vault?: string } | null = null
     try { details = JSON.parse(message) } catch { /* Older engines may return plain text. */ }
     if (resp.status === 409 && details?.code === 'project_directory_exists' && typeof details.project_dir === 'string') {
       throw new ProjectDirectoryExistsError(details.project_dir)
+    }
+    if (resp.status === 409 && details?.code === 'vault_consent_required' && typeof details.project_dir === 'string') {
+      throw new VaultConsentRequiredError(details.project_dir, details.vault ?? '')
     }
     throw new Error(message)
   }
@@ -300,6 +318,18 @@ export async function updateProjectDisplayName(sessionId: string, displayName: s
   return sessionId
 }
 
+/** Make a project private for all its conversations; the engine refuses to undo it. */
+export async function markProjectPrivate(sessionId: string): Promise<void> {
+  const resp = await fetch(`${getApiUrl()}/projects/${encodeURIComponent(sessionId)}/meta`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sensitivity: 'sensitive' }),
+  })
+  if (!resp.ok) {
+    throw new Error(await resp.text())
+  }
+}
+
 export async function updateProjectRuntimePreferences(
   sessionId: string,
   payload: {
@@ -325,21 +355,24 @@ export async function updateProjectRuntimePreferences(
   const data = await resp.json()
   return {
     runMode: (data?.run_mode === 'manual' || data?.run_mode === 'auto') ? data.run_mode : undefined,
-    agentProfile: (data?.agent_profile === 'engineer' || data?.agent_profile === 'research' || data?.agent_profile === 'team')
-      ? data.agent_profile
-      : undefined,
+    agentProfile: isValidAgentProfile(data?.agent_profile) ? data.agent_profile : undefined,
     contractVersion: (data?.contract_version === 1 || data?.contract_version === 2)
       ? data.contract_version
       : undefined,
   }
 }
 
-export async function fetchSessionHistory(sessionId: string, workflowRunId?: string): Promise<LogEntry[]> {
+export async function fetchSessionHistory(
+  sessionId: string,
+  workflowRunId?: string,
+  onChatProfile?: (profile: AgentProfile) => void,
+): Promise<LogEntry[]> {
   try {
     const query = workflowRunId ? `?workflow_run_id=${encodeURIComponent(workflowRunId)}` : ''
     const resp = await fetch(`${getApiUrl()}/sessions/${encodeURIComponent(sessionId)}/history${query}`)
     if (!resp.ok) return []
     const data = await resp.json()
+    if (!workflowRunId && isValidAgentProfile(data?.agent_profile)) onChatProfile?.(data.agent_profile)
     return Array.isArray(data?.entries) ? (data.entries as LogEntry[]) : []
   } catch {
     return []
@@ -375,6 +408,117 @@ export async function fetchSkillHistory(sessionId: string, cursor?: number): Pro
   const response = await fetch(`${getApiUrl()}/sessions/${encodeURIComponent(sessionId)}/skills${query}`)
   if (!response.ok) throw new Error(response.status === 404 ? 'unsupported' : 'unavailable')
   return response.json()
+}
+
+export async function fetchSendLog(sessionId: string, offset = 0): Promise<SendLogPage> {
+  const response = await fetch(`${getApiUrl()}/sessions/${encodeURIComponent(sessionId)}/send-log?offset=${offset}`)
+  if (!response.ok) throw new Error(response.status === 404 ? 'unsupported' : 'unavailable')
+  return response.json()
+}
+
+export interface EngineSettingsTarget {
+  apiUrl: string
+  signal?: AbortSignal
+}
+
+export interface VaultProtection {
+  complete: boolean
+  reason: string | null
+}
+
+/** Whether private sessions' commands run in a sandbox without network on the engine host. */
+export async function fetchVaultProtection({ apiUrl, signal }: EngineSettingsTarget): Promise<VaultProtection | null> {
+  const status = await fetchStatus(apiUrl, signal)
+  const value = status?.vault_protection
+  return value && typeof value === 'object' ? value as VaultProtection : null
+}
+
+export async function fetchVault({ apiUrl, signal }: EngineSettingsTarget): Promise<VaultStatus> {
+  const response = await fetch(`${apiUrl}/vault`, { signal })
+  if (!response.ok) throw new Error(response.status === 404 ? 'unsupported' : 'unavailable')
+  return response.json()
+}
+
+export async function saveVaultPaths({ apiUrl, signal }: EngineSettingsTarget, paths: string[]): Promise<VaultStatus> {
+  const response = await fetch(`${apiUrl}/vault`, {
+    signal,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paths }),
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : 'unavailable')
+  return body as VaultStatus
+}
+
+export async function fetchSandboxAllowlist({ apiUrl, signal }: EngineSettingsTarget): Promise<SandboxAllowlist> {
+  const response = await fetch(`${apiUrl}/sandbox/allowlist`, { signal })
+  if (!response.ok) throw new Error(response.status === 404 ? 'unsupported' : 'unavailable')
+  return response.json()
+}
+
+export async function saveSandboxAllowlist(
+  { apiUrl, signal }: EngineSettingsTarget,
+  update: { hosts?: string[]; network?: SandboxNetwork; enabled?: boolean; askOutside?: boolean },
+): Promise<SandboxAllowlist> {
+  const response = await fetch(`${apiUrl}/sandbox/allowlist`, {
+    signal,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(update),
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : 'unavailable')
+  return body as SandboxAllowlist
+}
+
+export interface PrivateMemory {
+  content: string
+  facts: string[]
+}
+
+export async function fetchPrivateMemory({ apiUrl, signal }: EngineSettingsTarget): Promise<PrivateMemory> {
+  const response = await fetch(`${apiUrl}/private-memory`, { signal })
+  if (!response.ok) throw new Error(response.status === 404 ? 'unsupported' : 'unavailable')
+  return response.json()
+}
+
+export async function promotePrivateFact({ apiUrl, signal }: EngineSettingsTarget, text: string): Promise<PrivateMemory> {
+  const response = await fetch(`${apiUrl}/private-memory/promote`, {
+    signal,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : 'unavailable')
+  return body as PrivateMemory
+}
+
+export async function fetchSendLogRecord(sessionId: string, recordId: string): Promise<SendLogRecord> {
+  const response = await fetch(
+    `${getApiUrl()}/sessions/${encodeURIComponent(sessionId)}/send-log/${encodeURIComponent(recordId)}`,
+  )
+  if (!response.ok) throw new Error('unavailable')
+  return response.json()
+}
+
+/** Download the send log as a file; ``filters`` may name a session, a project or a day range. */
+export async function exportSendLog(
+  format: 'jsonl' | 'csv',
+  filters: { session?: string; project?: string; from?: string; to?: string } = {},
+): Promise<void> {
+  const query = new URLSearchParams({ format })
+  for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value)
+  const response = await fetch(`${getApiUrl()}/send-log/export?${query}`)
+  if (!response.ok) throw new Error('unavailable')
+  const blob = await response.blob()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `mira-send-log-${filters.session || filters.project || 'all'}.${format}`
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export interface DeleteProjectResult {
@@ -535,21 +679,29 @@ function normalizeProjectFileRows(raw: unknown): ProjectFileInfo[] {
   return rows
 }
 
+async function readResponseErrorBody(resp: Response): Promise<string | undefined> {
+  try {
+    const raw = (await resp.text()).trim()
+    if (!raw) return undefined
+    try {
+      const data = JSON.parse(raw) as { error?: unknown } | null
+      if (data && typeof data === 'object' && typeof data.error === 'string') {
+        return data.error
+      }
+      return raw
+    } catch {
+      return raw
+    }
+  } catch {
+    return undefined
+  }
+}
+
 export async function fetchProjectFilesResult(sessionId: string): Promise<FetchProjectFilesResult> {
   try {
     const resp = await fetch(`${getApiUrl()}/projects/${encodeURIComponent(sessionId)}/files`)
     if (!resp.ok) {
-      let error: string | undefined
-      try {
-        const data = await resp.json()
-        error = typeof data?.error === 'string' ? data.error : undefined
-      } catch {
-        try {
-          error = (await resp.text()).trim() || undefined
-        } catch {
-          error = undefined
-        }
-      }
+      const error = await readResponseErrorBody(resp)
       return { ok: false, status: resp.status, error }
     }
     const data = await resp.json()
@@ -599,13 +751,7 @@ async function postUploadForm(url: string, files: File[], failure: string): Prom
   }
   const resp = await fetch(url, { method: 'POST', body: formData })
   if (!resp.ok) {
-    let msg = ''
-    try {
-      const data = await resp.json()
-      msg = typeof data?.error === 'string' ? data.error : JSON.stringify(data)
-    } catch {
-      msg = await resp.text()
-    }
+    const msg = await readResponseErrorBody(resp)
     throw new Error(msg || failure)
   }
   return resp.json()
@@ -648,13 +794,7 @@ export async function validateDataPath(path: string, purpose?: 'experiment_input
     body: JSON.stringify({ path, ...(purpose ? { purpose } : {}) }),
   })
   if (!resp.ok) {
-    let msg = ''
-    try {
-      const data = await resp.json()
-      msg = typeof data?.error === 'string' ? data.error : JSON.stringify(data)
-    } catch {
-      msg = await resp.text()
-    }
+    const msg = await readResponseErrorBody(resp)
     return { ok: false, error: msg || 'validation request failed' }
   }
   const data = await resp.json()

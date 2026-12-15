@@ -1,12 +1,16 @@
-import { useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 
 import { useProjectStore } from '@/stores/projectStore'
 import { useShallow } from 'zustand/react/shallow'
 import { useAgentStore } from '@/stores/agentStore'
+import { useChatStore } from '@/stores/chatStore'
+import { useProfilesStore } from '@/stores/profilesStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUiStore } from '@/stores/uiStore'
+import { CustomProfileModal } from '@/components/profiles/CustomProfileModal'
+import { useConnectedEngine } from '@/hooks/useConnectedEngine'
 import { cn } from '@/lib/utils'
-import type { AgentProfile, PipelineStage } from '@/types'
+import { isCustomAgentProfile, type AgentProfile, type BuiltinAgentProfile, type PipelineStage } from '@/types'
 import { t } from '@/i18n'
 import type { I18nKey } from '@/i18n'
 
@@ -27,12 +31,31 @@ const STAGES: { key: PipelineStage; icon: string; labelKey: I18nKey }[] = [
   { key: 'result', icon: '📝', labelKey: 'result' },
 ]
 
-const PROFILE_OPTIONS: Array<{ key: AgentProfile; labelKey: 'engineerMode' | 'researchMode' | 'teamMode' }> = [
+const BUILTIN_PROFILE_OPTIONS: Array<{ key: BuiltinAgentProfile; labelKey: 'engineerMode' | 'researchMode' | 'teamMode' }> = [
   { key: 'engineer', labelKey: 'engineerMode' },
   { key: 'research', labelKey: 'researchMode' },
   { key: 'team', labelKey: 'teamMode' },
 ]
 
+function resetUnavailableProfiles(missing: (profile?: AgentProfile) => boolean) {
+  const { chats, setChatProfile } = useChatStore.getState()
+  for (const chat of chats) {
+    if (missing(chat.agentProfile)) setChatProfile(chat.id, 'research')
+  }
+  const { agentProfile, tasks } = useProjectStore.getState()
+  if (missing(agentProfile) || tasks.some((task) => missing(task.agentProfile))) {
+    useProjectStore.setState({
+      agentProfile: missing(agentProfile) ? 'research' : agentProfile,
+      tasks: tasks.map((task) => missing(task.agentProfile) ? { ...task, agentProfile: 'research' } : task),
+    })
+  }
+}
+
+function projectStreaming(streams: Record<string, boolean>, projectId: string | null) {
+  return !!projectId && (streams[projectId] || Object.keys(streams).some(
+    (key) => key.startsWith(`${projectId}:run:`) && streams[key],
+  ))
+}
 
 function stageBadge(task: ReturnType<typeof useProjectStore.getState>['tasks'][0], stage: PipelineStage): string | null {
   if (stage === 'modules') return null
@@ -48,8 +71,8 @@ function stageBadge(task: ReturnType<typeof useProjectStore.getState>['tasks'][0
   }
   if (stage === 'experiment') {
     const c = task.experiments.filter((e) => e.status === 'completed' || e.status === 'skipped').length
-    const t = task.experiments.length
-    return t > 0 ? `${c}/${t}` : null
+    const total = task.experiments.length
+    return total > 0 ? `${c}/${total}` : null
   }
   if (stage === 'result') {
     const has = task.result?.summary || (task.result?.sections?.length ?? 0) > 0
@@ -67,59 +90,186 @@ export function PipelineProgress() {
     agentProfile,
     setActiveStage,
     setAgentProfile,
-  } = useProjectStore(useShallow((s) => ({ tasks: s.tasks, appMode: s.appMode, selectedTaskId: s.selectedTaskId, activeStage: s.activeStage, agentProfile: s.agentProfile, setActiveStage: s.setActiveStage, setAgentProfile: s.setAgentProfile })))
-  const isStreaming = useAgentStore((s) => (selectedTaskId ? (s.streamingBySession[selectedTaskId] ?? false) : false))
+  } = useProjectStore(useShallow((s) => ({
+    tasks: s.tasks,
+    appMode: s.appMode,
+    selectedTaskId: s.selectedTaskId,
+    activeStage: s.activeStage,
+    agentProfile: s.agentProfile,
+    setActiveStage: s.setActiveStage,
+    setAgentProfile: s.setAgentProfile,
+  })))
+  const connected = useAgentStore((s) => s.connected)
+  // Profile preferences belong to the project, even when its active writer
+  // belongs to a different module than the one currently in view.
+  const isStreaming = useAgentStore((s) => projectStreaming(s.streamingBySession, selectedTaskId))
+  const workspaceKey = useChatStore((s) => s.workspaceKey)
+  const activeChatId = useChatStore((s) => s.activeChatId)
+  const chats = useChatStore((s) => s.chats)
+  const activeChatProfile = chats.find((chat) => chat.id === activeChatId)?.agentProfile
+  const setChatProfile = useChatStore((s) => s.setChatProfile)
+  const isChatStreaming = useAgentStore((s) => (activeChatId ? (s.streamingBySession[activeChatId] ?? false) : false))
+  const customProfiles = useProfilesStore((s) => s.customProfiles)
+  const profilesLoaded = useProfilesStore((s) => s.loaded)
+  const loadProfiles = useProfilesStore((s) => s.load)
+  const resetProfiles = useProfilesStore((s) => s.reset)
+  const openCreateProfileModal = useProfilesStore((s) => s.openCreateModal)
+  const openEditProfileModal = useProfilesStore((s) => s.openEditModal)
   const lang = useSettingsStore((s) => s.language)
+  const engine = useConnectedEngine()?.engine
   const openSettings = useSettingsStore((s) => s.openSettings)
   const openSkillsPlugins = useUiStore((s) => s.openSkillsPlugins)
   const openProviders = useUiStore((s) => s.openProviders)
+  const openMcp = useUiStore((s) => s.openMcp)
   const openKnowledge = useUiStore((s) => s.openKnowledge)
-  const task = tasks.find((t) => t.id === selectedTaskId)
+
+  useLayoutEffect(() => {
+    if (engine) return resetProfiles
+  }, [engine, workspaceKey, resetProfiles])
+
+  useEffect(() => {
+    if (connected && engine) void loadProfiles(engine.signal)
+  }, [connected, engine, workspaceKey, loadProfiles])
+
+  // A deletion, an older engine (404), or newly restored history may leave
+  // inactive threads or projects referencing a profile that no longer exists.
+  // Only reconcile against an authoritative list, never a transient failure.
+  useLayoutEffect(() => {
+    if (!profilesLoaded || !engine || engine.signal.aborted || customProfiles !== useProfilesStore.getState().customProfiles) return
+    const available = new Set(customProfiles.map((item) => item.id))
+    resetUnavailableProfiles((id) => isCustomAgentProfile(id) && !available.has(id))
+  }, [engine, profilesLoaded, customProfiles, chats, agentProfile, tasks])
+
+  const task = tasks.find((item) => item.id === selectedTaskId)
   const hasRunningExperiment = !!task?.experiments.some((e) => e.status === 'running')
-  const canSwitchAgentProfile = !isStreaming && !hasRunningExperiment
-  const profileIndex = Math.max(0, PROFILE_OPTIONS.findIndex((p) => p.key === agentProfile))
-  const agentProfileSlider = (
-    <div className="shrink-0">
+
+  const isChatMode = appMode === 'normal'
+  const currentProfile: AgentProfile = isChatMode ? (activeChatProfile ?? 'research') : agentProfile
+  const canSwitchProfile = isChatMode
+    ? Boolean(activeChatId) && !isChatStreaming
+    : !isStreaming && !hasRunningExperiment
+
+  const selectProfile = (next: AgentProfile) => {
+    // Saving a custom profile is asynchronous. Don't activate it in another
+    // conversation, or if a writer has started while the save was in flight.
+    const project = useProjectStore.getState()
+    const chat = useChatStore.getState()
+    const streams = useAgentStore.getState().streamingBySession
+    if (!canSwitchProfile || project.appMode !== appMode || chat.workspaceKey !== workspaceKey) return
+    if (isChatMode) {
+      if (!activeChatId || chat.activeChatId !== activeChatId || streams[activeChatId]) return
+      setChatProfile(activeChatId, next)
+    } else if (project.selectedTaskId === selectedTaskId && !projectStreaming(streams, selectedTaskId)) {
+      setAgentProfile(next)
+    }
+  }
+
+  const handleDeletedProfile = (deletedId: AgentProfile) => {
+    // A confirmed deletion is authoritative even if the initial list failed.
+    resetUnavailableProfiles((id) => id === deletedId)
+    const project = useProjectStore.getState()
+    // Reconciliation may already have applied the local fallback. Persist it
+    // only for the project from which the active profile was deleted.
+    if (!isChatMode && agentProfile === deletedId && project.selectedTaskId === selectedTaskId
+      && (project.agentProfile === deletedId || project.agentProfile === 'research')) {
+      setAgentProfile('research')
+    }
+  }
+
+  const agentProfileBar = (
+    <div className="shrink-0 flex items-center gap-1" data-testid="agent-profile-switcher">
       <div
         className={cn(
-          'relative grid w-48 grid-cols-3 rounded-full border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] p-0.5 transition-opacity',
-          !canSwitchAgentProfile && 'opacity-60',
+          'inline-flex items-center rounded-full border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] p-0.5 transition-opacity',
+          !canSwitchProfile && 'opacity-60',
         )}
-        title={!canSwitchAgentProfile ? t('profileSwitchManualOnly', lang) : undefined}
+        title={!canSwitchProfile && !isChatMode ? t('profileSwitchManualOnly', lang) : undefined}
       >
-        <span
-          aria-hidden
-          className="pointer-events-none absolute top-0.5 bottom-0.5 rounded-full bg-[var(--color-accent)]/20 transition-[left] duration-200 ease-out"
-          style={{
-            left: `calc(${profileIndex} * (100% - 0.25rem) / ${PROFILE_OPTIONS.length} + 0.125rem)`,
-            width: `calc((100% - 0.25rem) / ${PROFILE_OPTIONS.length})`,
-          }}
-        />
+        {BUILTIN_PROFILE_OPTIONS.map((profile) => {
+          const active = currentProfile === profile.key
+          return (
+            <button
+              key={profile.key}
+              type="button"
+              data-profile-id={profile.key}
+              aria-pressed={active}
+              onClick={() => selectProfile(profile.key)}
+              disabled={!canSwitchProfile}
+              title={profile.key === 'team' && isChatMode ? t('teamGroupChatHint', lang) : undefined}
+              className={cn(
+                'relative z-10 px-2.5 py-1 text-xs font-medium rounded-full transition-colors whitespace-nowrap',
+                active
+                  ? 'bg-[var(--color-accent)]/20 text-[var(--color-text-primary)]'
+                  : 'text-[var(--color-text-muted)]',
+                canSwitchProfile && !active && 'hover:text-[var(--color-text-secondary)]',
+                canSwitchProfile ? 'cursor-pointer' : 'cursor-not-allowed',
+              )}
+            >
+              {t(profile.labelKey, lang)}
+            </button>
+          )
+        })}
 
-        {PROFILE_OPTIONS.map((profile) => (
-          <button
-            key={profile.key}
-            type="button"
-            onClick={() => {
-              if (!canSwitchAgentProfile) return
-              setAgentProfile(profile.key)
-            }}
-            disabled={!canSwitchAgentProfile}
-            className={cn(
-              'relative z-10 w-full py-1 text-xs font-medium rounded-full transition-colors',
-              agentProfile === profile.key
-                ? 'text-[var(--color-text-primary)]'
-                : 'text-[var(--color-text-muted)]',
-              canSwitchAgentProfile && 'hover:text-[var(--color-text-secondary)]',
-              !canSwitchAgentProfile && 'cursor-not-allowed',
-            )}
-          >
-            {t(profile.labelKey, lang)}
-          </button>
-        ))}
+        {customProfiles.map((custom) => {
+          const active = currentProfile === custom.id
+          return (
+            <div
+              key={custom.id}
+              className={cn(
+                'group/cp inline-flex items-center rounded-full transition-colors',
+                active && 'bg-[var(--color-accent)]/20',
+              )}
+            >
+              <button
+                type="button"
+                data-profile-id={custom.id}
+                aria-pressed={active}
+                onClick={() => selectProfile(custom.id)}
+                disabled={!canSwitchProfile}
+                title={custom.description || custom.name}
+                className={cn(
+                  'max-w-[112px] truncate py-1 pl-2.5 pr-1 text-xs font-medium rounded-l-full transition-colors',
+                  active
+                    ? 'text-[var(--color-text-primary)]'
+                    : 'text-[var(--color-text-muted)]',
+                  canSwitchProfile && !active && 'hover:text-[var(--color-text-secondary)]',
+                  canSwitchProfile ? 'cursor-pointer' : 'cursor-not-allowed',
+                )}
+              >
+                {custom.name}
+              </button>
+              <button
+                type="button"
+                aria-label={`${t('customProfileEditHint', lang)}: ${custom.name}`}
+                title={t('customProfileEditHint', lang)}
+                disabled={!canSwitchProfile}
+                onClick={() => openEditProfileModal(custom.slug)}
+                className={cn(
+                  'cursor-pointer rounded-r-full pr-2 pl-0.5 py-1 text-[10px] text-[var(--color-text-muted)] hover:text-[var(--color-accent)] transition-opacity',
+                  active ? 'opacity-80 hover:opacity-100' : 'opacity-0 group-hover/cp:opacity-100 focus:opacity-100',
+                )}
+              >
+                ✎
+              </button>
+            </div>
+          )
+        })}
+
+        <button
+          type="button"
+          data-testid="add-custom-profile-btn"
+          aria-label={t('customProfileAdd', lang)}
+          title={t('customProfileAdd', lang)}
+          disabled={!canSwitchProfile}
+          onClick={openCreateProfileModal}
+          className="ml-0.5 inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-sm font-medium text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-accent)] transition-colors"
+        >
+          +
+        </button>
       </div>
     </div>
   )
+
   const toolButtons = (
     <div className="shrink-0 flex items-center gap-1">
       <button
@@ -157,6 +307,19 @@ export function PipelineProgress() {
         </svg>
       </button>
       <button
+        onClick={openMcp}
+        className="p-1.5 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] transition-colors"
+        aria-label={t('mcpTitle', lang)}
+        title={t('mcpTitle', lang)}
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M9 2v6" />
+          <path d="M15 2v6" />
+          <path d="M6 8h12v4a6 6 0 0 1-12 0z" />
+          <path d="M12 18v4" />
+        </svg>
+      </button>
+      <button
         onClick={openKnowledge}
         className="p-1.5 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] transition-colors"
         aria-label={t('knowledgeBases', lang)}
@@ -170,14 +333,8 @@ export function PipelineProgress() {
     </div>
   )
 
-  // We use callback-ref state (instead of useRef) so the effect below re-runs
-  // whenever the underlying DOM nodes change — e.g. if the component briefly
-  // takes the "no task" branch and remounts these divs. With useRef the
-  // effect would only fire once on mount and the captured closure could
-  // outlive the elements it observes.
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null)
   const [fixedEl, setFixedEl] = useState<HTMLDivElement | null>(null)
-  // `null` = no room for the question; a number = px budget for the question.
   const [questionBudget, setQuestionBudget] = useState<number | null>(null)
 
   useLayoutEffect(() => {
@@ -188,9 +345,6 @@ export function PipelineProgress() {
       const style = getComputedStyle(containerEl)
       const paddingLeft = parseFloat(style.paddingLeft) || 0
       const paddingRight = parseFloat(style.paddingRight) || 0
-      // scrollWidth always reports the natural width of fixedEl's contents
-      // even if flexbox shrinks the box (which it shouldn't, given the
-      // shrink-0 on the wrapper, but we measure defensively).
       const fixedNaturalWidth = fixedEl.scrollWidth
       const innerWidth = containerRect.width - paddingLeft - paddingRight
       const available = innerWidth - fixedNaturalWidth - QUESTION_GAP_PX
@@ -209,11 +363,6 @@ export function PipelineProgress() {
       ro.observe(containerEl)
       ro.observe(fixedEl)
     }
-    // Always listen to `window.resize` as a backup. Some Chromium page-zoom
-    // paths change clientWidth without firing ResizeObserver on observed
-    // elements that haven't *themselves* changed size (and our shrink-0
-    // wrapper deliberately doesn't change size). Without this listener the
-    // question would never reappear after a zoom-back.
     window.addEventListener('resize', update)
 
     return () => {
@@ -222,102 +371,114 @@ export function PipelineProgress() {
     }
   }, [containerEl, fixedEl])
 
-  // Quick Chat: a minimal toolbar — no project profile / stage / contract UI.
-  if (appMode === 'normal') {
+  const modal = (
+    <CustomProfileModal
+      onActivateProfile={selectProfile}
+      onDeletedActiveProfile={handleDeletedProfile}
+    />
+  )
+
+  // Quick Chat: unified Profile switcher (Team = Team Group Chat) + custom AGENTS.md `+` button.
+  if (isChatMode) {
     return (
-      <div className="flex items-center gap-3 py-2.5 px-6 border-b border-[var(--color-border)] bg-[var(--color-bg-primary)]">
-        {toolButtons}
-        <div className="h-4 w-px bg-[var(--color-border)] shrink-0" />
-        <span className="text-xs text-[var(--color-text-muted)]">{t('normalChatTitle', lang)}</span>
-      </div>
+      <>
+        <div className="flex items-center gap-3 py-2 px-6 border-b border-[var(--color-border)] bg-[var(--color-bg-primary)] overflow-x-auto">
+          {toolButtons}
+          <div className="h-4 w-px bg-[var(--color-border)] shrink-0" />
+          {agentProfileBar}
+          <div className="h-4 w-px bg-[var(--color-border)] shrink-0" />
+          <span className="text-xs text-[var(--color-text-muted)] shrink-0">{t('normalChatTitle', lang)}</span>
+        </div>
+        {modal}
+      </>
     )
   }
 
   if (!task) {
     return (
-      <div className="flex items-center gap-3 py-2.5 px-6 border-b border-[var(--color-border)] bg-[var(--color-bg-primary)]">
-        {toolButtons}
-        <div className="h-4 w-px bg-[var(--color-border)] shrink-0" />
-        {agentProfileSlider}
-        <div className="h-4 w-px bg-[var(--color-border)] shrink-0" />
-        <span className="text-xs text-[var(--color-text-muted)]">{t('noProjectSelected', lang)}</span>
-      </div>
+      <>
+        <div className="flex items-center gap-3 py-2 px-6 border-b border-[var(--color-border)] bg-[var(--color-bg-primary)] overflow-x-auto">
+          {toolButtons}
+          <div className="h-4 w-px bg-[var(--color-border)] shrink-0" />
+          {agentProfileBar}
+          <div className="h-4 w-px bg-[var(--color-border)] shrink-0" />
+          <span className="text-xs text-[var(--color-text-muted)] shrink-0">{t('noProjectSelected', lang)}</span>
+        </div>
+        {modal}
+      </>
     )
   }
 
   return (
-    <div
-      ref={setContainerEl}
-      className="flex items-center py-2 px-6 border-b border-[var(--color-border)] bg-[var(--color-bg-primary)]"
-    >
-      <div ref={setFixedEl} className="flex items-center gap-3 shrink-0">
-        {toolButtons}
-        <div className="h-4 w-px bg-[var(--color-border)] shrink-0" />
-        {agentProfileSlider}
+    <>
+      <div
+        ref={setContainerEl}
+        className="flex items-center py-2 px-6 border-b border-[var(--color-border)] bg-[var(--color-bg-primary)] overflow-x-auto"
+      >
+        <div ref={setFixedEl} className="flex items-center gap-3 shrink-0">
+          {toolButtons}
+          <div className="h-4 w-px bg-[var(--color-border)] shrink-0" />
+          {agentProfileBar}
 
-        <div className="h-4 w-px bg-[var(--color-border)] shrink-0" />
+          <div className="h-4 w-px bg-[var(--color-border)] shrink-0" />
 
-        {/* Stage tabs — shrink-0 so the buttons keep their natural width and
-            never overflow into the coreQuestion area. */}
-        <div className="flex items-center gap-0.5 shrink-0">
-          {STAGES.map((stage, idx) => {
-            const isActive = activeStage === stage.key
-            const badge = stageBadge(task, stage.key)
+          {/* Stage tabs — shrink-0 so the buttons keep their natural width and
+              never overflow into the coreQuestion area. */}
+          <div className="flex items-center gap-0.5 shrink-0">
+            {STAGES.map((stage, idx) => {
+              const isActive = activeStage === stage.key
+              const badge = stageBadge(task, stage.key)
 
-            return (
-              <div key={stage.key} className="flex items-center">
-                {idx > 0 && (
-                  <div className="w-6 h-px bg-[var(--color-border)] mx-0.5" />
-                )}
-                <button
-                  onClick={() => setActiveStage(stage.key)}
-                  className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all select-none ${
-                    isActive
-                      ? 'bg-[var(--color-accent)]/12 text-[var(--color-accent)] ring-1 ring-[var(--color-accent)]/30'
-                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
-                  }`}
-                >
-                  <span className="text-[13px]">{stage.icon}</span>
-                  <span>{t(stage.labelKey, lang)}</span>
-                  {badge && (
-                    <span className={`text-[10px] font-mono px-1 py-px rounded ${
-                      isActive
-                        ? 'bg-[var(--color-accent)]/15 text-[var(--color-accent)]'
-                        : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-muted)]'
-                    }`}>
-                      {badge}
-                    </span>
+              return (
+                <div key={stage.key} className="flex items-center">
+                  {idx > 0 && (
+                    <div className="w-6 h-px bg-[var(--color-border)] mx-0.5" />
                   )}
-                </button>
-              </div>
-            )
-          })}
+                  <button
+                    onClick={() => setActiveStage(stage.key)}
+                    className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all select-none ${
+                      isActive
+                        ? 'bg-[var(--color-accent)]/12 text-[var(--color-accent)] ring-1 ring-[var(--color-accent)]/30'
+                        : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'
+                    }`}
+                  >
+                    <span>{stage.icon}</span>
+                    <span>{t(stage.labelKey, lang)}</span>
+                    {badge && (
+                      <span className={`text-[10px] font-mono px-1 rounded ${
+                        isActive
+                          ? 'bg-[var(--color-accent)]/20 text-[var(--color-accent)]'
+                          : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-muted)]'
+                      }`}>
+                        {badge}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+          {isStreaming && (
+            <div className="shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-full bg-[var(--color-accent)]/8">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent)] animate-pulse" />
+              <span className="text-[10px] text-[var(--color-accent)] font-medium">{t('working', lang)}</span>
+            </div>
+          )}
         </div>
 
-        {/* Streaming indicator */}
-        {isStreaming && (
-          <div className="shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-full bg-[var(--color-accent)]/8">
-            <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent)] animate-pulse" />
-            <span className="text-[10px] text-[var(--color-accent)] font-medium">{t('working', lang)}</span>
-          </div>
+        {/* Project question — hidden when the remaining space is below
+            MIN_QUESTION_PX so it can never collide with the stage tabs. */}
+        {questionBudget !== null && task.coreQuestion && (
+          <p
+            style={{ maxWidth: questionBudget }}
+            className="ml-auto pl-3 text-xs text-[var(--color-text-muted)] truncate min-w-0"
+            title={task.coreQuestion}
+          >
+            {task.coreQuestion}
+          </p>
         )}
       </div>
-
-      {/* Core question — only rendered when the row has ≥ MIN_QUESTION_PX of
-          slack to its right (issue #20). `ml-auto` pins it to the row's right
-          edge; `pl-3` recreates the gap-3 spacing the wrapping div otherwise
-          provided. Full text is always available via the title tooltip. The
-          maxWidth is bound to the *measured* free space so the paragraph can
-          never push past the row's right padding and overlap its neighbours. */}
-      {task.coreQuestion && questionBudget != null && (
-        <p
-          className="ml-auto pl-3 text-[11px] text-[var(--color-text-muted)] truncate shrink-0"
-          style={{ maxWidth: questionBudget }}
-          title={task.coreQuestion}
-        >
-          {task.coreQuestion}
-        </p>
-      )}
-    </div>
+      {modal}
+    </>
   )
 }

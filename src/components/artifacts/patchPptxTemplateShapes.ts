@@ -26,13 +26,7 @@ function patchXml(xml: string): string {
  * around them — so the rest silently disappears. This adds the marker to every
  * non-placeholder shape that still lacks it.
  */
-export async function patchPptxTemplateShapes(buffer: ArrayBuffer): Promise<ArrayBuffer> {
-  let zip: JSZip
-  try {
-    zip = await JSZip.loadAsync(buffer)
-  } catch {
-    return buffer
-  }
+export async function patchPptxTemplateShapesInZip(zip: JSZip): Promise<boolean> {
   let changed = false
   for (const path of Object.keys(zip.files)) {
     if (!TEMPLATE_XML.test(path)) continue
@@ -45,6 +39,17 @@ export async function patchPptxTemplateShapes(buffer: ArrayBuffer): Promise<Arra
       changed = true
     }
   }
+  return changed
+}
+
+export async function patchPptxTemplateShapes(buffer: ArrayBuffer): Promise<ArrayBuffer> {
+  let zip: JSZip
+  try {
+    zip = await JSZip.loadAsync(buffer)
+  } catch {
+    return buffer
+  }
+  const changed = await patchPptxTemplateShapesInZip(zip)
   if (!changed) return buffer
   return zip.generateAsync({ type: 'arraybuffer' })
 }

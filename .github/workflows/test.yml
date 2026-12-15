@@ -33,6 +33,9 @@ jobs:
       - name: Typecheck
         run: node ./node_modules/typescript/bin/tsc -b
 
+      - name: Code quality & contract gates
+        run: npx vitest run src/lib/codeQualityGates.test.ts src/lib/pr21Contracts.test.ts
+
       - name: Unit tests with coverage
         run: npm run test:coverage
 

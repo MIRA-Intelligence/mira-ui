@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/services/websocket', () => ({ wsClient: { connected: true, send: vi.fn() } }))
 
 import { wsClient } from '@/services/websocket'
+import { useProjectStore } from '@/stores/projectStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useWorkflowStore } from '@/stores/workflowStore'
 import type { WorkflowInteraction, WorkflowRun } from '@/types'
@@ -48,6 +49,21 @@ describe('WorkflowInteractionPanel', () => {
     }))
     expect(useWorkflowStore.getState().selectedCandidateByProject.project).toBeUndefined()
     await waitFor(() => expect(wsClient.send).toHaveBeenCalledWith(expect.objectContaining({ workflow_run_id: 'run' })))
+  })
+
+  it('resumes the original run and profile even if the user switches projects during submission', async () => {
+    useProjectStore.setState({ selectedTaskId: 'project', agentProfile: 'custom:review', mode: 'manual' })
+    let finish!: () => void
+    command.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve }))
+    render(<WorkflowInteractionPanel projectId="project" run={makeRun()} />)
+    fireEvent.click(screen.getByRole('button', { name: /Feasible options/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm and continue' }))
+    act(() => useProjectStore.setState({ selectedTaskId: 'elsewhere', agentProfile: 'team', mode: 'auto' }))
+    await act(async () => finish())
+    expect(wsClient.send).toHaveBeenCalledWith(expect.objectContaining({
+      session_id: 'project', workflow_run_id: 'run', workflow_module_type: 'initiation',
+      agent_profile: 'custom:review', mode: 'manual',
+    }))
   })
 
   it('starts each new clarification with clean selection and notes', () => {

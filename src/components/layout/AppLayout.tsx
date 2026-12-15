@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { TopBar } from './TopBar'
 import { StatusBar } from './StatusBar'
+import { PaneErrorBoundary } from './PaneErrorBoundary'
 import { TeamAdminBanner } from './TeamAdminBanner'
 import { PipelineProgress } from '@/components/pipeline/PipelineProgress'
 import { ProjectQueue } from '@/components/queue/ProjectQueue'
@@ -13,19 +14,24 @@ import { SkillsPluginsModal } from '@/components/settings/SkillsPluginsModal'
 import { ProvidersPage } from '@/components/providers/ProvidersPage'
 import { TeamUsagePage } from '@/components/team/TeamUsagePage'
 import { KnowledgePage } from '@/components/knowledge/KnowledgePage'
+import { McpPage } from '@/components/mcp/McpPage'
 import { CreateProjectDialog } from '@/components/project/CreateProjectDialog'
 import { UpdateBanner } from '@/components/update/UpdateBanner'
 import { LocalEngineUpdateModal } from '@/components/engine/LocalEngineUpdateModal'
 import { SshPromptDialog } from '@/components/settings/SshPromptDialog'
+import { OutboundConfirmDialog } from '@/components/agent/OutboundConfirmDialog'
 import { RemoteInstallDialog } from '@/components/settings/RemoteInstallDialog'
 import { TeamServerLoginDialog } from '@/components/settings/TeamServerLoginDialog'
 import { FeedbackDialog } from '@/components/feedback/FeedbackDialog'
+import { MiraAccountDialog } from '@/components/account/MiraAccountDialog'
+import { MiraSwitchPrompt } from '@/components/account/MiraSwitchPrompt'
+import { RedeemDialog } from '@/components/account/RedeemDialog'
 import { useUiStore } from '@/stores/uiStore'
 import { useProjectStore } from '@/stores/projectStore'
-import { useFeedbackStore } from '@/stores/feedbackStore'
 import { useWebSocket } from '@/hooks/useWebSocket'
 import { useTurnSync } from '@/hooks/useTurnSync'
 import { useUpdateCheck } from '@/hooks/useUpdateCheck'
+import { useAccountSync } from '@/hooks/useAccountSync'
 import { useWorkflowWebSocket } from '@/hooks/useWorkflowWebSocket'
 import { cn } from '@/lib/utils'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -140,6 +146,7 @@ export function AppLayout() {
   const setSidebarWidth = useUiStore((s) => s.setSidebarWidth)
   const agentPanelWidth = useUiStore((s) => s.agentPanelWidth)
   const setAgentPanelWidth = useUiStore((s) => s.setAgentPanelWidth)
+  const persistPanelWidths = useUiStore((s) => s.persistPanelWidths)
   const setSidebarCollapsed = useUiStore((s) => s.setSidebarCollapsed)
   const setAgentPanelCollapsed = useUiStore((s) => s.setAgentPanelCollapsed)
   const chatCenterCollapsed = useUiStore((s) => s.chatCenterCollapsed)
@@ -162,15 +169,11 @@ export function AppLayout() {
   // Suppress width transitions while actively dragging a splitter so the panel
   // tracks the cursor 1:1 instead of easing behind it.
   const [resizing, setResizing] = useState(false)
-  const flushPendingFeedback = useFeedbackStore((s) => s.flushPending)
   useWebSocket()
   useWorkflowWebSocket()
   useTurnSync()
   useUpdateCheck()
-
-  useEffect(() => {
-    void flushPendingFeedback()
-  }, [flushPendingFeedback])
+  useAccountSync()
 
   return (
     <div className="h-screen flex flex-col">
@@ -200,8 +203,11 @@ export function AppLayout() {
             setSidebarCollapsed(false)
             setResizing(true)
           }}
-          onEnd={() => setResizing(false)}
-          onMove={(clientX) => setSidebarWidth(clientX)}
+          onEnd={() => {
+            setResizing(false)
+            persistPanelWidths()
+          }}
+          onMove={(clientX) => setSidebarWidth(clientX, false)}
           className="border-r border-[var(--color-border)]"
           ariaLabel={t('toggleSidebar', lang)}
         >
@@ -225,7 +231,9 @@ export function AppLayout() {
             isChat && !centerCollapsed ? 'min-w-[280px]' : 'min-w-0',
           )}
         >
-          {isChat ? <ChatMainPlaceholder /> : <TaskDetail />}
+          <PaneErrorBoundary name={isChat ? 'chat-home' : 'project-detail'}>
+            {isChat ? <ChatMainPlaceholder /> : <TaskDetail />}
+          </PaneErrorBoundary>
         </div>
 
         {/* Quick Chat: click collapses the home pane, drag resizes the workbench. */}
@@ -236,8 +244,11 @@ export function AppLayout() {
               setChatCenterCollapsed(false)
               setResizing(true)
             }}
-            onEnd={() => setResizing(false)}
-            onMove={(clientX) => setAgentPanelWidth(window.innerWidth - clientX)}
+            onEnd={() => {
+              setResizing(false)
+              persistPanelWidths()
+            }}
+            onMove={(clientX) => setAgentPanelWidth(window.innerWidth - clientX, false)}
             className="border-l border-[var(--color-border)]"
             ariaLabel={t('toggleChatCenter', lang)}
           >
@@ -254,8 +265,11 @@ export function AppLayout() {
                   setAgentPanelCollapsed(false)
                   setResizing(true)
                 }}
-                onEnd={() => setResizing(false)}
-                onMove={(clientX) => setAgentPanelWidth(window.innerWidth - clientX)}
+                onEnd={() => {
+                  setResizing(false)
+                  persistPanelWidths()
+                }}
+                onMove={(clientX) => setAgentPanelWidth(window.innerWidth - clientX, false)}
                 className="border-l border-[var(--color-border)]"
                 ariaLabel={t('toggleAgentPanel', lang)}
               >
@@ -274,7 +288,9 @@ export function AppLayout() {
               style={{ width: workbenchWidth }}
             >
               <div className="h-full" style={{ width: isChat ? '100%' : agentPanelWidth }}>
-                <AgentWorkspacePanel />
+                <PaneErrorBoundary name="agent-workspace">
+                  <AgentWorkspacePanel />
+                </PaneErrorBoundary>
               </div>
             </div>
           </>
@@ -286,13 +302,18 @@ export function AppLayout() {
       <LocalEngineUpdateModal />
       <RemoteInstallDialog />
       <SshPromptDialog />
+      <OutboundConfirmDialog />
       <TeamServerLoginDialog />
       <SkillsPluginsModal />
       <ProvidersPage />
       <TeamUsagePage />
       <KnowledgePage />
+      <McpPage />
       {promotion && <CreateProjectDialog key={promotion.chatId} promotion={promotion} onClose={closePromotion} />}
       <FeedbackDialog />
+      <MiraAccountDialog />
+      <RedeemDialog />
+      <MiraSwitchPrompt />
     </div>
   )
 }

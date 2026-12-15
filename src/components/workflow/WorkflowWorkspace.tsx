@@ -31,6 +31,7 @@ import {
   type WorkflowCandidateItem,
 } from '@/lib/workflowCandidates'
 import { PipelineOverview } from './PipelineOverview'
+import { sendWorkflowTurn } from './sendWorkflowTurn'
 import { ExperimentExecutionMode } from './ExperimentExecutionMode'
 import { ExperimentContractMode } from './ExperimentContractMode'
 import { ExperimentInputPaths } from './ExperimentInputPaths'
@@ -268,26 +269,37 @@ function RunControls({
   )
 }
 
+function RunActivityBanner({ runId }: { runId: string }) {
+  const activity = useWorkflowStore((state) => state.activityByRun[runId])
+  if (!activity) return null
+  return (
+    <div className="truncate rounded-md bg-[var(--color-accent)]/8 px-3 py-2 text-xs text-[var(--color-accent)]">
+      {activity}
+    </div>
+  )
+}
+
 export function WorkflowWorkspace() {
   const projectId = useProjectStore((state) => state.selectedTaskId)
-  const task = useProjectStore((state) => state.tasks.find((item) => item.id === state.selectedTaskId))
+  // A handoff draft contains project-specific paths, candidates and intent.
+  return projectId ? <ProjectWorkflow key={projectId} projectId={projectId} /> : null
+}
+
+function ProjectWorkflow({ projectId }: { projectId: string }) {
+  const task = useProjectStore((state) => state.tasks.find((item) => item.id === projectId))
   const mode = useProjectStore((state) => state.mode)
   const agentProfile = useProjectStore((state) => state.agentProfile)
   const setActiveStage = useProjectStore((state) => state.setActiveStage)
   const lang = useSettingsStore((state) => state.language)
-  const streamResponses = useSettingsStore((state) => state.streamResponses)
   const connected = useAgentStore((state) => state.connected)
   const setAgentPanelCollapsed = useUiStore((state) => state.setAgentPanelCollapsed)
-  const snapshot = useWorkflowStore((state) => projectId ? state.snapshots[projectId] : undefined)
-  const loading = useWorkflowStore((state) => projectId ? state.loadingByProject[projectId] : false)
-  const error = useWorkflowStore((state) => projectId ? state.errorByProject[projectId] : null)
-  const selectedRunId = useWorkflowStore((state) => projectId ? state.selectedRunByProject[projectId] : null)
-  const activityByRun = useWorkflowStore((state) => state.activityByRun)
+  const snapshot = useWorkflowStore((state) => state.snapshots[projectId])
+  const loading = useWorkflowStore((state) => state.loadingByProject[projectId])
+  const error = useWorkflowStore((state) => state.errorByProject[projectId])
+  const selectedRunId = useWorkflowStore((state) => state.selectedRunByProject[projectId])
   const createRun = useWorkflowStore((state) => state.createRun)
   const selectRun = useWorkflowStore((state) => state.selectRun)
-  const candidateSelections = useWorkflowStore((state) => (
-    projectId ? state.selectedCandidateByProject[projectId] : undefined
-  ))
+  const candidateSelections = useWorkflowStore((state) => state.selectedCandidateByProject[projectId])
   const setHandoffMode = useWorkflowStore((state) => state.setHandoffMode)
   const [creating, setCreating] = useState<WorkflowModuleType | null>(null)
   const [policyPending, setPolicyPending] = useState(false)
@@ -340,7 +352,7 @@ export function WorkflowWorkspace() {
   const nextSelectedModule = selectedRun ? NEXT_MODULE[selectedRun.module_type] : undefined
 
   useEffect(() => {
-    if (!projectId || pendingModuleStart?.projectId !== projectId) return
+    if (pendingModuleStart?.projectId !== projectId) return
     // Promoted Quick Chats land directly in the chosen module's start dialog.
     beginModule(pendingModuleStart.moduleType)
     setRunIntent(pendingModuleStart.intent)
@@ -349,8 +361,6 @@ export function WorkflowWorkspace() {
     // beginModule only resets local dialog state; re-run solely for a new request.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingModuleStart, projectId])
-
-  if (!projectId) return null
 
   const beginModule = (
     moduleType: WorkflowModuleType,
@@ -413,33 +423,13 @@ export function WorkflowWorkspace() {
       run.module_data,
       promptLanguage,
     )
-    const conversationId = `${projectId}:run:${run.run_id}`
-    useAgentStore.getState().addLog(conversationId, {
-      id: `module-start-${Date.now()}`,
-      timestamp: new Date().toISOString(),
-      content: startPrompt,
-      type: 'response',
-      metadata: {
-        _user: true,
-        workflow_run_id: run.run_id,
-        workflow_module_type: run.module_type,
-      },
+    sendWorkflowTurn({
+      projectId, runId: run.run_id, moduleType: run.module_type, mode, agentProfile, content: startPrompt,
     })
-    useAgentStore.getState().markSessionPending(conversationId)
-    setAgentPanelCollapsed(false)
-    setActiveStage(MODULE_STAGE[run.module_type])
-    wsClient.send({
-      type: 'message',
-      content: startPrompt,
-      session_id: projectId,
-      user_id: 'ui_user',
-      loop_mode: 'project',
-      stream: streamResponses,
-      mode,
-      agent_profile: agentProfile,
-      workflow_run_id: run.run_id,
-      workflow_module_type: run.module_type,
-    })
+    if (useProjectStore.getState().selectedTaskId === projectId) {
+      setAgentPanelCollapsed(false)
+      setActiveStage(MODULE_STAGE[run.module_type])
+    }
   }
 
   const startModuleRun = async () => {
@@ -451,6 +441,7 @@ export function WorkflowWorkspace() {
     }
 
     const moduleData: Record<string, unknown> = {
+      agent_profile: agentProfile,
       confirmation_policy: { mode: 'required' },
     }
     if (contextAttachmentPath) moduleData.context_attachment_paths = [contextAttachmentPath]
@@ -557,7 +548,6 @@ export function WorkflowWorkspace() {
         inputArtifactIds: continuationSource?.inputArtifactIds,
         parentRunId: continuationSource?.parentRunId,
       })
-      const conversationId = `${projectId}:run:${runId}`
       const promptLanguage = detectPromptLanguage(
         `${intent}\n${typeof moduleData.references === 'string' ? moduleData.references : ''}`,
         lang,
@@ -565,28 +555,11 @@ export function WorkflowWorkspace() {
       const startPrompt = moduleType === 'delivery' && deliveryFormat && task
         ? `${intent}\n\n${buildExportMessage(task, deliveryFormat, { workflow: true, targetJournal: targetJournal?.id })}`
         : buildModuleStartPrompt(moduleType, intent, moduleData, promptLanguage)
-      useAgentStore.getState().addLog(conversationId, {
-        id: `module-start-${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        content: startPrompt,
-        type: 'response',
-        metadata: { _user: true, workflow_run_id: runId, workflow_module_type: moduleType },
-      })
-      useAgentStore.getState().markSessionPending(conversationId)
-      setAgentPanelCollapsed(false)
-      setActiveStage(MODULE_STAGE[moduleType])
-      wsClient.send({
-        type: 'message',
-        content: startPrompt,
-        session_id: projectId,
-        user_id: 'ui_user',
-        loop_mode: 'project',
-        stream: streamResponses,
-        mode,
-        agent_profile: agentProfile,
-        workflow_run_id: runId,
-        workflow_module_type: moduleType,
-      })
+      sendWorkflowTurn({ projectId, runId, moduleType, mode, agentProfile, content: startPrompt })
+      if (useProjectStore.getState().selectedTaskId === projectId) {
+        setAgentPanelCollapsed(false)
+        setActiveStage(MODULE_STAGE[moduleType])
+      }
       setStartingModule(null)
       setContinuationSource(null)
       setDeliveryFormat(null)
@@ -1036,11 +1009,7 @@ export function WorkflowWorkspace() {
                     </div>
                   </div>
 
-                  {activityByRun[selectedRun.run_id] && (
-                    <div className="truncate rounded-md bg-[var(--color-accent)]/8 px-3 py-2 text-xs text-[var(--color-accent)]">
-                      {activityByRun[selectedRun.run_id]}
-                    </div>
-                  )}
+                  <RunActivityBanner runId={selectedRun.run_id} />
 
                   <div className="grid grid-cols-2 gap-3 text-xs">
                     <div className="rounded-lg bg-[var(--color-bg-tertiary)] p-3">
@@ -1094,7 +1063,7 @@ export function WorkflowWorkspace() {
                     </div>
                   )}
 
-                  <RunControls projectId={projectId} run={selectedRun} onStartRun={startExistingRun} />
+                  <RunControls key={selectedRun.run_id} projectId={projectId} run={selectedRun} onStartRun={startExistingRun} />
 
                   {selectedRun.status === 'completed' && nextSelectedModule && (
                     <div>

@@ -96,8 +96,10 @@ export const useOrganizationStore = create<OrganizationState>((set, get) => ({
   },
 
   renameFolder: async (folderId, name) => {
-    const previous = get().folders
-    set({ folders: previous.map((folder) => folder.id === folderId ? { ...folder, name } : folder) })
+    const previousFolder = get().folders.find((folder) => folder.id === folderId)
+    set((state) => ({
+      folders: state.folders.map((folder) => folder.id === folderId ? { ...folder, name } : folder),
+    }))
     try {
       const saved = await renameOrganizationFolder(folderId, name)
       set((state) => {
@@ -106,46 +108,71 @@ export const useOrganizationStore = create<OrganizationState>((set, get) => ({
         return { folders }
       })
     } catch (error) {
-      set({ folders: previous })
+      if (previousFolder) {
+        set((state) => ({
+          folders: state.folders.map((folder) =>
+            folder.id === folderId && folder.name === name ? previousFolder : folder,
+          ),
+        }))
+      }
       throw error
     }
   },
 
   deleteFolder: async (folderId) => {
-    const previousFolders = get().folders
-    const previousAssignments = get().assignments
+    const previousFolder = get().folders.find((folder) => folder.id === folderId)
+    const removedChats = Object.entries(get().assignments.chat).filter(([, value]) => value === folderId).map(([k]) => k)
+    const removedProjects = Object.entries(get().assignments.project).filter(([, value]) => value === folderId).map(([k]) => k)
     const clearFolder = (mapping: Record<string, string>) => Object.fromEntries(
       Object.entries(mapping).filter(([, value]) => value !== folderId),
     )
-    set({
-      folders: previousFolders.filter((folder) => folder.id !== folderId),
+    set((state) => ({
+      folders: state.folders.filter((folder) => folder.id !== folderId),
       assignments: {
-        chat: clearFolder(previousAssignments.chat),
-        project: clearFolder(previousAssignments.project),
+        chat: clearFolder(state.assignments.chat),
+        project: clearFolder(state.assignments.project),
       },
-    })
+    }))
     try {
       await deleteOrganizationFolder(folderId)
       const state = get()
       writeCache(state.workspaceKey, state.folders, state.assignments)
     } catch (error) {
-      set({ folders: previousFolders, assignments: previousAssignments })
+      set((state) => {
+        const folders = previousFolder && !state.folders.some((f) => f.id === folderId)
+          ? [...state.folders, previousFolder]
+          : state.folders
+        const chat = { ...state.assignments.chat }
+        const project = { ...state.assignments.project }
+        for (const id of removedChats) if (!(id in chat)) chat[id] = folderId
+        for (const id of removedProjects) if (!(id in project)) project[id] = folderId
+        return { folders, assignments: { chat, project } }
+      })
       throw error
     }
   },
 
   moveItem: async (kind, itemId, folderId) => {
-    const previous = get().assignments
-    const nextKind = { ...previous[kind] }
-    if (folderId) nextKind[itemId] = folderId
-    else delete nextKind[itemId]
-    set({ assignments: { ...previous, [kind]: nextKind } })
+    const previousFolderId = get().assignments[kind][itemId]
+    set((state) => {
+      const nextKind = { ...state.assignments[kind] }
+      if (folderId) nextKind[itemId] = folderId
+      else delete nextKind[itemId]
+      return { assignments: { ...state.assignments, [kind]: nextKind } }
+    })
     try {
       await assignOrganizationFolder(kind, itemId, folderId)
       const state = get()
       writeCache(state.workspaceKey, state.folders, state.assignments)
     } catch (error) {
-      set({ assignments: previous })
+      set((state) => {
+        const nextKind = { ...state.assignments[kind] }
+        if (nextKind[itemId] === (folderId ?? undefined)) {
+          if (previousFolderId) nextKind[itemId] = previousFolderId
+          else delete nextKind[itemId]
+        }
+        return { assignments: { ...state.assignments, [kind]: nextKind } }
+      })
       throw error
     }
   },

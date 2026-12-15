@@ -80,4 +80,33 @@ describe('useUpdateCheck', () => {
     unmount()
     expect(unsubscribe).toHaveBeenCalled()
   })
+
+  it('does not check on its own when automatic checks are off, but "check" still works', async () => {
+    const checkForUpdates = vi.fn().mockResolvedValue(null)
+    const getAutoUpdateCheck = vi.fn().mockResolvedValue(false)
+    setElectronApi({ checkForUpdates, getAutoUpdateCheck } as unknown as Partial<ElectronApi>)
+
+    let hook: { current: { check: (force?: boolean) => void } } | undefined
+    await act(async () => {
+      hook = renderHook(() => useUpdateCheck()).result
+      await Promise.resolve()
+    })
+    expect(getAutoUpdateCheck).toHaveBeenCalled()
+    expect(checkForUpdates).not.toHaveBeenCalled()
+
+    await act(async () => { hook!.current.check(true) })
+    expect(checkForUpdates).toHaveBeenCalledWith({ includePrereleases: false, forceRefresh: true })
+  })
+
+  it('checks on its own when automatic checks are on', async () => {
+    const checkForUpdates = vi.fn().mockResolvedValue(null)
+    const getAutoUpdateCheck = vi.fn().mockResolvedValue(true)
+    setElectronApi({ checkForUpdates, getAutoUpdateCheck } as unknown as Partial<ElectronApi>)
+    await act(async () => {
+      renderHook(() => useUpdateCheck())
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(checkForUpdates).toHaveBeenCalledTimes(1)
+  })
 })

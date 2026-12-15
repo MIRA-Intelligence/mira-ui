@@ -14,6 +14,9 @@
   --color-border: #d0d7de;
   --color-accent: #2563eb;
   --color-success: #16a34a;
+  --color-error-text: #991b1b;
+  --color-private-bg: #065f46;
+  --color-private-text: #ffffff;
   --color-warning: #d97706;
   /* Notices (Team Server, warnings): dark amber on pale amber, about 7:1. */
   --color-notice-text: #92400e;
@@ -35,6 +38,9 @@
   --color-border: #30363d;
   --color-accent: #3b82f6;
   --color-success: #22c55e;
+  --color-error-text: #fca5a5;
+  --color-private-bg: #6ee7b7;
+  --color-private-text: #052e25;
   --color-warning: #f59e0b;
   --color-notice-text: #fcd34d;
   --color-notice-bg: rgba(245, 158, 11, 0.14);
@@ -95,4 +101,74 @@ html, body, #root {
    ones and rotate the hue back so the coloured star keeps its colours. */
 [data-theme="dark"] .mira-logo {
   filter: invert(1) hue-rotate(180deg);
+}
+
+/* Subtle animated rainbow accent frame for the featured Mira AI provider entry. */
+@keyframes mira-rainbow-drift {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+.mira-ai-rainbow-frame {
+  padding: 1.5px;
+  border-radius: 0.6rem;
+  background: linear-gradient(
+    120deg,
+    rgba(244, 114, 182, 0.5),
+    rgba(251, 146, 60, 0.5),
+    rgba(250, 204, 21, 0.45),
+    rgba(52, 211, 153, 0.48),
+    rgba(96, 165, 250, 0.52),
+    rgba(167, 139, 250, 0.52),
+    rgba(244, 114, 182, 0.5)
+  );
+  background-size: 280% 280%;
+  animation: mira-rainbow-drift 9s ease-in-out infinite;
+  box-shadow: 0 0 12px -4px rgba(139, 92, 246, 0.22);
+}
+
+[data-theme="dark"] .mira-ai-rainbow-frame {
+  background: linear-gradient(
+    120deg,
+    rgba(244, 114, 182, 0.42),
+    rgba(251, 146, 60, 0.42),
+    rgba(250, 204, 21, 0.36),
+    rgba(52, 211, 153, 0.4),
+    rgba(96, 165, 250, 0.45),
+    rgba(167, 139, 250, 0.45),
+    rgba(244, 114, 182, 0.42)
+  );
+  background-size: 280% 280%;
+  box-shadow: 0 0 14px -5px rgba(139, 92, 246, 0.32);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mira-ai-rainbow-frame {
+    animation: none;
+  }
+}
+
+/* KaTeX math rendering inside chat bubbles and markdown previews */
+.katex-display {
+  margin: 0.75em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.15em 0;
+}
+
+.katex-display > .katex {
+  white-space: nowrap;
+}
+
+.katex {
+  font-size: 1.05em;
+}
+
+.mira-compact-math .katex-display {
+  margin: 0.2em 0;
+  text-align: left;
 }

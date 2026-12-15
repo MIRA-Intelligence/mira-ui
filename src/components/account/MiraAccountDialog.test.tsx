@@ -1,0 +1,183 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('@/services/engine', async () => {
+  const { useSettingsStore } = await import('@/stores/settingsStore')
+  return {
+    // The engine is set up after sign-in: the probe now reports compatible.
+    refreshEngineStatus: vi.fn(async () => {
+      useSettingsStore.getState().setEngineBootstrap({ status: 'compatible', message: null, version: '0.6.0' })
+      return { status: 'compatible', message: '', version: '0.6.0', uptimeSeconds: 1 }
+    }),
+  }
+})
+
+import { MiraAccountDialog } from './MiraAccountDialog'
+import { MiraSwitchPrompt } from './MiraSwitchPrompt'
+import { refreshEngineStatus } from '@/services/engine'
+import { t } from '@/i18n'
+import { useAccountStore } from '@/stores/accountStore'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { useUiStore } from '@/stores/uiStore'
+import { MockMiraAccountEngine, mockRuntimePayload } from '@/test/mockMiraAccountEngine'
+
+const initialSettings = useSettingsStore.getState()
+
+async function settle(ms = 0) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+}
+
+describe('MiraAccountDialog', () => {
+  let engine: MockMiraAccountEngine
+
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    engine = new MockMiraAccountEngine({ setupRequired: true })
+    useSettingsStore.setState({
+      ...initialSettings,
+      language: 'en',
+      deploymentMode: 'localBundle',
+      apiUrl: engine.apiUrl,
+      engineStatus: 'setup_required',
+      engineSetupCode: 'missing_runtime',
+      runtimeConfig: null,
+    }, true)
+    useUiStore.setState({ providersOpen: false })
+    vi.stubGlobal('fetch', vi.fn(engine.fetch))
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    useAccountStore.getState().reset()
+    useAccountStore.setState({ onboardingDismissed: false })
+    await useAccountStore.getState().refresh()
+  })
+
+  afterEach(() => {
+    useAccountStore.getState().reset()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('offers Mira sign-in on first run and connects the engine once approved', async () => {
+    render(<MiraAccountDialog />)
+    expect(screen.getByRole('dialog', { name: t('onboardingTitle', 'en') })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: t('accountSignInMira', 'en') }))
+    await settle()
+    const code = useAccountStore.getState().login?.user_code
+    expect(screen.getByLabelText(t('accountLoginCodeLabel', 'en'))).toHaveTextContent(code!)
+    expect(window.open).toHaveBeenCalledWith(expect.stringContaining(`/device?code=${code}`), '_blank', 'noopener,noreferrer')
+    expect(screen.getByRole('button', { name: t('accountLoginOpenAgain', 'en') })).toBeInTheDocument()
+
+    await settle(5_000)
+    expect(useSettingsStore.getState().runtimeConfig?.runtime.provider).toBe('mira_ai')
+    expect(refreshEngineStatus).toHaveBeenCalledTimes(1)
+    expect(useSettingsStore.getState().engineStatus).toBe('compatible')
+    expect(screen.getByText(`✓ ${t('accountLoginSucceeded', 'en', { name: 'Ada' })}`)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: t('accountDone', 'en') }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('shows when the API key is missing too', () => {
+    useSettingsStore.setState({ engineSetupCode: 'missing_api_key' })
+    render(<MiraAccountDialog />)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('sends "use my own API key" to Providers and does not come back this session', () => {
+    const { rerender } = render(<MiraAccountDialog />)
+    fireEvent.click(screen.getByRole('button', { name: t('onboardingOwnKey', 'en') }))
+    expect(useUiStore.getState().providersOpen).toBe(true)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    act(() => useSettingsStore.setState({ engineStatus: 'unreachable', engineSetupCode: null }))
+    act(() => useSettingsStore.setState({ engineStatus: 'setup_required', engineSetupCode: 'missing_runtime' }))
+    rerender(<MiraAccountDialog />)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['the engine is connected', { engineStatus: 'compatible' as const, engineSetupCode: null }],
+    ['only the API base is missing', { engineSetupCode: 'missing_api_base' as const }],
+    ['in Team server mode', { deploymentMode: 'teamServer' as const }],
+  ])('stays closed when %s', (_label, patch) => {
+    useSettingsStore.setState(patch)
+    render(<MiraAccountDialog />)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('stays closed when the engine has accounts turned off', async () => {
+    engine.enabled = false
+    await useAccountStore.getState().refresh({ force: true })
+    render(<MiraAccountDialog />)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('offers Mira AI directly when already signed in', async () => {
+    engine.signedIn = true
+    await useAccountStore.getState().refresh({ force: true })
+    render(<MiraAccountDialog />)
+    fireEvent.click(screen.getByRole('button', { name: t('onboardingUseMiraAI', 'en') }))
+    await settle()
+    expect(engine.calls('/account/use-mira-ai')).toHaveLength(1)
+    expect(useSettingsStore.getState().runtimeConfig?.runtime.provider).toBe('mira_ai')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('goes straight to the code when opened as "Sign in to Mira"', async () => {
+    useSettingsStore.setState({ engineStatus: 'compatible', engineSetupCode: null })
+    render(<MiraAccountDialog />)
+    act(() => useAccountStore.getState().openSignIn())
+    await settle()
+    expect(screen.getByRole('dialog', { name: t('accountSignInToMira', 'en') })).toBeInTheDocument()
+    expect(screen.getByLabelText(t('accountLoginCodeLabel', 'en'))).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: t('onboardingOwnKey', 'en') })).not.toBeInTheDocument()
+  })
+
+  it('reports an expired code and gets a new one', async () => {
+    engine.pollScript = ['expired']
+    render(<MiraAccountDialog />)
+    fireEvent.click(screen.getByRole('button', { name: t('accountSignInMira', 'en') }))
+    await settle(5_000)
+    expect(screen.getByRole('alert')).toHaveTextContent(t('accountLoginExpired', 'en'))
+    engine.pollScript = ['pending']
+    fireEvent.click(screen.getByRole('button', { name: t('accountLoginRetry', 'en') }))
+    await settle()
+    expect(engine.calls('/account/login/start')).toHaveLength(2)
+    expect(screen.getByLabelText(t('accountLoginCodeLabel', 'en'))).toBeInTheDocument()
+  })
+})
+
+describe('MiraSwitchPrompt', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    useSettingsStore.setState({ ...initialSettings, language: 'en', deploymentMode: 'localBundle', engineStatus: 'compatible', runtimeConfig: mockRuntimePayload('deepseek', 'deepseek-chat') }, true)
+    useAccountStore.getState().reset()
+  })
+
+  afterEach(() => {
+    useAccountStore.getState().reset()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('asks to switch after signing in with another provider, and switches', async () => {
+    const engine = new MockMiraAccountEngine({ signedIn: true })
+    useSettingsStore.setState({ apiUrl: engine.apiUrl })
+    vi.stubGlobal('fetch', vi.fn(engine.fetch))
+    await useAccountStore.getState().refresh()
+    useAccountStore.setState({ switchOffer: true })
+    render(<MiraSwitchPrompt />)
+    expect(screen.getByRole('dialog', { name: t('accountSwitchTitle', 'en') })).toHaveTextContent('deepseek-v3.2')
+    fireEvent.click(screen.getByRole('button', { name: t('accountSwitchConfirm', 'en') }))
+    await settle()
+    expect(useSettingsStore.getState().runtimeConfig?.runtime.provider).toBe('mira_ai')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('can be dismissed', () => {
+    useAccountStore.setState({ phase: 'signedIn', switchOffer: true })
+    render(<MiraSwitchPrompt />)
+    fireEvent.click(screen.getByRole('button', { name: t('accountSwitchKeep', 'en') }))
+    expect(useAccountStore.getState().switchOffer).toBe(false)
+  })
+})

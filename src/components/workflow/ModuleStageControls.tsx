@@ -17,6 +17,7 @@ import { useWorkflowStore } from '@/stores/workflowStore'
 import type { PipelineStage, WorkflowModuleType, WorkflowRun } from '@/types'
 import { buildWorkflowCandidates, isDeliverableCandidate, resolveWorkflowCandidate, scopedModuleRuns } from '@/lib/workflowCandidates'
 import { WorkflowCandidateList } from './WorkflowCandidateList'
+import { sendWorkflowTurn } from './sendWorkflowTurn'
 import { ExperimentExecutionMode } from './ExperimentExecutionMode'
 import { ExperimentContractMode } from './ExperimentContractMode'
 import { ExperimentInputPaths } from './ExperimentInputPaths'
@@ -80,7 +81,6 @@ export function ModuleStageControls() {
   const agentProfile = useProjectStore((state) => state.agentProfile)
   const setActiveStage = useProjectStore((state) => state.setActiveStage)
   const lang = useSettingsStore((state) => state.language)
-  const streamResponses = useSettingsStore((state) => state.streamResponses)
   const connected = useAgentStore((state) => state.connected)
   const setAgentPanelCollapsed = useUiStore((state) => state.setAgentPanelCollapsed)
   const snapshot = useWorkflowStore((state) => (
@@ -228,6 +228,7 @@ export function ModuleStageControls() {
     }
 
     const moduleData: Record<string, unknown> = {
+      agent_profile: agentProfile,
       confirmation_policy: { mode: 'required' },
     }
     if (targetModule === 'experiment') {
@@ -263,33 +264,11 @@ export function ModuleStageControls() {
         parentRunId: selectedCandidate?.runId ?? selectedRun.run_id,
       })
       const prompt = startPromptFor(task, targetModule, normalizedIntent, deliveryFormat, targetJournal?.id)
-      const conversationId = `${projectId}:run:${runId}`
-      useAgentStore.getState().addLog(conversationId, {
-        id: `module-start-${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        content: prompt,
-        type: 'response',
-        metadata: {
-          _user: true,
-          workflow_run_id: runId,
-          workflow_module_type: targetModule,
-        },
-      })
-      useAgentStore.getState().markSessionPending(conversationId)
-      setAgentPanelCollapsed(false)
-      setActiveStage(MODULE_META[targetModule].stage)
-      wsClient.send({
-        type: 'message',
-        content: prompt,
-        session_id: projectId,
-        user_id: 'ui_user',
-        loop_mode: 'project',
-        stream: streamResponses,
-        mode,
-        agent_profile: agentProfile,
-        workflow_run_id: runId,
-        workflow_module_type: targetModule,
-      })
+      sendWorkflowTurn({ projectId, runId, moduleType: targetModule, mode, agentProfile, content: prompt })
+      if (useProjectStore.getState().selectedTaskId === projectId) {
+        setAgentPanelCollapsed(false)
+        setActiveStage(MODULE_META[targetModule].stage)
+      }
       setTargetModule(null)
       setDeliveryFormat(null)
     } catch (reason) {
@@ -432,9 +411,14 @@ export function ModuleStageControls() {
                     : `Continue to ${MODULE_META[targetModule].en}`}
                 </h3>
                 <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                  {lang === 'zh'
-                    ? `将继承当前 Run 的 ${selectedRun.outputs.length} 个产物，并创建新的分支。`
-                    : `Creates a new branch with ${selectedRun.outputs.length} inherited artifact(s).`}
+                  {(() => {
+                    const inheritedCount = selectedCandidate?.artifactIds.length
+                      ? selectedCandidate.artifactIds.length
+                      : selectedRun.outputs.length
+                    return lang === 'zh'
+                      ? `将继承当前所选项的 ${inheritedCount} 个产物，并创建新的分支。`
+                      : `Creates a new branch with ${inheritedCount} inherited artifact(s).`
+                  })()}
                 </p>
               </div>
               <button

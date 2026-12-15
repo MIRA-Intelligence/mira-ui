@@ -151,16 +151,30 @@ export function PlanView({ task }: { task: ProjectTask }) {
     setAnswers((prev) => ({ ...prev, [qid]: value }))
   }
 
+  useEffect(() => {
+    if (!busy) return
+    const timer = window.setTimeout(() => setBusy(false), 15_000)
+    return () => window.clearTimeout(timer)
+  }, [busy])
+
   const handleSubmitAnswers = () => {
     if (!allAnswered || busy) return
     setBusy(true)
-    submitPlanAnswers(composedAnswers)
+    try {
+      submitPlanAnswers(composedAnswers)
+    } catch {
+      setBusy(false)
+    }
   }
 
   const handleApprove = () => {
     if (busy) return
     setBusy(true)
-    submitPlanDecision('approve')
+    try {
+      submitPlanDecision('approve')
+    } catch {
+      setBusy(false)
+    }
   }
 
   const handleRequestChanges = () => {
@@ -170,7 +184,11 @@ export function PlanView({ task }: { task: ProjectTask }) {
       return
     }
     setBusy(true)
-    submitPlanDecision('revise', feedback.trim())
+    try {
+      submitPlanDecision('revise', feedback.trim())
+    } catch {
+      setBusy(false)
+    }
   }
 
   const handleStartPlan = () => {

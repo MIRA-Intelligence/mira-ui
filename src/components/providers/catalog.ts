@@ -28,11 +28,14 @@ import githubcopilot from '@lobehub/icons-static-svg/icons/githubcopilot.svg'
 import kimi from '@lobehub/icons-static-svg/icons/kimi-color.svg'
 import bailian from '@lobehub/icons-static-svg/icons/bailian-color.svg'
 import xai from '@lobehub/icons-static-svg/icons/xai.svg'
+import miraAiIcon from '@/assets/mira-ai-icon.png'
 
 import type { Language } from '@/stores/settingsStore'
 
 export interface ProviderCatalogEntry {
   icon?: string
+  // Extra classes for the icon image (e.g. a theme-specific filter).
+  iconClassName?: string
   docsUrl?: string
   desc: Record<Language, string>
   // Warning shown prominently on the provider page, e.g. usage terms.
@@ -40,6 +43,13 @@ export interface ProviderCatalogEntry {
 }
 
 export const PROVIDER_CATALOG: Record<string, ProviderCatalogEntry> = {
+  mira_ai: {
+    icon: miraAiIcon,
+    desc: {
+      en: 'Models from Mira, used through your Mira account and paid with credits. No API key needed.',
+      zh: 'Mira 提供的模型，通过 Mira 账号使用、按积分计费，无需 API Key。',
+    },
+  },
   anthropic: {
     icon: anthropic,
     docsUrl: 'https://docs.anthropic.com/en/api/overview',

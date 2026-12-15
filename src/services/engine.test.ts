@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import compatibility from '../../compatibility.json'
 import { probeEngineCompatibility } from './engine'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { t } from '@/i18n'
 
 const compatibleEngineVersion = compatibility.min_agent_for_ui
 
@@ -58,7 +59,9 @@ describe('probeEngineCompatibility', () => {
     const result = await probeEngineCompatibility('http://127.0.0.1:18790/api')
 
     expect(result.status).toBe('setup_required')
-    expect(result.message).toContain('Custom requires API Base')
+    // The bundle's placeholder runtime means no provider was chosen yet.
+    expect(result.message).toBe(t('runtimeSetupIncomplete', 'en'))
+    expect(result.setupCode).toBe('missing_runtime')
     expect(result.version).toBe(compatibleEngineVersion)
   })
 
@@ -250,7 +253,8 @@ describe('probeEngineCompatibility', () => {
     const result = await probeEngineCompatibility('http://127.0.0.1:18790/api')
 
     expect(result.status).toBe('setup_required')
-    expect(result.message).toBe('Azure OpenAI 需要配置 API Base。请打开“设置 > 本地运行时配置”补全服务地址。')
+    expect(result.message).toBe('Azure OpenAI 需要配置 API Base，请在「模型供应商」中补全服务地址。')
+    expect(result.setupCode).toBe('missing_api_base')
   })
 
   it('uses backend setup status for newer providers outside the old UI whitelist', async () => {

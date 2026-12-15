@@ -1,8 +1,9 @@
 import { create } from 'zustand'
 import type { LocalEngineOperation, LocalEnginePhase } from '@/services/desktop'
-import type { RuntimeConfigPayload } from '@/services/runtimeConfig'
+import type { RuntimeConfigPayload, RuntimeSetupCode } from '@/services/runtimeConfig'
 import { serverOrigin, teamServerEndpoints } from '@/lib/teamServerUrl'
 
+export type SettingsTab = 'connection' | 'general' | 'vault' | 'privacy' | 'mesh' | 'account' | 'updates' | 'support'
 export type Theme = 'dark' | 'light'
 export type Language = 'en' | 'zh'
 export type EngineStatus = 'unknown' | 'compatible' | 'incompatible' | 'unreachable' | 'setup_required'
@@ -112,8 +113,12 @@ interface SettingsState {
   // see ".0" upgrades.
   receivePrereleases: boolean
   settingsOpen: boolean
+  settingsTab: SettingsTab
   engineStatus: EngineStatus
   engineMessage: string | null
+  // Why the engine reported setup_required (missing_runtime, missing_api_key,
+  // ...); null in every other state. Drives the first-run onboarding.
+  engineSetupCode: RuntimeSetupCode | null
   engineVersion: string | null
   // Wall-clock timestamp (ms) the current engine process booted, derived from
   // the engine's reported uptime. null when no engine is reachable or the
@@ -152,6 +157,7 @@ interface SettingsState {
     message: string | null
     version?: string | null
     uptimeSeconds?: number | null
+    setupCode?: RuntimeSetupCode | null
   }) => void
   setConnectionMessage: (message: string | null) => void
   setLocalEngineBootstrap: (payload: {
@@ -165,6 +171,7 @@ interface SettingsState {
   setRuntimeConfigError: (message: string | null) => void
   setRuntimeConfigLoaded: (loaded: boolean) => void
   openSettings: () => void
+  setSettingsTab: (tab: SettingsTab) => void
   closeSettings: () => void
 }
 
@@ -482,26 +489,30 @@ function persist(state: SettingsState) {
     receivePrereleases,
   } = state
   const profiles = profilesWithCurrent(state)
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({
-    activeEngineKey,
-    engineProfiles: profiles,
-    engineTokens,
-    workspacePath,
-    theme,
-    language,
-    deploymentMode,
-    apiUrl,
-    wsUrl,
-    sshHost,
-    sshManuallyDisconnected,
-    serverUrl,
-    serverUsername,
-    showProgressMessages,
-    showToolCallHistory,
-    streamResponses,
-    sendShortcut,
-    receivePrereleases,
-  }))
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      activeEngineKey,
+      engineProfiles: profiles,
+      engineTokens,
+      workspacePath,
+      theme,
+      language,
+      deploymentMode,
+      apiUrl,
+      wsUrl,
+      sshHost,
+      sshManuallyDisconnected,
+      serverUrl,
+      serverUsername,
+      showProgressMessages,
+      showToolCallHistory,
+      streamResponses,
+      sendShortcut,
+      receivePrereleases,
+    }))
+  } catch {
+    // Storage quota exceeded or privacy mode — keep in-memory state intact.
+  }
 }
 
 const saved = loadPersisted()
@@ -554,8 +565,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   sendShortcut: saved.sendShortcut ?? 'enter',
   receivePrereleases: saved.receivePrereleases ?? false,
   settingsOpen: false,
+  settingsTab: 'connection',
   engineStatus: 'unknown',
   engineMessage: null,
+  engineSetupCode: null,
   engineVersion: null,
   engineStartedAt: null,
   connectionMessage: null,
@@ -712,9 +725,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       }
       const profiles = profilesWithCurrent(state)
       const selected = selectProfile(profiles, state.deploymentMode, apiUrl, wsUrl, DEFAULT_WORKSPACE_PATH, state.sshHost)
-      // A Remote-SSH profile keeps its identity (the host) while the tunnel
-      // endpoint moves, so adopt the new URLs instead of the stored ones.
-      const profile = state.deploymentMode === 'remoteSsh'
+      // Adopt the caller's updated endpoints even when a profile already exists
+      // under the same key (e.g. fixing a typo in wsUrl for remoteManual or a
+      // changing local tunnel port for remoteSsh), while keeping its workspace
+      // and runtime metadata intact.
+      const profile = selected.apiUrl !== apiUrl || selected.wsUrl !== wsUrl
         ? { ...selected, apiUrl, wsUrl, updatedAt: Date.now() }
         : selected
       return {
@@ -813,13 +828,15 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setStreamResponses: (v) => { set({ streamResponses: v }); persist(get()) },
   setSendShortcut: (v) => { set({ sendShortcut: v }); persist(get()) },
   setReceivePrereleases: (v) => { set({ receivePrereleases: v }); persist(get()) },
-  setEngineBootstrap: ({ status, message, version, uptimeSeconds }) => {
+  setEngineBootstrap: ({ status, message, version, uptimeSeconds, setupCode }) => {
     const nextVersion = version ?? null
+    const nextSetupCode = status === 'setup_required' ? setupCode ?? null : null
     set((state) => {
       const nextStartedAt = resolveEngineStartedAt(state.engineStartedAt, status, uptimeSeconds)
       if (
         state.engineStatus === status &&
         state.engineMessage === message &&
+        state.engineSetupCode === nextSetupCode &&
         state.engineVersion === nextVersion &&
         state.engineStartedAt === nextStartedAt &&
         !(status === 'compatible' && state.engineAuthRejected)
@@ -836,6 +853,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       return {
         engineStatus: status,
         engineMessage: message,
+        engineSetupCode: nextSetupCode,
         engineVersion: nextVersion,
         engineStartedAt: nextStartedAt,
         engineProfiles: profilesWithCurrent(nextState),
@@ -898,11 +916,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
   setRuntimeConfigError: (message) => set({ runtimeConfigError: message }),
   setRuntimeConfigLoaded: (loaded) => set({ runtimeConfigLoaded: loaded }),
-  openSettings: () => set({ settingsOpen: true }),
+  openSettings: () => set({ settingsOpen: true, settingsTab: 'connection' }),
+  setSettingsTab: (settingsTab) => set({ settingsTab }),
   closeSettings: () => set({ settingsOpen: false }),
 }))
 
 function applyTheme(theme: Theme) {
+  if (typeof document === 'undefined') return
   document.documentElement.setAttribute('data-theme', theme)
 }
 

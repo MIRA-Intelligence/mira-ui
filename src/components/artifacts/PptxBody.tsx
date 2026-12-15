@@ -1,14 +1,32 @@
 import { useEffect, useRef, useState } from 'react'
+import JSZip from 'jszip'
 import { init } from 'pptx-preview'
 
 import { useSettingsStore } from '@/stores/settingsStore'
 import { t } from '@/i18n'
 
 import { fixSlideTextContrast } from './fixSlideTextContrast'
-import { patchPptxTemplateShapes } from './patchPptxTemplateShapes'
-import { patchPptxTextAlignment } from './patchPptxTextAlignment'
-import { patchPptxTextRuns } from './patchPptxTextRuns'
+import { patchPptxTemplateShapesInZip } from './patchPptxTemplateShapes'
+import { patchPptxTextAlignmentDocument } from './patchPptxTextAlignment'
+import { patchPptxTextRunsDocument } from './patchPptxTextRuns'
+import { mapSlideZip } from './pptxXml'
 import { useFileBuffer } from './useFileBuffer'
+
+export async function patchPptxForPreview(buffer: ArrayBuffer): Promise<ArrayBuffer> {
+  let zip: JSZip
+  try {
+    zip = await JSZip.loadAsync(buffer)
+  } catch {
+    return buffer
+  }
+  const shapesChanged = await patchPptxTemplateShapesInZip(zip)
+  const slidesChanged = await mapSlideZip(zip, [
+    patchPptxTextAlignmentDocument,
+    patchPptxTextRunsDocument,
+  ])
+  if (!shapesChanged && !slidesChanged) return buffer
+  return zip.generateAsync({ type: 'arraybuffer' })
+}
 
 export function PptxBody({ url, prominent = false }: { url: string; prominent?: boolean }) {
   const lang = useSettingsStore((s) => s.language)
@@ -25,9 +43,7 @@ export function PptxBody({ url, prominent = false }: { url: string; prominent?: 
     const previewer = init(containerRef.current, { mode: 'list', width: 640 })
     let cancelled = false
     void (async () => {
-      const shaped = await patchPptxTemplateShapes(state.buffer)
-      const aligned = await patchPptxTextAlignment(shaped)
-      const buffer = await patchPptxTextRuns(aligned)
+      const buffer = await patchPptxForPreview(state.buffer)
       if (cancelled) return
       await previewer.preview(buffer)
       if (cancelled || !containerRef.current) return
