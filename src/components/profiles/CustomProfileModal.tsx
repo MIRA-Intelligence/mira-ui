@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useProfilesStore } from '@/stores/profilesStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { MarkdownContent } from '@/components/common/MarkdownContent'
@@ -38,9 +38,17 @@ export function CustomProfileModal({
   const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const initialized = useRef<string | null>(null)
 
   useEffect(() => {
-    if (!modalOpen) return
+    if (!modalOpen) {
+      initialized.current = null
+      return
+    }
+    // A late template fetch or reconnect must not replace an open draft.
+    const key = editingSlug ?? ''
+    if (initialized.current === key) return
+    initialized.current = key
     setError(null)
     setConfirmDelete(false)
     setEditorTab('edit')
@@ -56,13 +64,13 @@ export function CustomProfileModal({
   }, [modalOpen, editingSlug, editingProfile, lang, templates])
 
   useEffect(() => {
-    if (!modalOpen) return
+    if (!modalOpen || saving) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') closeModal()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [modalOpen, closeModal])
+  }, [modalOpen, closeModal, saving])
 
   if (!modalOpen) return null
 
@@ -82,7 +90,7 @@ export function CustomProfileModal({
     try {
       const saved = await saveProfile(
         { name: cleanName, description: description.trim(), content: cleanContent },
-        editingProfile?.slug ?? null,
+        editingSlug,
       )
       onActivateProfile(saved.id)
       closeModal()
@@ -117,7 +125,7 @@ export function CustomProfileModal({
       aria-label={t('customProfileModalTitle', lang)}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) closeModal()
+        if (!saving && event.target === event.currentTarget) closeModal()
       }}
     >
       <div className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] shadow-2xl text-[var(--color-text-primary)]">
@@ -129,6 +137,7 @@ export function CustomProfileModal({
           <button
             type="button"
             aria-label={lang === 'zh' ? '关闭' : 'Close'}
+            disabled={saving}
             onClick={closeModal}
             className="cursor-pointer rounded px-2 py-0.5 text-base text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
           >
@@ -147,6 +156,7 @@ export function CustomProfileModal({
               <aside className="w-full shrink-0 border-b border-[var(--color-border)] bg-[var(--color-bg-primary)]/40 p-3 sm:w-52 sm:border-b-0 sm:border-r overflow-y-auto">
                 <button
                   type="button"
+                  disabled={saving}
                   onClick={openCreateModal}
                   className={cn(
                     'mb-2 flex w-full cursor-pointer items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors',
@@ -163,6 +173,7 @@ export function CustomProfileModal({
                     <button
                       key={item.id}
                       type="button"
+                      disabled={saving}
                       onClick={() => openEditModal(item.slug)}
                       className={cn(
                         'block w-full cursor-pointer truncate rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',

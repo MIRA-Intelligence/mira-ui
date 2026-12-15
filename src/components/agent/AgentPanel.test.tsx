@@ -382,8 +382,11 @@ describe('AgentPanel keyboard behavior', () => {
     expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled()
   })
 
-  it('sends selected Skills as structured message metadata', () => {
+  it.each(['project', 'normal'] as const)('sends selected Skills as structured message metadata in busy %s mode', (appMode) => {
     const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    useProjectStore.setState({ appMode })
+    useChatStore.setState({ activeChatId: 'chat-skills' })
+    useAgentStore.getState().markSessionPending(appMode === 'normal' ? 'chat-skills' : 'PRJ-0001', 'writer')
     useSkillPluginsStore.setState({
       load: vi.fn(async () => {}),
       refresh: vi.fn(async () => {}),
@@ -409,6 +412,12 @@ describe('AgentPanel keyboard behavior', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Skill' }))
     fireEvent.click(screen.getByRole('button', { name: '$mrstation' }))
+    if (appMode === 'normal') {
+      expect(screen.getByRole('button', { name: 'Ask about task' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Queue new task' })).toHaveAttribute('aria-pressed', 'true')
+    } else {
+      expect(screen.queryByTestId('busy-actions')).toBeNull()
+    }
     const textarea = screen.getByRole('textbox')
     fireEvent.change(textarea, { target: { value: 'analyze this dataset' } })
     fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' })
@@ -418,6 +427,9 @@ describe('AgentPanel keyboard behavior', () => {
       selected_skill_ids: ['mrstation'],
       turn_id: expect.any(String),
     }))
+    const sent = sendSpy.mock.calls.find(([p]) => p.type === 'message')![0]
+    expect(sent.busy_action).toBe(appMode === 'normal' ? 'queue' : undefined)
+    expect(sent).not.toHaveProperty('target_turn_id')
   })
 
   it('re-reads the Skill list when the picker opens, so a just-installed Skill is searchable', async () => {
@@ -479,6 +491,77 @@ describe('AgentPanel keyboard behavior', () => {
     expect(currentStep).toBeInTheDocument()
     expect(currentStep).toHaveClass('truncate', 'whitespace-nowrap')
     expect(screen.queryByText('Mira is thinking...')).toBeNull()
+  })
+
+  it('updates the live wait without tool history and does not revive a timed-out call', () => {
+    useSettingsStore.setState({ showToolCallHistory: false, showProgressMessages: false })
+    useProjectStore.setState({ appMode: 'normal' })
+    useChatStore.setState({ activeChatId: 'chat-a' })
+    const session_id = 'chat-a'
+    const send = useAgentStore.getState().handleWsMessage
+    const ping = (wait: unknown) => act(() => send({
+      type: 'progress', session_id, content: 'private payload',
+      metadata: { _activity_ping: true, _progress: true, turn_id: 't', _subagent_wait: wait },
+    }))
+    const first = { id: 'a', label: 'Cohort', status: 'running', step: 1, phase: 'model' }
+    const second = { id: 'b', label: 'Review', status: 'running', step: 2, phase: 'tools', tool: 'search' }
+    send({ type: 'turn_started', session_id, content: '', metadata: { turn_id: 't' } })
+    send({ type: 'tool_call', session_id, content: 'wait_subagents({"timeout":60})' })
+    render(<AgentPanel />)
+    expect(screen.getByRole('status')).toHaveTextContent('Mira is thinking...')
+
+    ping({ elapsed_s: 0, timeout_s: 60, tasks: [first, second] })
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('Waiting for subagents · 2/2 left · 0s elapsed')
+    expect(status).toHaveTextContent('Step 1 · Calling model')
+    expect(status).toHaveTextContent('Step 2 · Running tool search')
+    expect(screen.queryByText(/wait_subagents|private payload/)).toBeNull()
+    ping({ elapsed_s: 47, timeout_s: 60, tasks: [
+      { ...first, status: 'ok', result: 'private result' },
+      { ...second, step: 3, phase: 'retrying', tool: undefined },
+    ] })
+    expect(status).toHaveTextContent('1/2 left · 47s elapsed')
+    expect(screen.getByText('Cohort').closest('li')).toHaveTextContent('Completed')
+    expect(screen.getByText('Review').closest('li')).toHaveTextContent('Step 3 · Retrying model')
+    expect(status).not.toHaveTextContent(/private|search/)
+    act(() => useChatStore.setState({ activeChatId: 'chat-b' }))
+    expect(screen.queryByText('Review')).toBeNull()
+    act(() => useChatStore.setState({ activeChatId: 'chat-a' }))
+    expect(screen.getByText('Review')).toBeInTheDocument()
+    ping(null)
+    expect(screen.getByRole('status')).toHaveTextContent('Mira is thinking...')
+    expect(screen.queryByText(/wait_subagents|Review/)).toBeNull()
+    act(() => send({ type: 'tool_call', session_id, content: 'save()' }))
+    expect(screen.getByRole('status')).toHaveTextContent('Mira is running: save()')
+  })
+
+  it('localizes running and terminal task states and clears a stale workflow wait summary', () => {
+    useSettingsStore.setState({ language: 'zh' })
+    useWorkflowStore.setState({
+      selectedRunByProject: { 'PRJ-0001': 'run' },
+      activityByRun: { run: 'wait_subagents()' },
+    })
+    const ping = (wait: unknown) => act(() => useAgentStore.getState().handleWsMessage({
+      type: 'progress', session_id: 'PRJ-0001', content: '',
+      metadata: { workflow_run_id: 'run', _activity_ping: true, _progress: true, turn_id: 't', _subagent_wait: wait },
+    }))
+    render(<AgentPanel />)
+    ping({ elapsed_s: 72, timeout_s: 1800, tasks: [
+      { id: 'a', label: '查找', status: 'running', step: 0, phase: 'starting' },
+      { id: 'b', label: '校对', status: 'running', step: 4, phase: 'retrying' },
+      ...['error', 'cancelled', 'stopped', 'unknown'].map((status) => ({
+        id: status, label: status, status, step: 1, phase: 'model', error: 'private error',
+      })),
+    ] })
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('等待子代理 · 剩余 2/6 · 已等待 1 分 12 秒')
+    expect(status).toHaveTextContent('启动中')
+    expect(status).not.toHaveTextContent('第 0 步')
+    expect(status).toHaveTextContent('第 4 步 · 正在重试模型调用')
+    expect(status).toHaveTextContent(/失败.*已取消.*已停止.*状态未知/)
+    expect(status).not.toHaveTextContent(/private|wait_subagents/)
+    ping(null)
+    expect(screen.getByRole('status')).toHaveTextContent('Mira 正在努力思考...')
   })
 
   it('condenses and truncates a long current step to one line', () => {
@@ -615,6 +698,49 @@ describe('AgentPanel keyboard behavior', () => {
     expect(screen.queryByText('Mira is thinking...')).toBeNull()
   })
 
+  it('sends a fresh Quick Chat with the Research default and no previous Team run metadata', () => {
+    const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}))
+    useProjectStore.setState({ agentProfile: 'team' })
+    useWorkflowStore.setState({ selectedRunByProject: { 'PRJ-0001': 'previous' } })
+    render(<AgentPanel />)
+    expect(screen.getByTestId('team-members-bar')).toBeVisible()
+    let id!: string
+    act(() => { id = useChatStore.getState().createChat() })
+    expect(screen.queryByTestId('team-members-bar')).toBeNull()
+    fireEvent.change(screen.getByTestId('agent-composer-input'), { target: { value: 'New chat' } })
+    fireEvent.click(screen.getByTestId('agent-send'))
+    const message = send.mock.calls.at(-1)?.[0]
+    expect(message).toMatchObject({ session_id: id, loop_mode: 'normal', agent_profile: 'research' })
+    expect(message).not.toHaveProperty('workflow_run_id')
+    expect(message).not.toHaveProperty('mode')
+  })
+
+  it('drops stale history and mention drafts when another workspace reuses a chat id', async () => {
+    const thread = { id: 'chat-same', title: '', createdAt: 0, updatedAt: 0 }
+    useChatStore.setState({ workspaceKey: 'old', activeChatId: thread.id, chats: [{ ...thread, agentProfile: 'team' }] })
+    useProjectStore.setState({ appMode: 'normal' })
+    let resolveHistory!: (response: Response) => void
+    const oldHistory = new Promise<Response>((resolve) => { resolveHistory = resolve })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (!String(url).includes('/chat-same/history')) return Response.json({})
+      return useChatStore.getState().workspaceKey === 'old' ? oldHistory : Response.json({ agent_profile: 'engineer', entries: [] })
+    })
+    render(<AgentPanel />)
+    fireEvent.change(screen.getByTestId('agent-composer-input'), { target: { value: '@Cr', selectionStart: 3 } })
+    expect(screen.getByRole('listbox')).toBeVisible()
+    await act(async () => useChatStore.setState({ workspaceKey: 'new', chats: [thread] }))
+    await act(async () => resolveHistory(Response.json({
+      agent_profile: 'team',
+      entries: [{ id: 'old', timestamp: '', type: 'response', content: 'Old workspace', metadata: { speaker: 'critic' } }],
+    })))
+    expect(useChatStore.getState().chats[0].agentProfile).toBe('engineer')
+    expect(screen.getByTestId('agent-composer-input')).toHaveValue('')
+    expect(screen.queryByTestId('team-members-bar')).toBeNull()
+    expect(screen.queryByText('Old workspace')).toBeNull()
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
   it('sends quick chat messages on the active chat thread without a project', () => {
     const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
     useChatStore.setState({
@@ -646,6 +772,133 @@ describe('AgentPanel keyboard behavior', () => {
       .map((call) => call[0])
       .find((payload) => payload?.type === 'message')
     expect(messageCall).not.toHaveProperty('agent_profile')
+    expect(messageCall).not.toHaveProperty('busy_action')
+    expect(messageCall).not.toHaveProperty('target_turn_id')
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ type: 'stop', turn_id: messageCall!.turn_id }))
+  })
+
+  it('keeps the writer and wait through Quick Chat questions, instructions and queue acknowledgments', () => {
+    const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    const session_id = 'chat-wait'
+    useProjectStore.setState({ appMode: 'normal', mode: 'auto' })
+    useChatStore.setState({ activeChatId: session_id })
+    const receive = useAgentStore.getState().handleWsMessage
+    receive({ type: 'turn_started', session_id, content: '', metadata: { turn_id: 'writer' } })
+    receive({
+      type: 'progress', session_id, content: '',
+      metadata: { _activity_ping: true, turn_id: 'writer', _subagent_wait: {
+        elapsed_s: 17, tasks: [{ id: 'source', label: 'Select source-backed tools', status: 'error', phase: 'tools', step: 2 }],
+      } },
+    })
+    render(<AgentPanel />)
+    const ask = screen.getByRole('button', { name: 'Ask about task' })
+    expect(ask).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('busy-actions')).toHaveTextContent('Read-only')
+    const question = '为什么‘Select source-backed tools’失败了？'
+    const ids = new Set(['writer'])
+    for (const [action, label] of [
+      ['ask', 'Ask about task'], ['steer', 'Steer current task'], ['queue', 'Queue new task'],
+    ] as const) {
+      if (action !== 'ask') fireEvent.click(screen.getByRole('button', { name: label }))
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: question } })
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
+      const msg = send.mock.calls[send.mock.calls.length - 1][0]
+      expect(msg).toMatchObject({ type: 'message', session_id, loop_mode: 'normal', content: question, busy_action: action })
+      expect(msg.turn_id).toEqual(expect.any(String))
+      expect(ids.has(msg.turn_id!)).toBe(false)
+      ids.add(msg.turn_id!)
+      if (action === 'queue') expect(msg).not.toHaveProperty('target_turn_id')
+      else expect(msg.target_turn_id).toBe('writer')
+      expect(ask).toHaveAttribute('aria-pressed', 'true')
+      act(() => receive({
+        type: 'response', session_id, content: `reply: ${action}`,
+        metadata: { _side_reply: true, turn_id: msg.turn_id, busy_action: action, parent_turn_id: 'writer' },
+      }))
+      expect(screen.getByText(`reply: ${action}`).closest('[data-side-reply]')).toHaveAttribute('data-side-reply', action)
+      expect(screen.getByRole('status')).toHaveTextContent('17s elapsed')
+      expect(useAgentStore.getState().activeTurnIdBySession[session_id]).toBe('writer')
+    }
+    expect(send.mock.calls.filter(([msg]) => msg.type === 'message')).toHaveLength(3)
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'stop', turn_id: 'writer' }))
+  })
+
+  it('restores a Team writer, keeps its bubble live and targets a queued task only after it starts', () => {
+    const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    const session_id = 'chat-team'
+    useProjectStore.setState({ appMode: 'normal' })
+    useChatStore.setState({
+      activeChatId: session_id,
+      chats: [{ id: session_id, title: 'Team', createdAt: 0, updatedAt: 0, agentProfile: 'team' }],
+    })
+    useSettingsStore.setState({ language: 'zh' })
+    const store = useAgentStore.getState()
+    store.syncActiveTurns(session_id, [{ turn_id: 'restored', workflow_run_id: null }])
+    const delta = (content: string) => store.handleWsMessage({
+      type: 'stream_delta', session_id, content, metadata: { speaker: 'critic', stream_id: 'draft' },
+    })
+    delta('Original')
+    render(<AgentPanel />)
+    const submit = (value: string) => {
+      fireEvent.change(screen.getByRole('textbox'), { target: { value } })
+      fireEvent.click(screen.getByTestId('agent-send'))
+      return send.mock.calls[send.mock.calls.length - 1][0]
+    }
+    expect(screen.getByRole('button', { name: '追问' })).toHaveAttribute('aria-pressed', 'true')
+    expect(submit('@Critic rewrite the results')).toMatchObject({
+      busy_action: 'ask', agent_profile: 'team', target_turn_id: 'restored',
+    })
+    fireEvent.click(screen.getByRole('button', { name: '排队新任务' }))
+    const queued = submit('Next')
+    expect(queued.busy_action).toBe('queue')
+    expect(queued).not.toHaveProperty('target_turn_id')
+    act(() => {
+      store.handleWsMessage({
+        type: 'response', session_id, content: 'Queued.',
+        metadata: { _side_reply: true, busy_action: 'queue', turn_id: queued.turn_id, parent_turn_id: 'restored' },
+      })
+      delta(' reply')
+      store.flushStreamDeltas()
+    })
+    expect(screen.getByTestId('team-bubble-critic')).toHaveTextContent('Original reply')
+    expect(screen.getByText('Queued.')).toBeVisible()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(useAgentStore.getState().activeTurnIdBySession[session_id]).toBe('restored')
+    act(() => {
+      store.handleWsMessage({ type: 'turn_finished', session_id, content: '', metadata: { turn_id: 'restored' } })
+      store.handleWsMessage({ type: 'turn_started', session_id, content: '', metadata: { turn_id: queued.turn_id } })
+    })
+    fireEvent.click(screen.getByRole('button', { name: '补充指令' }))
+    expect(submit('Add a note')).toMatchObject({ busy_action: 'steer', target_turn_id: queued.turn_id })
+    fireEvent.click(screen.getByTestId('agent-stop'))
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'stop', turn_id: queued.turn_id }))
+  })
+
+  it('queues commands explicitly and never targets a side message when the writer is unknown after reconnect', () => {
+    const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    const session_id = 'chat-reconnect'
+    useProjectStore.setState({ appMode: 'normal' })
+    useChatStore.setState({ activeChatId: session_id })
+    const store = useAgentStore.getState()
+    store.markSessionPending(session_id, 'old')
+    store.setConnected(false)
+    store.setConnected(true)
+    store.handleWsMessage({ type: 'tool_call', session_id, content: 'source_check()' })
+    render(<AgentPanel />)
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: '/help' } })
+    expect(screen.getByRole('button', { name: 'Steer current task' })).toBeDisabled()
+    expect(screen.getByTestId('busy-actions')).toHaveTextContent('Commands, skills and attachments run as queued tasks')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ busy_action: 'queue', content: '/help' }))
+    fireEvent.change(input, { target: { value: '/tmp/example.md is missing' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ busy_action: 'ask' }))
+    expect(send.mock.calls.every(([msg]) => msg.target_turn_id === undefined)).toBe(true)
+    expect(screen.getByRole('status')).toHaveTextContent('Mira is running: source_check()')
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'stop', turn_id: undefined }))
   })
 
   it('promotes a chat into a chosen workflow from the dropdown', () => {
@@ -817,6 +1070,117 @@ describe('AgentPanel talking to a module Run', () => {
     useSettingsStore.setState({ language: 'en' })
     useProjectStore.setState({ appMode: 'project', selectedTaskId: 'PRJ-0001', activeStage: 'modules', mode: 'manual', agentProfile: 'research' })
     useAgentStore.setState({ connected: true })
+  })
+
+  it('keeps Team roles, mentions, questions, and stop ownership scoped to the selected run', () => {
+    const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}))
+    const run = makeRun('paused')
+    const other = { ...run, run_id: 'other' }
+    const project = run.project_id
+    const key = `${project}:run:${run.run_id}`
+    useProjectStore.setState({ agentProfile: 'team' })
+    useWorkflowStore.setState({
+      snapshots: { [project]: { ...snapshotOf(run), runs: [run, other] } },
+      selectedRunByProject: { [project]: run.run_id },
+    })
+    render(<AgentPanel />)
+    expect(screen.getByTestId('team-members-bar')).toBeVisible()
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: '@St', selectionStart: 3 } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(input).toHaveValue('@Student ')
+    fireEvent.change(input, { target: { value: '@Student check the data' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'message', session_id: project, workflow_run_id: run.run_id, workflow_module_type: 'initiation',
+      agent_profile: 'team', loop_mode: 'project', content: '@Student check the data',
+    }))
+    const receive = useAgentStore.getState().handleWsMessage
+    const metadata = { workflow_run_id: run.run_id, turn_id: 'writer' }
+    act(() => {
+      receive({ type: 'turn_started', session_id: project, content: '', metadata })
+      receive({ type: 'stream_delta', session_id: project, content: 'Checking', metadata: { ...metadata, speaker: 'student' } })
+      receive({ type: 'stream_end', session_id: project, content: '', metadata: { ...metadata, speaker: 'student' } })
+      receive({ type: 'user_interaction', session_id: project, content: '', metadata: {
+        ...metadata,
+        user_interaction: { kind: 'question', interaction_id: 'ask', speaker: 'student', task_id: 'task-1',
+          questions: [{ id: 'q', question: 'Which dataset?', kind: 'text', options: [] }] },
+      } })
+    })
+    expect(useAgentStore.getState().logsByProject[key].map((entry) => entry.metadata)).toMatchObject([
+      { speaker: 'user', workflow_run_id: run.run_id }, { speaker: 'student', workflow_run_id: run.run_id },
+    ])
+    expect(screen.getByTestId('team-bubble-student')).toHaveTextContent('Checking')
+    expect(screen.getByTestId('ask-user-card')).toHaveTextContent('Which dataset?')
+    expect(screen.queryByTestId('busy-actions')).toBeNull()
+    fireEvent.change(input, { target: { value: '@Cr', selectionStart: 3 } })
+    expect(screen.getByRole('listbox')).toBeVisible()
+    act(() => useWorkflowStore.getState().selectRun(project, other.run_id))
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(screen.queryByTestId('team-bubble-student')).toBeNull()
+    expect(screen.queryByTestId('ask-user-card')).toBeNull()
+    act(() => useWorkflowStore.getState().selectRun(project, run.run_id))
+    fireEvent.click(screen.getByTestId('agent-stop'))
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'stop', session_id: project, workflow_run_id: run.run_id, turn_id: 'writer',
+    }))
+  })
+
+  it('enqueues a created run without losing its custom profile or inheriting Team from history', async () => {
+    const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    const commandRun = vi.fn().mockResolvedValue(undefined)
+    const run = makeRun('created')
+    useProjectStore.setState({ agentProfile: 'custom:review' })
+    useWorkflowStore.setState({
+      snapshots: { 'PRJ-0001': snapshotOf(run) }, selectedRunByProject: { 'PRJ-0001': run.run_id }, commandRun,
+    })
+    useAgentStore.getState().addLog('PRJ-0001:run:run-init', {
+      id: 'old', timestamp: '', content: 'Previous proposal', type: 'response', metadata: { speaker: 'supervisor' },
+    })
+    render(<AgentPanel />)
+    expect(screen.queryByTestId('team-members-bar')).toBeNull()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Check this' } })
+    fireEvent.click(screen.getByTestId('agent-send'))
+    expect(commandRun).toHaveBeenCalledWith('PRJ-0001', run.run_id, 'enqueue')
+    await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'message', session_id: 'PRJ-0001', workflow_run_id: run.run_id, workflow_module_type: 'initiation',
+      agent_profile: 'custom:review', loop_mode: 'project', content: 'Check this',
+    })))
+  })
+
+  it.each(['resolve', 'reject'])('ignores a cancelled Team enqueue that later settles (%s) during a new turn', async (result) => {
+    const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    const run = makeRun('created')
+    const key = `${run.project_id}:run:${run.run_id}`
+    let finish!: () => void
+    const commandRun = vi.fn().mockReturnValue(new Promise<void>((resolve, reject) => {
+      finish = () => result === 'resolve' ? resolve() : reject(new Error('cancelled'))
+    }))
+    useProjectStore.setState({ agentProfile: 'team' })
+    useWorkflowStore.setState({
+      snapshots: { [run.project_id]: snapshotOf(run) },
+      selectedRunByProject: { [run.project_id]: run.run_id }, commandRun,
+    })
+    render(<AgentPanel />)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Cancelled draft' } })
+    fireEvent.click(screen.getByTestId('agent-send'))
+    const writer = useAgentStore.getState().activeTurnIdBySession[key]
+    expect(writer).toEqual(expect.any(String))
+    fireEvent.click(screen.getByTestId('agent-stop'))
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'stop', turn_id: writer, workflow_run_id: run.run_id,
+    }))
+    await act(async () => {
+      const store = useAgentStore.getState()
+      store.handleWsMessage({ type: 'stop_ack', session_id: run.project_id, content: '', metadata: { workflow_run_id: run.run_id } })
+      store.markSessionPending(key, 'new-turn')
+      finish()
+    })
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'message' }))
+    expect(useAgentStore.getState().activeTurnIdBySession[key]).toBe('new-turn')
+    expect(useAgentStore.getState().isSessionStreaming(key)).toBe(true)
   })
 
   it('sends a revision request for a completed Run with the selected deliverable', () => {

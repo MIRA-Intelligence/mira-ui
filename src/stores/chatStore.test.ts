@@ -40,6 +40,7 @@ describe('chatStore', () => {
     expect(useProjectStore.getState().appMode).toBe('normal')
     const stored = JSON.parse(localStorage.getItem('mira.chats:ws1') || '[]')
     expect(stored[0].id).toBe(id)
+    expect(stored[0].agentProfile).toBe('research')
   })
 
   it('loadForWorkspace reads persisted chats', () => {
@@ -50,6 +51,17 @@ describe('chatStore', () => {
     useChatStore.getState().loadForWorkspace('ws2')
     expect(useChatStore.getState().chats).toHaveLength(1)
     expect(useChatStore.getState().chats[0].title).toBe('Hi')
+  })
+
+  it('keeps valid custom profiles scoped to their workspace and rejects malformed persisted ids', () => {
+    const thread = { id: 'chat-x', title: 'Same id', createdAt: 1, updatedAt: 1 }
+    localStorage.setItem('mira.chats:ws1', JSON.stringify([{ ...thread, agentProfile: 'custom:qa-review_2' }]))
+    localStorage.setItem('mira.chats:ws2', JSON.stringify([{ ...thread, agentProfile: 'custom:bad name' }]))
+    const { loadForWorkspace } = useChatStore.getState()
+    loadForWorkspace('ws2')
+    expect(useChatStore.getState().chats[0].agentProfile).toBe('research')
+    loadForWorkspace('ws1')
+    expect(useChatStore.getState().chats[0].agentProfile).toBe('custom:qa-review_2')
   })
 
   it('renameChat trims, caps length and ignores empty titles', () => {

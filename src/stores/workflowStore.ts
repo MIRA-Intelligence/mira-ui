@@ -58,6 +58,13 @@ interface WorkflowState {
 
 const _inFlightProjectLoads = new Map<string, Promise<void>>()
 const _trailingProjectLoads = new Set<string>()
+let workspaceRevision = 0
+
+// A project switch keeps background runs alive. A workspace change invalidates
+// them, including the follow-up message sent by the caller after a command.
+function requireCurrentWorkspace(revision: number) {
+  if (revision !== workspaceRevision) throw new Error('Workspace changed')
+}
 
 export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   snapshots: {},
@@ -68,6 +75,7 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   selectedCandidateByProject: {},
 
   loadProject: async (projectId) => {
+    const revision = workspaceRevision
     const existing = _inFlightProjectLoads.get(projectId)
     if (existing) {
       _trailingProjectLoads.add(projectId)
@@ -82,6 +90,7 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
         }))
         try {
           const snapshot = await fetchWorkflowSnapshot(projectId)
+          if (revision !== workspaceRevision) return
           set((state) => {
             const current = state.snapshots[projectId]
             const accepted = !current || snapshot.project_sequence >= current.project_sequence
@@ -100,6 +109,7 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
             }
           })
         } catch (error) {
+          if (revision !== workspaceRevision) return
           set((state) => ({
             loadingByProject: { ...state.loadingByProject, [projectId]: false },
             errorByProject: {
@@ -114,14 +124,15 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     const promise = runLoad().finally(() => {
       if (_inFlightProjectLoads.get(projectId) === promise) {
         _inFlightProjectLoads.delete(projectId)
+        _trailingProjectLoads.delete(projectId)
       }
-      _trailingProjectLoads.delete(projectId)
     })
     _inFlightProjectLoads.set(projectId, promise)
     return promise
   },
 
   createRun: async (projectId, moduleType, intent, options) => {
+    const revision = workspaceRevision
     let moduleData = { ...options?.moduleData }
     let inputArtifactIds = options?.inputArtifactIds
     const selection = moduleData.upstream_selection as Record<string, unknown> | undefined
@@ -156,6 +167,7 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
       inputs: inputArtifactIds?.map((artifact_id) => ({ artifact_id })),
       enqueue: options?.enqueue,
     })
+    requireCurrentWorkspace(revision)
     set((state) => {
       const candidates = { ...state.selectedCandidateByProject[projectId] }
       candidates[moduleType] = { runId: receipt.run_id, itemId: receipt.run_id }
@@ -174,14 +186,18 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
       }
     })
     await get().loadProject(projectId)
+    requireCurrentWorkspace(revision)
     return receipt.run_id
   },
 
   commandRun: async (projectId, runId, commandType, payload) => {
+    const revision = workspaceRevision
     const run = get().snapshots[projectId]?.runs.find((item) => item.run_id === runId)
     if (!run) throw new Error(`Run not found: ${runId}`)
     await commandWorkflowRun(projectId, runId, commandType, run.revision, payload)
+    requireCurrentWorkspace(revision)
     await get().loadProject(projectId)
+    requireCurrentWorkspace(revision)
   },
 
   setHandoffMode: async (projectId, mode) => {
@@ -321,6 +337,7 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     }
   }),
   clear: () => {
+    workspaceRevision++
     _inFlightProjectLoads.clear()
     _trailingProjectLoads.clear()
     set({

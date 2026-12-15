@@ -201,12 +201,12 @@ export function QuickExplainPopover({
 
       {/* Selected snippet strip */}
       <div className="border-b border-[var(--color-border)] bg-[var(--color-bg-primary)]/60 px-3.5 py-2 shrink-0">
-        <p
+        <div
           title={selectedText}
-          className="line-clamp-2 border-l-2 border-[var(--color-accent)] pl-2 text-[11px] leading-relaxed text-[var(--color-text-secondary)]"
+          className="mira-compact-math max-h-20 overflow-y-auto border-l-2 border-[var(--color-accent)] pl-2 text-[11px] leading-relaxed text-[var(--color-text-secondary)]"
         >
-          {selectedText}
-        </p>
+          <MarkdownContent content={selectedText} />
+        </div>
       </div>
 
       {/* Ephemeral conversation messages */}
@@ -214,8 +214,8 @@ export function QuickExplainPopover({
         {messages.map((msg, idx) => (
           <div key={idx} className={msg.role === 'user' ? 'flex justify-end' : 'space-y-1'}>
             {msg.role === 'user' ? (
-              <div className="max-w-[88%] rounded-lg bg-[var(--color-accent)]/15 px-2.5 py-1.5 text-xs leading-relaxed whitespace-pre-wrap text-[var(--color-text-primary)]">
-                {msg.content}
+              <div className="mira-compact-math max-w-[88%] rounded-lg bg-[var(--color-accent)]/15 px-2.5 py-1.5 text-xs leading-relaxed text-[var(--color-text-primary)]">
+                <MarkdownContent content={msg.content} />
               </div>
             ) : (
               <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-3 py-2 text-xs leading-relaxed">

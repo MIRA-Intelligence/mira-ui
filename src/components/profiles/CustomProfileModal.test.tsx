@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PipelineProgress } from '@/components/pipeline/PipelineProgress'
 import { useProjectStore } from '@/stores/projectStore'
@@ -14,7 +14,7 @@ describe('Unified Profile switcher & Custom AGENTS.md modal', () => {
       apiUrl: 'http://127.0.0.1:18890/api',
     })
     useAgentStore.setState({ connected: true, streamingBySession: {} })
-    useProjectStore.setState({ appMode: 'normal', selectedTaskId: null, agentProfile: 'research' })
+    useProjectStore.setState({ appMode: 'normal', tasks: [], selectedTaskId: null, agentProfile: 'research' })
     useChatStore.setState({
       workspaceKey: '/tmp/ws',
       chats: [{ id: 'chat-prof-1', title: 'Chat 1', createdAt: 1, updatedAt: 1 }],
@@ -84,6 +84,9 @@ describe('Unified Profile switcher & Custom AGENTS.md modal', () => {
     const contentInput = screen.getByTestId('custom-profile-content-input')
     fireEvent.change(nameInput, { target: { value: '放射科审稿' } })
     fireEvent.change(contentInput, { target: { value: '# 放射科审稿\n检查统计学假设与外部验证集。' } })
+    await act(async () => useProfilesStore.getState().load())
+    expect(nameInput).toHaveValue('放射科审稿')
+    expect(contentInput).toHaveValue('# 放射科审稿\n检查统计学假设与外部验证集。')
     fireEvent.click(screen.getByTestId('custom-profile-save-btn'))
 
     await waitFor(() => {
@@ -97,6 +100,94 @@ describe('Unified Profile switcher & Custom AGENTS.md modal', () => {
     // Newly created custom profile appears in the switcher and is activated on the active chat!
     expect(screen.getByRole('button', { name: '放射科审稿' })).toHaveAttribute('aria-pressed', 'true')
     expect(useChatStore.getState().chats[0].agentProfile).toBe('custom:rad-review')
+  })
+
+  it('does not treat a fast create as a full profile list or reset other threads while the list is pending', async () => {
+    const existing = { id: 'custom:existing', slug: 'existing', name: 'Existing' }
+    const created = { id: 'custom:new', slug: 'new', name: 'New' }
+    useChatStore.setState({ chats: [
+      ...useChatStore.getState().chats,
+      { id: 'chat-other', title: 'Other', createdAt: 1, updatedAt: 1, agentProfile: 'custom:existing' },
+    ] })
+    let finish!: (response: Response) => void
+    const first = new Promise<Response>((resolve) => { finish = resolve })
+    const request = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(first)
+      .mockImplementation(async (_, init) => init?.method === 'POST'
+        ? Response.json({ profile: created })
+        : Response.json({ custom: [existing, created] }))
+    render(<PipelineProgress />)
+    fireEvent.click(screen.getByTestId('add-custom-profile-btn'))
+    fireEvent.change(screen.getByTestId('custom-profile-name-input'), { target: { value: 'New' } })
+    fireEvent.click(screen.getByTestId('custom-profile-save-btn'))
+    await waitFor(() => expect(screen.queryByTestId('custom-profile-modal')).toBeNull())
+    await act(async () => finish(Response.json({ custom: [existing] })))
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(screen.getByRole('button', { name: 'Existing' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'New' })).toHaveAttribute('aria-pressed', 'true')
+    expect(useChatStore.getState().chats.map((chat) => chat.agentProfile)).toEqual(['custom:new', 'custom:existing'])
+  })
+
+  it('falls back only for unavailable custom profiles on an older engine, leaving built-ins usable', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('', { status: 404 }))
+    useSettingsStore.setState({ language: 'en' })
+    useChatStore.setState({ chats: [
+      { id: 'chat-prof-1', title: 'Chat 1', createdAt: 1, updatedAt: 1, agentProfile: 'custom:gone' },
+      { id: 'chat-prof-2', title: 'Chat 2', createdAt: 2, updatedAt: 2, agentProfile: 'team' },
+    ] })
+    render(<PipelineProgress />)
+    await waitFor(() => expect(useProfilesStore.getState().supported).toBe(false))
+    expect(useChatStore.getState().chats.map((chat) => chat.agentProfile)).toEqual(['research', 'team'])
+    expect(screen.getByRole('button', { name: 'Research' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByTestId('add-custom-profile-btn'))
+    expect(screen.getByTestId('custom-profile-modal')).toHaveTextContent('does not support custom profiles')
+    expect(screen.queryByTestId('custom-profile-save-btn')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Team' }))
+    expect(useChatStore.getState().chats[0].agentProfile).toBe('team')
+  })
+
+  it('ignores a late profile list from the previous engine and preserves the selection on a transient failure', async () => {
+    let finish!: (response: Response) => void
+    const first = new Promise<Response>((resolve) => { finish = resolve })
+    const request = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(first)
+      .mockImplementation(async () => new Response('', { status: 503 }))
+    render(<PipelineProgress />)
+    act(() => useSettingsStore.setState({ apiUrl: 'https://second.example/api' }))
+    expect(request).toHaveBeenCalledWith('https://second.example/api/profiles')
+    act(() => useChatStore.getState().setChatProfile('chat-prof-1', 'custom:second'))
+    await act(async () => finish(Response.json({ custom: [{ id: 'custom:first', slug: 'first', name: 'Other engine' }] })))
+    expect(screen.queryByText('Other engine')).toBeNull()
+    expect(useChatStore.getState().chats[0].agentProfile).toBe('custom:second')
+  })
+
+  it('saves and deletes a project profile, persisting research and clearing only matching threads', async () => {
+    const profile = { id: 'custom:review', slug: 'review', name: 'Review', description: '', content: '# Review' }
+    const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/profiles')) return Response.json({ custom: [profile] })
+      if (init?.method === 'DELETE') return Response.json({ ok: true, id: profile.id })
+      return Response.json(JSON.parse(String(init?.body)))
+    })
+    useSettingsStore.setState({ language: 'en' })
+    useProjectStore.setState({ appMode: 'project', selectedTaskId: 'PRJ-1' })
+    useChatStore.setState({ chats: [
+      { id: 'chat-prof-1', title: 'Chat 1', createdAt: 1, updatedAt: 1, agentProfile: 'team' },
+      { id: 'chat-prof-2', title: 'Chat 2', createdAt: 2, updatedAt: 2, agentProfile: 'custom:review' },
+    ] })
+    render(<PipelineProgress />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
+    expect(useProjectStore.getState().agentProfile).toBe('custom:review')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit custom AGENTS.md: Review' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }))
+    await waitFor(() => expect(screen.queryByTestId('custom-profile-modal')).toBeNull())
+    expect(useProjectStore.getState().agentProfile).toBe('research')
+    expect(useChatStore.getState().chats.map((chat) => chat.agentProfile)).toEqual(['team', 'research'])
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'PATCH').map(([url, init]) => [
+      String(url), JSON.parse(String(init?.body)).agent_profile,
+    ])).toEqual([
+      ['http://127.0.0.1:18890/api/projects/PRJ-1/meta', 'custom:review'],
+      ['http://127.0.0.1:18890/api/projects/PRJ-1/meta', 'research'],
+    ])
   })
 
   it('supports editing, previewing, and deleting an active custom profile with fallback to research', async () => {

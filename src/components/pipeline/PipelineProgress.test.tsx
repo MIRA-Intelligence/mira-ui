@@ -1,8 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PipelineProgress } from './PipelineProgress'
 import { useAgentStore } from '@/stores/agentStore'
+import { useChatStore } from '@/stores/chatStore'
+import { useProfilesStore } from '@/stores/profilesStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUiStore } from '@/stores/uiStore'
@@ -42,6 +44,7 @@ function makeTask(running: boolean) {
 describe('PipelineProgress agent profile switch', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    useProfilesStore.getState().reset()
     useAgentStore.setState(initialAgentState, true)
     useProjectStore.setState(initialProjectState, true)
     useSettingsStore.setState(initialSettingsState, true)
@@ -104,6 +107,42 @@ describe('PipelineProgress agent profile switch', () => {
     expect(engineer).toBeDisabled()
     fireEvent.click(engineer)
     expect(useProjectStore.getState().agentProfile).toBe('research')
+  })
+
+  it('locks the project profile for run-scoped streaming, but not a different project or chat', () => {
+    useProjectStore.setState({ tasks: [makeTask(false)], selectedTaskId: 'PRJ-0001' })
+    useAgentStore.setState({ streamingBySession: { 'PRJ-0001:run:first': true } })
+    render(<PipelineProgress />)
+    const team = screen.getByRole('button', { name: 'Team' })
+    expect(team).toBeDisabled()
+    expect(screen.getByTestId('add-custom-profile-btn')).toBeDisabled()
+    expect(screen.getByText('Working...')).toBeVisible()
+    act(() => useAgentStore.setState({ streamingBySession: { 'PRJ-0001:run:first': false, 'PRJ-00010:run:first': true, 'chat-a': true } }))
+    expect(team).toBeEnabled()
+    expect(screen.queryByText('Working...')).toBeNull()
+  })
+
+  it.each(['run', 'workspace'])('does not activate a late profile save after a %s change', async (change) => {
+    let finish!: (response: Response) => void
+    const saving = new Promise<Response>((resolve) => { finish = resolve })
+    const profile = { id: 'custom:review', slug: 'review', name: 'Review' }
+    vi.mocked(fetch).mockImplementation(async (_, init) => init?.method === 'POST' ? saving : Response.json({ custom: [] }))
+    useChatStore.setState({ workspaceKey: 'before' })
+    useProjectStore.setState({ tasks: [makeTask(false)], selectedTaskId: 'PRJ-0001', agentProfile: 'team' })
+    useAgentStore.setState({ connected: true })
+    render(<PipelineProgress />)
+    fireEvent.click(screen.getByTestId('add-custom-profile-btn'))
+    fireEvent.change(screen.getByTestId('custom-profile-name-input'), { target: { value: profile.name } })
+    fireEvent.click(screen.getByTestId('custom-profile-save-btn'))
+    if (change === 'run') {
+      act(() => useAgentStore.getState().markSessionPending('PRJ-0001:run:one', 'writer'))
+    } else {
+      act(() => useChatStore.setState({ workspaceKey: 'after' }))
+    }
+    await act(async () => finish(Response.json({ profile })))
+    expect(useProjectStore.getState().agentProfile).toBe('team')
+    expect(useProfilesStore.getState().customProfiles).toHaveLength(change === 'run' ? 1 : 0)
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
   })
 
   it('does not expose experiment acceptance mode globally', () => {

@@ -1,12 +1,15 @@
 import { Component, StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
+import 'katex/dist/katex.min.css'
 import './styles/globals.css'
 import { installRuntimeDiagnostics, recordDiagnostic, exportDiagnostics } from './services/diagnostics'
 import { useSettingsStore } from './stores/settingsStore'
 import { engineOrigin, installEngineAuth } from './services/engineAuth'
+import { installKatexCopyHandler } from './lib/katexSelection'
 
 installRuntimeDiagnostics(() => useSettingsStore.getState().apiUrl)
+installKatexCopyHandler()
 // Installed after diagnostics so the token is added before the request is traced.
 installEngineAuth((origin) => {
   const settings = useSettingsStore.getState()

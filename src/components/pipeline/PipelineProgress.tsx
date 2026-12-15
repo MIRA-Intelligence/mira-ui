@@ -8,8 +8,9 @@ import { useProfilesStore } from '@/stores/profilesStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUiStore } from '@/stores/uiStore'
 import { CustomProfileModal } from '@/components/profiles/CustomProfileModal'
+import { useConnectedEngine } from '@/hooks/useConnectedEngine'
 import { cn } from '@/lib/utils'
-import type { AgentProfile, BuiltinAgentProfile, PipelineStage } from '@/types'
+import { isCustomAgentProfile, type AgentProfile, type BuiltinAgentProfile, type PipelineStage } from '@/types'
 import { t } from '@/i18n'
 import type { I18nKey } from '@/i18n'
 
@@ -36,6 +37,25 @@ const BUILTIN_PROFILE_OPTIONS: Array<{ key: BuiltinAgentProfile; labelKey: 'engi
   { key: 'team', labelKey: 'teamMode' },
 ]
 
+function resetUnavailableProfiles(missing: (profile?: AgentProfile) => boolean) {
+  const { chats, setChatProfile } = useChatStore.getState()
+  for (const chat of chats) {
+    if (missing(chat.agentProfile)) setChatProfile(chat.id, 'research')
+  }
+  const { agentProfile, tasks } = useProjectStore.getState()
+  if (missing(agentProfile) || tasks.some((task) => missing(task.agentProfile))) {
+    useProjectStore.setState({
+      agentProfile: missing(agentProfile) ? 'research' : agentProfile,
+      tasks: tasks.map((task) => missing(task.agentProfile) ? { ...task, agentProfile: 'research' } : task),
+    })
+  }
+}
+
+function projectStreaming(streams: Record<string, boolean>, projectId: string | null) {
+  return !!projectId && (streams[projectId] || Object.keys(streams).some(
+    (key) => key.startsWith(`${projectId}:run:`) && streams[key],
+  ))
+}
 
 function stageBadge(task: ReturnType<typeof useProjectStore.getState>['tasks'][0], stage: PipelineStage): string | null {
   if (stage === 'modules') return null
@@ -80,28 +100,45 @@ export function PipelineProgress() {
     setAgentProfile: s.setAgentProfile,
   })))
   const connected = useAgentStore((s) => s.connected)
-  const isStreaming = useAgentStore((s) => (selectedTaskId ? (s.streamingBySession[selectedTaskId] ?? false) : false))
+  // Profile preferences belong to the project, even when its active writer
+  // belongs to a different module than the one currently in view.
+  const isStreaming = useAgentStore((s) => projectStreaming(s.streamingBySession, selectedTaskId))
+  const workspaceKey = useChatStore((s) => s.workspaceKey)
   const activeChatId = useChatStore((s) => s.activeChatId)
-  const activeChatProfile = useChatStore((s) => (
-    s.activeChatId ? s.chats.find((c) => c.id === s.activeChatId)?.agentProfile : undefined
-  ))
+  const chats = useChatStore((s) => s.chats)
+  const activeChatProfile = chats.find((chat) => chat.id === activeChatId)?.agentProfile
   const setChatProfile = useChatStore((s) => s.setChatProfile)
   const isChatStreaming = useAgentStore((s) => (activeChatId ? (s.streamingBySession[activeChatId] ?? false) : false))
   const customProfiles = useProfilesStore((s) => s.customProfiles)
+  const profilesLoaded = useProfilesStore((s) => s.loaded)
   const loadProfiles = useProfilesStore((s) => s.load)
+  const resetProfiles = useProfilesStore((s) => s.reset)
   const openCreateProfileModal = useProfilesStore((s) => s.openCreateModal)
   const openEditProfileModal = useProfilesStore((s) => s.openEditModal)
   const lang = useSettingsStore((s) => s.language)
-  const apiUrl = useSettingsStore((s) => s.apiUrl)
+  const engine = useConnectedEngine()?.engine
   const openSettings = useSettingsStore((s) => s.openSettings)
   const openSkillsPlugins = useUiStore((s) => s.openSkillsPlugins)
   const openProviders = useUiStore((s) => s.openProviders)
   const openMcp = useUiStore((s) => s.openMcp)
   const openKnowledge = useUiStore((s) => s.openKnowledge)
 
+  useLayoutEffect(() => {
+    if (engine) return resetProfiles
+  }, [engine, workspaceKey, resetProfiles])
+
   useEffect(() => {
-    if (connected) void loadProfiles()
-  }, [connected, apiUrl, loadProfiles])
+    if (connected && engine) void loadProfiles(engine.signal)
+  }, [connected, engine, workspaceKey, loadProfiles])
+
+  // A deletion, an older engine (404), or newly restored history may leave
+  // inactive threads or projects referencing a profile that no longer exists.
+  // Only reconcile against an authoritative list, never a transient failure.
+  useLayoutEffect(() => {
+    if (!profilesLoaded || !engine || engine.signal.aborted || customProfiles !== useProfilesStore.getState().customProfiles) return
+    const available = new Set(customProfiles.map((item) => item.id))
+    resetUnavailableProfiles((id) => isCustomAgentProfile(id) && !available.has(id))
+  }, [engine, profilesLoaded, customProfiles, chats, agentProfile, tasks])
 
   const task = tasks.find((item) => item.id === selectedTaskId)
   const hasRunningExperiment = !!task?.experiments.some((e) => e.status === 'running')
@@ -113,19 +150,28 @@ export function PipelineProgress() {
     : !isStreaming && !hasRunningExperiment
 
   const selectProfile = (next: AgentProfile) => {
+    // Saving a custom profile is asynchronous. Don't activate it in another
+    // conversation, or if a writer has started while the save was in flight.
+    const project = useProjectStore.getState()
+    const chat = useChatStore.getState()
+    const streams = useAgentStore.getState().streamingBySession
+    if (!canSwitchProfile || project.appMode !== appMode || chat.workspaceKey !== workspaceKey) return
     if (isChatMode) {
-      if (!activeChatId || isChatStreaming) return
+      if (!activeChatId || chat.activeChatId !== activeChatId || streams[activeChatId]) return
       setChatProfile(activeChatId, next)
-    } else {
-      if (!canSwitchProfile) return
+    } else if (project.selectedTaskId === selectedTaskId && !projectStreaming(streams, selectedTaskId)) {
       setAgentProfile(next)
     }
   }
 
   const handleDeletedProfile = (deletedId: AgentProfile) => {
-    if (isChatMode && activeChatId && activeChatProfile === deletedId) {
-      setChatProfile(activeChatId, 'research')
-    } else if (!isChatMode && agentProfile === deletedId) {
+    // A confirmed deletion is authoritative even if the initial list failed.
+    resetUnavailableProfiles((id) => id === deletedId)
+    const project = useProjectStore.getState()
+    // Reconciliation may already have applied the local fallback. Persist it
+    // only for the project from which the active profile was deleted.
+    if (!isChatMode && agentProfile === deletedId && project.selectedTaskId === selectedTaskId
+      && (project.agentProfile === deletedId || project.agentProfile === 'research')) {
       setAgentProfile('research')
     }
   }
@@ -145,6 +191,7 @@ export function PipelineProgress() {
             <button
               key={profile.key}
               type="button"
+              data-profile-id={profile.key}
               aria-pressed={active}
               onClick={() => selectProfile(profile.key)}
               disabled={!canSwitchProfile}
@@ -175,6 +222,7 @@ export function PipelineProgress() {
             >
               <button
                 type="button"
+                data-profile-id={custom.id}
                 aria-pressed={active}
                 onClick={() => selectProfile(custom.id)}
                 disabled={!canSwitchProfile}
@@ -194,6 +242,7 @@ export function PipelineProgress() {
                 type="button"
                 aria-label={`${t('customProfileEditHint', lang)}: ${custom.name}`}
                 title={t('customProfileEditHint', lang)}
+                disabled={!canSwitchProfile}
                 onClick={() => openEditProfileModal(custom.slug)}
                 className={cn(
                   'cursor-pointer rounded-r-full pr-2 pl-0.5 py-1 text-[10px] text-[var(--color-text-muted)] hover:text-[var(--color-accent)] transition-opacity',
@@ -211,6 +260,7 @@ export function PipelineProgress() {
           data-testid="add-custom-profile-btn"
           aria-label={t('customProfileAdd', lang)}
           title={t('customProfileAdd', lang)}
+          disabled={!canSwitchProfile}
           onClick={openCreateProfileModal}
           className="ml-0.5 inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-sm font-medium text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-accent)] transition-colors"
         >
@@ -363,7 +413,7 @@ export function PipelineProgress() {
     <>
       <div
         ref={setContainerEl}
-        className="flex items-center py-2 px-6 border-b border-[var(--color-border)] bg-[var(--color-bg-primary)]"
+        className="flex items-center py-2 px-6 border-b border-[var(--color-border)] bg-[var(--color-bg-primary)] overflow-x-auto"
       >
         <div ref={setFixedEl} className="flex items-center gap-3 shrink-0">
           {toolButtons}
@@ -408,6 +458,12 @@ export function PipelineProgress() {
               )
             })}
           </div>
+          {isStreaming && (
+            <div className="shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-full bg-[var(--color-accent)]/8">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-accent)] animate-pulse" />
+              <span className="text-[10px] text-[var(--color-accent)] font-medium">{t('working', lang)}</span>
+            </div>
+          )}
         </div>
 
         {/* Project question — hidden when the remaining space is below

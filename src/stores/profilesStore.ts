@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { isCustomAgentProfile } from '@/types'
 import {
   createCustomProfile,
   deleteCustomProfile,
@@ -39,7 +40,8 @@ interface ProfilesState {
   modalOpen: boolean
   editingSlug: string | null
 
-  load: () => Promise<void>
+  load: (signal?: AbortSignal) => Promise<void>
+  reset: () => void
   openCreateModal: () => void
   openEditModal: (slug: string) => void
   closeModal: () => void
@@ -47,23 +49,39 @@ interface ProfilesState {
   removeProfile: (slug: string) => Promise<void>
 }
 
-export const useProfilesStore = create<ProfilesState>((set) => ({
+let engineGeneration = 0
+let listRevision = 0
+
+const initialState = {
   customProfiles: [],
   templates: FALLBACK_TEMPLATES,
   loaded: false,
   supported: true,
   modalOpen: false,
   editingSlug: null,
+}
 
-  load: async () => {
+export const useProfilesStore = create<ProfilesState>((set, get) => ({
+  ...initialState,
+  reset: () => {
+    engineGeneration++
+    listRevision++
+    set(initialState)
+  },
+
+  load: async (signal) => {
+    const revision = ++listRevision
     try {
       const payload = await fetchProfiles()
+      // A reconnect, engine switch or completed edit supersedes an older list.
+      if (signal?.aborted || revision !== listRevision) return
       if (payload === null) {
-        set({ customProfiles: [], loaded: true, supported: false })
+        set({ customProfiles: [], templates: FALLBACK_TEMPLATES, loaded: true, supported: false })
         return
       }
+      if (!Array.isArray(payload.custom)) return
       set({
-        customProfiles: Array.isArray(payload.custom) ? payload.custom : [],
+        customProfiles: payload.custom.filter((item) => isCustomAgentProfile(item?.id) && item.id === `custom:${item.slug}`),
         templates: payload.templates?.zh && payload.templates?.en ? payload.templates : FALLBACK_TEMPLATES,
         loaded: true,
         supported: true,
@@ -78,6 +96,7 @@ export const useProfilesStore = create<ProfilesState>((set) => ({
   closeModal: () => set({ modalOpen: false, editingSlug: null }),
 
   saveProfile: async (input, editingSlug = null) => {
+    const generation = engineGeneration
     const saved = editingSlug
       ? await updateCustomProfile(editingSlug, {
           name: input.name,
@@ -85,18 +104,28 @@ export const useProfilesStore = create<ProfilesState>((set) => ({
           content: input.content,
         })
       : await createCustomProfile(input)
+    if (generation !== engineGeneration) throw new Error('Engine changed')
+    if (!isCustomAgentProfile(saved?.id) || saved.id !== `custom:${saved.slug}`) throw new Error('Invalid profile ID')
+    listRevision++
     set((state) => {
       const exists = state.customProfiles.some((p) => p.slug === saved.slug)
       const customProfiles = exists
         ? state.customProfiles.map((p) => (p.slug === saved.slug ? saved : p))
         : [...state.customProfiles, saved]
-      return { customProfiles, supported: true, loaded: true }
+      return { customProfiles, supported: true }
     })
+    // A POST can beat the initial GET. Its single result isn't a complete
+    // catalog: treating it as one would reset unrelated chats to Research.
+    if (!get().loaded) void get().load()
     return saved
   },
 
   removeProfile: async (slug) => {
-    await deleteCustomProfile(slug)
+    const generation = engineGeneration
+    const deleted = await deleteCustomProfile(slug)
+    if (generation !== engineGeneration) throw new Error('Engine changed')
+    if (!deleted.ok || deleted.id !== `custom:${slug}`) throw new Error('Profile was not deleted')
+    listRevision++
     set((state) => ({
       customProfiles: state.customProfiles.filter((p) => p.slug !== slug),
     }))

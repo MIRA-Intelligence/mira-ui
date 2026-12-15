@@ -362,19 +362,17 @@ export async function updateProjectRuntimePreferences(
   }
 }
 
-export async function fetchSessionHistory(sessionId: string, workflowRunId?: string): Promise<LogEntry[]> {
+export async function fetchSessionHistory(
+  sessionId: string,
+  workflowRunId?: string,
+  onChatProfile?: (profile: AgentProfile) => void,
+): Promise<LogEntry[]> {
   try {
     const query = workflowRunId ? `?workflow_run_id=${encodeURIComponent(workflowRunId)}` : ''
     const resp = await fetch(`${getApiUrl()}/sessions/${encodeURIComponent(sessionId)}/history${query}`)
     if (!resp.ok) return []
     const data = await resp.json()
-    if (!workflowRunId && isValidAgentProfile(data?.agent_profile)) {
-      const { useChatStore } = await import('@/stores/chatStore')
-      const chat = useChatStore.getState().chats.find((c) => c.id === sessionId)
-      if (chat && chat.agentProfile !== data.agent_profile) {
-        useChatStore.getState().setChatProfile(sessionId, data.agent_profile)
-      }
-    }
+    if (!workflowRunId && isValidAgentProfile(data?.agent_profile)) onChatProfile?.(data.agent_profile)
     return Array.isArray(data?.entries) ? (data.entries as LogEntry[]) : []
   } catch {
     return []

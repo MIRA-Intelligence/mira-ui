@@ -186,7 +186,8 @@ describe('CreateProjectDialog', () => {
       useAgentStore.setState({ logsByProject: { 'chat-1': [] } })
     })
 
-    it('attaches the chat and requests the chosen module start dialog', async () => {
+    it.each(['team', 'custom:review', undefined] as const)('promotes a chat with profile %s and requests the chosen module', async (agentProfile) => {
+      useChatStore.getState().setChatProfile('chat-1', agentProfile)
       const create = vi.fn().mockResolvedValue('study')
       useProjectStore.setState({ createProjectShell: create })
       vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
@@ -199,6 +200,7 @@ describe('CreateProjectDialog', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Create Project' }))
 
       await waitFor(() => expect(close).toHaveBeenCalledOnce())
+      expect(create).toHaveBeenCalledWith('Study', expect.objectContaining({ agentProfile: agentProfile ?? 'research' }))
       expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('/projects/study/context/from-chat')
       expect(useUiStore.getState().pendingModuleStart).toMatchObject({
         projectId: 'study',

@@ -24,6 +24,17 @@ import type {
 
 type Answers = Record<string, string | string[]>
 
+function answerMetadata(interaction: UserInteractionRequest) {
+  return {
+    _user: true,
+    _interaction_answer: true,
+    ...(interaction.workflow_run_id && { workflow_run_id: interaction.workflow_run_id }),
+    ...(isTeamAgentRole(interaction.speaker) && { speaker: 'user', message_kind: 'answer' }),
+    ...(interaction.task_id && { task_id: interaction.task_id }),
+    ...(interaction.task_label && { task_label: interaction.task_label }),
+  }
+}
+
 function initialAnswers(questions: UserQuestion[]): Answers {
   const answers: Answers = {}
   for (const question of questions) {
@@ -284,7 +295,7 @@ function AskUserCard({
         timestamp: new Date().toISOString(),
         content: summary || (lang === 'zh' ? '已提交选择' : 'Submitted choices'),
         type: 'response',
-        metadata: { _user: true, _interaction_answer: true },
+        metadata: answerMetadata(interaction),
       })
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
@@ -452,7 +463,7 @@ function McpFormCard({
         timestamp: new Date().toISOString(),
         content: summary,
         type: 'response',
-        metadata: { _user: true, _interaction_answer: true },
+        metadata: answerMetadata(interaction),
       })
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
@@ -583,7 +594,7 @@ function ConfirmCard({
         timestamp: new Date().toISOString(),
         content: approved ? (lang === 'zh' ? '已允许执行' : 'Allowed') : (lang === 'zh' ? '已拒绝执行' : 'Denied'),
         type: 'response',
-        metadata: { _user: true, _interaction_answer: true },
+        metadata: answerMetadata(interaction),
       })
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))

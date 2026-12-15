@@ -81,6 +81,9 @@ export function CreateProjectDialog({ onClose, promotion }: {
       const id = await createProjectShell(name.trim(), {
         projectId,
         projectParentDir: customDirAllowed ? parentDir.trim() : undefined,
+        ...(promotion && {
+          agentProfile: useChatStore.getState().chats.find((chat) => chat.id === promotion.chatId)?.agentProfile ?? 'research',
+        }),
         ...(existingDir ? { allowExistingDir: true } : {}),
         ...(vaultFolder ? { vaultConsent: true } : {}),
       })

@@ -539,6 +539,8 @@ export interface NewProjectInput {
 
 /* ── WebSocket protocol ─────────────────────────── */
 
+export type BusyAction = 'ask' | 'steer' | 'queue'
+
 export interface WsMessage {
   include_privacy?: boolean
   type: 'message' | 'command' | 'set_mode' | 'bind' | 'plan_answer' | 'plan_decision' | 'stop' | 'skill_fallback_response' | 'outbound_confirm_response'
@@ -555,6 +557,9 @@ export interface WsMessage {
   // Opt-in token streaming for this message (defaults on in the UI).
   stream?: boolean
   turn_id?: string
+  // A busy Quick Chat send has its own turn_id; only ask/steer target the writer.
+  busy_action?: BusyAction
+  target_turn_id?: string
   request_id?: string
   selected_skill_ids?: string[]
   selected_kb_ids?: string[]

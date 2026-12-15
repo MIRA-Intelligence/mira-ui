@@ -151,3 +151,24 @@ html, body, #root {
     animation: none;
   }
 }
+
+/* KaTeX math rendering inside chat bubbles and markdown previews */
+.katex-display {
+  margin: 0.75em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.15em 0;
+}
+
+.katex-display > .katex {
+  white-space: nowrap;
+}
+
+.katex {
+  font-size: 1.05em;
+}
+
+.mira-compact-math .katex-display {
+  margin: 0.2em 0;
+  text-align: left;
+}
