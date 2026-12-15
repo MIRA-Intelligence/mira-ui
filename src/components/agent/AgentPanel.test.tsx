@@ -698,6 +698,49 @@ describe('AgentPanel keyboard behavior', () => {
     expect(screen.queryByText('Mira is thinking...')).toBeNull()
   })
 
+  it('sends a fresh Quick Chat with the Research default and no previous Team run metadata', () => {
+    const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}))
+    useProjectStore.setState({ agentProfile: 'team' })
+    useWorkflowStore.setState({ selectedRunByProject: { 'PRJ-0001': 'previous' } })
+    render(<AgentPanel />)
+    expect(screen.getByTestId('team-members-bar')).toBeVisible()
+    let id!: string
+    act(() => { id = useChatStore.getState().createChat() })
+    expect(screen.queryByTestId('team-members-bar')).toBeNull()
+    fireEvent.change(screen.getByTestId('agent-composer-input'), { target: { value: 'New chat' } })
+    fireEvent.click(screen.getByTestId('agent-send'))
+    const message = send.mock.calls.at(-1)?.[0]
+    expect(message).toMatchObject({ session_id: id, loop_mode: 'normal', agent_profile: 'research' })
+    expect(message).not.toHaveProperty('workflow_run_id')
+    expect(message).not.toHaveProperty('mode')
+  })
+
+  it('drops stale history and mention drafts when another workspace reuses a chat id', async () => {
+    const thread = { id: 'chat-same', title: '', createdAt: 0, updatedAt: 0 }
+    useChatStore.setState({ workspaceKey: 'old', activeChatId: thread.id, chats: [{ ...thread, agentProfile: 'team' }] })
+    useProjectStore.setState({ appMode: 'normal' })
+    let resolveHistory!: (response: Response) => void
+    const oldHistory = new Promise<Response>((resolve) => { resolveHistory = resolve })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (!String(url).includes('/chat-same/history')) return Response.json({})
+      return useChatStore.getState().workspaceKey === 'old' ? oldHistory : Response.json({ agent_profile: 'engineer', entries: [] })
+    })
+    render(<AgentPanel />)
+    fireEvent.change(screen.getByTestId('agent-composer-input'), { target: { value: '@Cr', selectionStart: 3 } })
+    expect(screen.getByRole('listbox')).toBeVisible()
+    await act(async () => useChatStore.setState({ workspaceKey: 'new', chats: [thread] }))
+    await act(async () => resolveHistory(Response.json({
+      agent_profile: 'team',
+      entries: [{ id: 'old', timestamp: '', type: 'response', content: 'Old workspace', metadata: { speaker: 'critic' } }],
+    })))
+    expect(useChatStore.getState().chats[0].agentProfile).toBe('engineer')
+    expect(screen.getByTestId('agent-composer-input')).toHaveValue('')
+    expect(screen.queryByTestId('team-members-bar')).toBeNull()
+    expect(screen.queryByText('Old workspace')).toBeNull()
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
   it('sends quick chat messages on the active chat thread without a project', () => {
     const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
     useChatStore.setState({
@@ -1027,6 +1070,117 @@ describe('AgentPanel talking to a module Run', () => {
     useSettingsStore.setState({ language: 'en' })
     useProjectStore.setState({ appMode: 'project', selectedTaskId: 'PRJ-0001', activeStage: 'modules', mode: 'manual', agentProfile: 'research' })
     useAgentStore.setState({ connected: true })
+  })
+
+  it('keeps Team roles, mentions, questions, and stop ownership scoped to the selected run', () => {
+    const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}))
+    const run = makeRun('paused')
+    const other = { ...run, run_id: 'other' }
+    const project = run.project_id
+    const key = `${project}:run:${run.run_id}`
+    useProjectStore.setState({ agentProfile: 'team' })
+    useWorkflowStore.setState({
+      snapshots: { [project]: { ...snapshotOf(run), runs: [run, other] } },
+      selectedRunByProject: { [project]: run.run_id },
+    })
+    render(<AgentPanel />)
+    expect(screen.getByTestId('team-members-bar')).toBeVisible()
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: '@St', selectionStart: 3 } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(input).toHaveValue('@Student ')
+    fireEvent.change(input, { target: { value: '@Student check the data' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'message', session_id: project, workflow_run_id: run.run_id, workflow_module_type: 'initiation',
+      agent_profile: 'team', loop_mode: 'project', content: '@Student check the data',
+    }))
+    const receive = useAgentStore.getState().handleWsMessage
+    const metadata = { workflow_run_id: run.run_id, turn_id: 'writer' }
+    act(() => {
+      receive({ type: 'turn_started', session_id: project, content: '', metadata })
+      receive({ type: 'stream_delta', session_id: project, content: 'Checking', metadata: { ...metadata, speaker: 'student' } })
+      receive({ type: 'stream_end', session_id: project, content: '', metadata: { ...metadata, speaker: 'student' } })
+      receive({ type: 'user_interaction', session_id: project, content: '', metadata: {
+        ...metadata,
+        user_interaction: { kind: 'question', interaction_id: 'ask', speaker: 'student', task_id: 'task-1',
+          questions: [{ id: 'q', question: 'Which dataset?', kind: 'text', options: [] }] },
+      } })
+    })
+    expect(useAgentStore.getState().logsByProject[key].map((entry) => entry.metadata)).toMatchObject([
+      { speaker: 'user', workflow_run_id: run.run_id }, { speaker: 'student', workflow_run_id: run.run_id },
+    ])
+    expect(screen.getByTestId('team-bubble-student')).toHaveTextContent('Checking')
+    expect(screen.getByTestId('ask-user-card')).toHaveTextContent('Which dataset?')
+    expect(screen.queryByTestId('busy-actions')).toBeNull()
+    fireEvent.change(input, { target: { value: '@Cr', selectionStart: 3 } })
+    expect(screen.getByRole('listbox')).toBeVisible()
+    act(() => useWorkflowStore.getState().selectRun(project, other.run_id))
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(screen.queryByTestId('team-bubble-student')).toBeNull()
+    expect(screen.queryByTestId('ask-user-card')).toBeNull()
+    act(() => useWorkflowStore.getState().selectRun(project, run.run_id))
+    fireEvent.click(screen.getByTestId('agent-stop'))
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'stop', session_id: project, workflow_run_id: run.run_id, turn_id: 'writer',
+    }))
+  })
+
+  it('enqueues a created run without losing its custom profile or inheriting Team from history', async () => {
+    const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    const commandRun = vi.fn().mockResolvedValue(undefined)
+    const run = makeRun('created')
+    useProjectStore.setState({ agentProfile: 'custom:review' })
+    useWorkflowStore.setState({
+      snapshots: { 'PRJ-0001': snapshotOf(run) }, selectedRunByProject: { 'PRJ-0001': run.run_id }, commandRun,
+    })
+    useAgentStore.getState().addLog('PRJ-0001:run:run-init', {
+      id: 'old', timestamp: '', content: 'Previous proposal', type: 'response', metadata: { speaker: 'supervisor' },
+    })
+    render(<AgentPanel />)
+    expect(screen.queryByTestId('team-members-bar')).toBeNull()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Check this' } })
+    fireEvent.click(screen.getByTestId('agent-send'))
+    expect(commandRun).toHaveBeenCalledWith('PRJ-0001', run.run_id, 'enqueue')
+    await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'message', session_id: 'PRJ-0001', workflow_run_id: run.run_id, workflow_module_type: 'initiation',
+      agent_profile: 'custom:review', loop_mode: 'project', content: 'Check this',
+    })))
+  })
+
+  it.each(['resolve', 'reject'])('ignores a cancelled Team enqueue that later settles (%s) during a new turn', async (result) => {
+    const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    const run = makeRun('created')
+    const key = `${run.project_id}:run:${run.run_id}`
+    let finish!: () => void
+    const commandRun = vi.fn().mockReturnValue(new Promise<void>((resolve, reject) => {
+      finish = () => result === 'resolve' ? resolve() : reject(new Error('cancelled'))
+    }))
+    useProjectStore.setState({ agentProfile: 'team' })
+    useWorkflowStore.setState({
+      snapshots: { [run.project_id]: snapshotOf(run) },
+      selectedRunByProject: { [run.project_id]: run.run_id }, commandRun,
+    })
+    render(<AgentPanel />)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Cancelled draft' } })
+    fireEvent.click(screen.getByTestId('agent-send'))
+    const writer = useAgentStore.getState().activeTurnIdBySession[key]
+    expect(writer).toEqual(expect.any(String))
+    fireEvent.click(screen.getByTestId('agent-stop'))
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'stop', turn_id: writer, workflow_run_id: run.run_id,
+    }))
+    await act(async () => {
+      const store = useAgentStore.getState()
+      store.handleWsMessage({ type: 'stop_ack', session_id: run.project_id, content: '', metadata: { workflow_run_id: run.run_id } })
+      store.markSessionPending(key, 'new-turn')
+      finish()
+    })
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'message' }))
+    expect(useAgentStore.getState().activeTurnIdBySession[key]).toBe('new-turn')
+    expect(useAgentStore.getState().isSessionStreaming(key)).toBe(true)
   })
 
   it('sends a revision request for a completed Run with the selected deliverable', () => {

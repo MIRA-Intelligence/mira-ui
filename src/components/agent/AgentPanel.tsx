@@ -15,7 +15,6 @@ import { saveProvidersConfig } from '@/services/runtimeConfig'
 import { LogEntry } from './LogEntry'
 import {
   extractSpeaker,
-  hasTeamSpeakerEntries,
   isTeamAgentRole,
   resolveRoleModelLabel,
   shortModelName,
@@ -325,6 +324,11 @@ function ChatComposer({
   useEffect(() => {
     setBusyAction('ask')
   }, [sessionId, busyChat, writerId])
+
+  useEffect(() => {
+    setMentionState(null)
+    setMentionIndex(0)
+  }, [teamMentionsEnabled, sessionId])
 
   // Skills can be installed outside this panel (MIRA Hub via the agent, the
   // settings modal, a copied folder), so re-read the list whenever it opens.
@@ -902,7 +906,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   const appMode = useProjectStore((s) => s.appMode)
   const selectedTaskId = useProjectStore((s) => s.selectedTaskId)
   const selectedWorkflowRunId = useWorkflowStore((s) => (
-    selectedTaskId ? s.selectedRunByProject[selectedTaskId] : null
+    appMode === 'project' && selectedTaskId ? s.selectedRunByProject[selectedTaskId] : null
   ))
   const selectedWorkflowRun = useWorkflowStore((s) => (
     selectedTaskId && selectedWorkflowRunId
@@ -916,18 +920,23 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     selectedWorkflowRunId ? s.activityByRun[selectedWorkflowRunId] : undefined
   ))
   const activeStage = useProjectStore((s) => s.activeStage)
+  const activeProjectProfile = useProjectStore((s) => s.agentProfile)
+  const workspaceKey = useChatStore((s) => s.workspaceKey)
   const activeChatId = useChatStore((s) => s.activeChatId)
   const activeChatProfile = useChatStore((s) => (
     s.activeChatId ? s.chats.find((c) => c.id === s.activeChatId)?.agentProfile : undefined
   ))
   const touchChat = useChatStore((s) => s.touchChat)
   const isChat = appMode === 'normal'
-  const isTeamChat = isChat && activeChatProfile === 'team'
+  // Historical role labels belong to individual entries, not to the next turn.
+  const profile = isChat ? activeChatProfile : activeProjectProfile
+  const isTeamProfile = profile === 'team'
   // The active surface is either a research project or a Quick Chat thread.
   const sessionId = isChat ? activeChatId : selectedTaskId
   const conversationId = sessionId && !isChat && selectedWorkflowRunId
     ? `${sessionId}:run:${selectedWorkflowRunId}`
     : sessionId
+  const viewKey = JSON.stringify([workspaceKey, appMode, conversationId])
   // The engine continues a paused/failed Run, answers a pending interaction and
   // reopens a completed Run for revision from a chat message; only a cancelled
   // Run (or none) has nothing to talk to.
@@ -936,13 +945,12 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   )
   const composerSessionId = moduleConversationBlocked ? null : sessionId
   const composerPlaceholder = isChat
-    ? (isTeamChat ? t('teamChatMentionHint', lang) : undefined)
+    ? (isTeamProfile ? t('teamChatMentionHint', lang) : undefined)
     : selectedWorkflowRun?.status === 'completed' ? t('composerRevisePlaceholder', lang)
       : selectedWorkflowRun?.status === 'waiting_input' ? t('composerAnswerPlaceholder', lang)
-        : undefined
+        : (isTeamProfile ? t('teamChatMentionHint', lang) : undefined)
 
   const logs = useAgentStore((s) => (conversationId ? s.logsByProject[conversationId] : undefined)) ?? EMPTY_LOGS
-  const isTeamGroupView = isTeamChat || (isChat && hasTeamSpeakerEntries(logs))
   const activeSpeaker = useAgentStore((s) => (
     conversationId ? (s.activeSpeakerBySession[conversationId] ?? null) : null
   ))
@@ -952,12 +960,13 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   // Streaming is tracked per session so a different session's activity never
   // lights up this panel (e.g. a freshly created chat).
   const isStreaming = useAgentStore((s) => Boolean(conversationId && s.streamingBySession[conversationId]))
-  const isStopping = useAgentStore((s) => Boolean(sessionId && s.stoppingBySession[sessionId]))
+  const isStopping = useAgentStore((s) => Boolean(
+    (conversationId && s.stoppingBySession[conversationId]) || (sessionId && s.stoppingBySession[sessionId]),
+  ))
   const subagentWait = useAgentStore((s) => (conversationId ? s.subagentWaitBySession[conversationId] : undefined))
   const lastTurnEnd = useAgentStore((s) => (conversationId ? s.lastTurnEndBySession[conversationId] : undefined))
   const skillPlugins = useSkillPluginsStore((s) => s.plugins)
   const loadSkillPlugins = useSkillPluginsStore((s) => s.load)
-  const projectTurnIds = useRef<Record<string, string>>({})
   const availableSkills = useMemo(() => Array.from(new Set(
     skillPlugins.flatMap((plugin) => plugin.enabled.effective
       ? plugin.skills.filter((skill) => skill.enabled.effective).map((skill) => skill.name)
@@ -1014,7 +1023,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     setQuotedSelection(null)
     setQuickExplainTarget(null)
     selectionActions.dismiss()
-  }, [sessionId, selectionActions.dismiss])
+  }, [viewKey, selectionActions.dismiss])
 
   const handleQuickExplainSelection = useCallback((selection: SelectionPayload) => {
     setQuickExplainTarget(selection)
@@ -1052,6 +1061,9 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         continue
       }
       if (entry.type === 'progress' || entry.type === 'tool_call') {
+        if (activityBuffer.length && extractSpeaker(activityBuffer[0].metadata) !== extractSpeaker(entry.metadata)) {
+          flushActivity()
+        }
         activityBuffer.push(entry)
         continue
       }
@@ -1124,22 +1136,30 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
 
   useEffect(() => {
     setCollapsedProgressGroups({})
-  }, [showProgressMessages, sessionId])
+  }, [showProgressMessages, viewKey])
 
   useEffect(() => {
     if (!sessionId || !historyEngine) return
 
     let cancelled = false
     void (async () => {
-      const history = await fetchSessionHistory(sessionId, isChat ? undefined : (selectedWorkflowRunId ?? undefined))
-      if (cancelled || historyEngine.signal.aborted || history.length === 0) return
+      const history = await fetchSessionHistory(sessionId, selectedWorkflowRunId ?? undefined, (saved) => {
+        // History describes the previous turn. Never undo an explicit selection,
+        // including a switch made while this request was in flight.
+        if (!isChat || cancelled || historyEngine.signal.aborted) return
+        const state = useChatStore.getState()
+        if (state.workspaceKey !== workspaceKey || state.activeChatId !== sessionId) return
+        const chat = state.chats.find((item) => item.id === sessionId)
+        if (chat && !chat.agentProfile) state.setChatProfile(sessionId, saved)
+      })
+      if (cancelled || historyEngine.signal.aborted || useChatStore.getState().workspaceKey !== workspaceKey || history.length === 0) return
       hydrateLogs(conversationId ?? sessionId, history)
     })()
 
     return () => {
       cancelled = true
     }
-  }, [conversationId, historyEngine, hydrateLogs, isChat, selectedWorkflowRunId, sessionId])
+  }, [conversationId, historyEngine, hydrateLogs, isChat, selectedWorkflowRunId, sessionId, workspaceKey])
 
   useEffect(() => {
     if (!connected || !sessionId) return
@@ -1151,49 +1171,44 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       session_id: sessionId,
       user_id: 'ui_user',
     })
-  }, [connected, sessionId])
+  }, [connected, sessionId, workspaceKey])
 
   const handleSend = (message: ComposerMessage, action: BusyAction = 'ask') => {
-    if (!composerSessionId || !sessionId) return
+    if (!composerSessionId || !sessionId || !conversationId) return
     const { content: text, selected_skill_ids: selectedSkills = [] } = message
     const agent = useAgentStore.getState()
     const turnId = createClientId('turn')
     const busyAction = isChat && agent.isSessionStreaming(sessionId)
       ? requiresQueue(message) ? 'queue' : action
       : undefined
-    const writerId = agent.activeTurnIdBySession[sessionId]
+    const writerId = agent.activeTurnIdBySession[conversationId]
     if (isChat) touchChat(sessionId, text)
-    const sendTeamProfile = isChat && isTeamGroupView
-    agent.addLog(conversationId ?? sessionId, {
+    agent.addLog(conversationId, {
       id: `user-${turnId}`,
       timestamp: new Date().toISOString(),
       content: text,
       type: 'response',
       metadata: {
         _user: true,
-        ...(sendTeamProfile && { speaker: 'user' }),
+        ...(isTeamProfile && { speaker: 'user' }),
+        ...(selectedWorkflowRunId && { workflow_run_id: selectedWorkflowRunId }),
+        ...(selectedWorkflowRun && { workflow_module_type: selectedWorkflowRun.module_type }),
         ...(busyAction && { busy_action: busyAction, turn_id: turnId }),
       },
     })
     // Only writer sends start optimistic work. A queued send takes ownership
     // later, through turn_started (or /turns after reconnect).
     if (!busyAction) {
-      agent.markSessionPending(conversationId ?? sessionId, isChat ? turnId : undefined)
-      if (!isChat) projectTurnIds.current[sessionId] = turnId
+      agent.markSessionPending(conversationId, turnId)
     }
 
-    const { mode: currentMode, agentProfile: currentAgentProfile } = useProjectStore.getState()
+    const { mode: currentMode } = useProjectStore.getState()
     // Projects keep their knowledge bases server-side; a chat sends its own choice.
     const chatKbIds = isChat ? useKnowledgeStore.getState().chatBases[sessionId] : undefined
     const knowledge = chatKbIds?.length ? { selected_kb_ids: chatKbIds } : {}
     const privacy = privacyField(sessionId)
     const workflowState = useWorkflowStore.getState()
-    const workflowRunId = appMode === 'project'
-      ? workflowState.selectedRunByProject[sessionId]
-      : null
-    const workflowRun = appMode === 'project'
-      ? workflowState.snapshots[sessionId]?.runs.find((run) => run.run_id === workflowRunId)
-      : undefined
+    const workflowRun = selectedWorkflowRun
     // "Polish this one" needs to know which deliverable is selected.
     const candidate = workflowRun && workflowState.snapshots[sessionId]
       ? resolveWorkflowCandidate(
@@ -1205,23 +1220,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     const workflowSelection = candidate && candidate.runId === workflowRun?.run_id
       ? { workflow_selection: { run_id: candidate.runId, item_id: candidate.itemId, label: candidate.label, artifact_ids: candidate.artifactIds } }
       : {}
-    if (workflowRun?.status === 'created') {
-      void workflowState.commandRun(sessionId, workflowRun.run_id, 'enqueue')
-        .then(() => {
-          wsClient.send({
-            type: 'message', content: text, session_id: sessionId, user_id: 'ui_user',
-            loop_mode: appMode, stream: useSettingsStore.getState().streamResponses,
-            mode: currentMode, agent_profile: currentAgentProfile,
-            turn_id: turnId, selected_skill_ids: selectedSkills, ...knowledge, ...privacy,
-            workflow_run_id: workflowRun.run_id, workflow_module_type: workflowRun.module_type,
-          })
-        })
-        .catch(() => {
-          useAgentStore.getState().markSessionIdle(conversationId ?? sessionId)
-        })
-      return
-    }
-    wsClient.send({
+    const outgoing: WsMessage = {
       type: 'message',
       ...message,
       session_id: sessionId,
@@ -1234,19 +1233,27 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       selected_skill_ids: selectedSkills,
       ...knowledge,
       ...privacy,
-      ...(sendTeamProfile && {
-        agent_profile: 'team' as const,
-      }),
-      ...(appMode === 'project' && {
-        mode: currentMode,
-        agent_profile: currentAgentProfile,
-        ...(workflowRun && {
-          workflow_run_id: workflowRun.run_id,
-          workflow_module_type: workflowRun.module_type,
-          ...workflowSelection,
-        }),
-      }),
-    })
+      ...(profile && { agent_profile: profile }),
+      ...(!isChat && { mode: currentMode }),
+      ...(selectedWorkflowRunId && { workflow_run_id: selectedWorkflowRunId }),
+      ...(workflowRun && { workflow_module_type: workflowRun.module_type, ...workflowSelection }),
+    }
+    if (workflowRun?.status === 'created') {
+      void workflowState.commandRun(sessionId, workflowRun.run_id, 'enqueue')
+        .then(() => {
+          const state = useAgentStore.getState()
+          // A cancelled enqueue can finish after its replacement has started.
+          if (state.activeTurnIdBySession[conversationId] === turnId && !state.stoppingBySession[conversationId]) {
+            wsClient.send(outgoing)
+          }
+        })
+        .catch(() => {
+          const state = useAgentStore.getState()
+          if (state.activeTurnIdBySession[conversationId] === turnId) state.markSessionIdle(conversationId)
+        })
+      return
+    }
+    wsClient.send(outgoing)
   }
 
   const handleResend = (content: string) => {
@@ -1255,7 +1262,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
 
   const handleStop = () => {
     if (!sessionId) return
-    useAgentStore.getState().markSessionStopping(sessionId)
+    useAgentStore.getState().markSessionStopping(conversationId ?? sessionId)
 
     wsClient.send({
       type: 'stop',
@@ -1263,21 +1270,25 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       session_id: sessionId,
       user_id: 'ui_user',
       loop_mode: appMode,
-      turn_id: isChat ? useAgentStore.getState().activeTurnIdBySession[sessionId] : projectTurnIds.current[sessionId],
+      turn_id: useAgentStore.getState().activeTurnIdBySession[conversationId ?? sessionId],
+      ...(selectedWorkflowRunId && { workflow_run_id: selectedWorkflowRunId }),
       request_id: createClientId('stop'),
     })
     if (!isChat && selectedWorkflowRunId) {
       const workflowState = useWorkflowStore.getState()
       const run = workflowState.snapshots[sessionId]?.runs.find((item) => item.run_id === selectedWorkflowRunId)
       if (run?.status === 'running') {
-        void workflowState.commandRun(sessionId, run.run_id, 'pause')
+        // The run can finish (or the workspace close) before pause arrives.
+        // Only the writer's stop acknowledgement or turn sync ends the wait.
+        void workflowState.commandRun(sessionId, run.run_id, 'pause').catch(() => {})
       }
     }
   }
 
   const handleSkillFallback = (approved: boolean, skillIds: string[]) => {
     if (!sessionId) return
-    if (approved) useAgentStore.getState().markSessionPending(conversationId ?? sessionId)
+    const turnId = createClientId('turn')
+    if (approved) useAgentStore.getState().markSessionPending(conversationId ?? sessionId, turnId)
     wsClient.send({
       type: 'skill_fallback_response',
       content: '',
@@ -1285,8 +1296,11 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       user_id: 'ui_user',
       loop_mode: appMode,
       approved,
+      ...(profile && { agent_profile: profile }),
+      ...(selectedWorkflowRunId && { workflow_run_id: selectedWorkflowRunId }),
+      ...(selectedWorkflowRun && { workflow_module_type: selectedWorkflowRun.module_type }),
       selected_skill_ids: skillIds,
-      turn_id: createClientId('turn'),
+      turn_id: turnId,
     })
   }
 
@@ -1308,7 +1322,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         </div>
       )}
 
-      {isTeamGroupView && <TeamMembersBar lang={lang} />}
+      {isTeamProfile && <TeamMembersBar lang={lang} />}
 
       {/* Message stream */}
       <div
@@ -1385,12 +1399,12 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
           }
 
           const entry = item.entry
-          const isUser = !!entry.metadata?._user
+          const isUser = !!entry.metadata?._user || entry.metadata?.speaker === 'user'
           const autoNotice = isUser ? autoDecidedNotice(entry, lang) : null
           const isAutoMsg = !!entry.metadata?._auto || autoNotice !== null
           const requiresSkillFallback = entry.metadata?._skill_fallback_required === true
           if (isUser) {
-            if (isTeamGroupView) {
+            if (isTeamProfile || entry.metadata?.speaker === 'user') {
               return (
                 <div key={entry.id} className="group/msg px-4 py-2" data-testid="team-bubble-user">
                   <div className="flex items-start justify-end gap-2.5">
@@ -1500,7 +1514,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
           }
           return (
             <LogEntry
-              key={entry.id} entry={entry} teamMode={isTeamGroupView}
+              key={entry.id} entry={entry} teamMode={isTeamProfile}
               sessionId={isChat ? activeChatId : null} deliveries={item.deliveries}
             />
           )
@@ -1515,6 +1529,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         {sessionId && conversationId && userInteractions.length > 0 && (
           <div ref={interactionAnchorRef} data-testid="interaction-anchor">
             <UserInteractionPanel
+              key={viewKey}
               sessionId={sessionId}
               conversationId={conversationId}
               interactions={userInteractions}
@@ -1542,7 +1557,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
                 <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)] animate-bounce [animation-delay:240ms]" />
               </span>
               <span className="min-w-0 truncate whitespace-nowrap">
-                {isTeamGroupView && isTeamAgentRole(activeSpeaker)
+                {isTeamProfile && isTeamAgentRole(activeSpeaker)
                   ? t(
                       activeSpeaker === 'student'
                         ? 'teamStudentWorking'
@@ -1609,6 +1624,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       )}
 
       <ChatComposer
+        key={viewKey}
         sessionId={composerSessionId}
         isStreaming={isStreaming}
         isStopping={isStopping}
@@ -1617,7 +1633,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         placeholder={composerPlaceholder}
         quotedText={quotedSelection}
         onClearQuote={() => setQuotedSelection(null)}
-        teamMentionsEnabled={isChat && isTeamGroupView}
+        teamMentionsEnabled={isTeamProfile}
         lang={lang}
         onSend={handleSend}
         onStop={handleStop}

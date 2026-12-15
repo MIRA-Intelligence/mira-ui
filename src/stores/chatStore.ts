@@ -8,7 +8,7 @@ import {
   type RemoteChat,
 } from '@/services/api'
 import { useUiStore } from '@/stores/uiStore'
-import type { AgentProfile } from '@/types'
+import { isValidAgentProfile, type AgentProfile } from '@/types'
 
 /**
  * A lightweight Quick Chat conversation (basic loop). Unlike a research
@@ -39,10 +39,13 @@ function readChats(workspaceKey: string): ChatThread[] {
     if (!raw) return []
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed.filter(
+    const chats: ChatThread[] = parsed.filter(
       (c): c is ChatThread =>
         !!c && typeof c.id === 'string' && typeof c.title === 'string',
     )
+    return chats.map((chat) => chat.agentProfile !== undefined && !isValidAgentProfile(chat.agentProfile)
+      ? { ...chat, agentProfile: 'research' }
+      : chat)
   } catch {
     return []
   }
@@ -125,7 +128,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
       title: '',
       createdAt: now,
       updatedAt: now,
-      ...(options?.agentProfile ? { agentProfile: options.agentProfile } : {}),
+      // Newly created chats start with the switcher's visible default. Only
+      // restored legacy threads need to infer a missing profile from history.
+      agentProfile: options?.agentProfile ?? 'research',
     }
     set((s) => {
       const chats = [chat, ...s.chats]

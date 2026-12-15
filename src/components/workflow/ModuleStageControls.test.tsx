@@ -171,7 +171,7 @@ describe('ModuleStageControls', () => {
     vi.mocked(fetchJournalProfiles).mockResolvedValue([journalFixture])
     const run = makeRun({ module_type: 'experiment' })
     const snapshot = makeSnapshot(run)
-    useProjectStore.setState({ activeStage: 'experiment' })
+    useProjectStore.setState({ activeStage: 'experiment', agentProfile: 'team' })
     useWorkflowStore.setState({
       snapshots: { 'PRJ-1': snapshot },
       selectedRunByProject: { 'PRJ-1': run.run_id },
@@ -209,6 +209,7 @@ describe('ModuleStageControls', () => {
         enqueue: true,
         inputs: [{ artifact_id: 'artifact-2' }],
         moduleData: {
+          agent_profile: 'team',
           confirmation_policy: { mode: 'required' },
           delivery_format: 'paper_article',
           intent: 'Prepare the manuscript for journal submission',
@@ -227,9 +228,13 @@ describe('ModuleStageControls', () => {
     })
     expect(wsClient.send).toHaveBeenCalledWith(expect.objectContaining({
       content: expect.stringContaining('Target format: Journal Article (.docx)'),
+      agent_profile: 'team',
       workflow_run_id: 'delivery-run',
       workflow_module_type: 'delivery',
     }))
+    expect(useAgentStore.getState().logsByProject['PRJ-1:run:delivery-run'][0].metadata).toMatchObject({
+      speaker: 'user', workflow_run_id: 'delivery-run',
+    })
     expect(useProjectStore.getState().activeStage).toBe('result')
   })
 

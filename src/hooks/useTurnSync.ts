@@ -28,9 +28,20 @@ export async function syncTurns(sessionIds: string[] = sessionsToSync()): Promis
     // A delayed poll for the previous writer must not reclaim the session
     // after a queued task has started (or a turn has already finished).
     const current = useAgentStore.getState()
-    if (before.connected !== current.connected
-      || before.activeTurnIdBySession[sessionId] !== current.activeTurnIdBySession[sessionId]
-      || before.lastTurnEndBySession[sessionId] !== current.lastTurnEndBySession[sessionId]) return
+    if (before.connected !== current.connected || before.connectionEpoch !== current.connectionEpoch) return
+    // A project poll returns a snapshot of *all* its runs, while writer
+    // ownership is keyed by conversation. Reject stale snapshots as a unit.
+    const keys = new Set([
+      sessionId,
+      ...Object.keys(before.activeTurnIdBySession),
+      ...Object.keys(current.activeTurnIdBySession),
+      ...active.map((turn) => turn.workflow_run_id ? `${sessionId}:run:${turn.workflow_run_id}` : sessionId),
+    ])
+    for (const key of keys) {
+      if (key !== sessionId && !key.startsWith(`${sessionId}:run:`)) continue
+      if (before.activeTurnIdBySession[key] !== current.activeTurnIdBySession[key]
+        || before.lastTurnEndBySession[key] !== current.lastTurnEndBySession[key]) return
+    }
     current.syncActiveTurns(sessionId, active)
   }))
 }
@@ -44,6 +55,7 @@ export function useTurnSync() {
   const connected = useAgentStore((s) => s.connected)
   const isChat = useProjectStore((s) => s.appMode === 'normal')
   const openChat = useChatStore((s) => isChat ? s.activeChatId : null)
+  const openProject = useProjectStore((s) => isChat ? null : s.selectedTaskId)
 
   useEffect(() => {
     if (!connected) return
@@ -53,5 +65,5 @@ export function useTurnSync() {
       if (Object.values(streamingBySession).some(Boolean)) void syncTurns()
     }, TURN_SYNC_INTERVAL_MS)
     return () => clearInterval(timer)
-  }, [connected, openChat])
+  }, [connected, openChat, openProject])
 }

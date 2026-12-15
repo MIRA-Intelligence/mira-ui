@@ -76,6 +76,25 @@ describe('UserInteractionPanel', () => {
     expect(answer?.content).not.toContain('{')
   })
 
+  it('retains the issuing run and Student task when the user answers after turn completion', async () => {
+    const agent = useAgentStore.getState()
+    const metadata = { workflow_run_id: 'study-7', task_id: 'task-2', task_label: 'Study design', speaker: 'student' }
+    agent.handleWsMessage({
+      type: 'user_interaction', session_id: SESSION, content: '', metadata: { ...metadata, user_interaction: question() },
+    })
+    agent.handleWsMessage({ type: 'turn_finished', session_id: SESSION, content: '', metadata })
+    const interactions = useAgentStore.getState().userInteractionsBySession[CONVERSATION]
+    render(<UserInteractionPanel sessionId={SESSION} conversationId={CONVERSATION} interactions={interactions} />)
+    expect(screen.getByTestId('ask-user-card')).toHaveTextContent('Student')
+    expect(screen.getByTestId('ask-user-card')).toHaveTextContent('Study design')
+    fireEvent.click(screen.getByRole('button', { name: /MR total/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Submit and continue' }))
+    await waitFor(() => expect(agent.getProjectLogs(CONVERSATION)[0]?.metadata).toMatchObject({
+      ...metadata, _user: true, _interaction_answer: true, speaker: 'user', message_kind: 'answer',
+    }))
+    expect(agent.getProjectLogs(SESSION)).toEqual([])
+  })
+
   it('supports multiple choice plus a custom answer', async () => {
     const interaction = question({
       interaction_id: 'int-q2',

@@ -1,6 +1,6 @@
 import type { I18nKey } from '@/i18n'
 import type { RuntimeConfigPayload } from '@/services/runtimeConfig'
-import type { LogEntry, TeamMessageKind, TeamSpeaker } from '@/types'
+import type { TeamMessageKind, TeamSpeaker } from '@/types'
 
 export type TeamAgentRole = 'supervisor' | 'critic' | 'student'
 
@@ -87,13 +87,6 @@ export function extractMessageKind(meta: Record<string, unknown> | undefined): T
     return raw
   }
   return null
-}
-
-export function hasTeamSpeakerEntries(entries: readonly LogEntry[]): boolean {
-  return entries.some((entry) => {
-    const sp = extractSpeaker(entry.metadata)
-    return sp === 'supervisor' || sp === 'critic' || sp === 'student'
-  })
 }
 
 export function resolveRoleModelLabel(

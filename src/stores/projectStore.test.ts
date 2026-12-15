@@ -56,6 +56,53 @@ describe('projectStore runtime preferences', () => {
     expect(useProjectStore.getState().contractVersion).toBe(2)
   })
 
+  it('restores custom profiles per project without inheriting Team on a legacy task or workspace reset', () => {
+    const task = useProjectStore.getState().tasks[0]
+    useProjectStore.setState({ tasks: [
+      { ...task, id: 'team', agentProfile: 'team' },
+      { ...task, id: 'legacy', agentProfile: undefined },
+      { ...task, id: 'review', agentProfile: 'custom:review_2' },
+    ] })
+    const { selectTask, resetWorkspaceState } = useProjectStore.getState()
+    selectTask('team')
+    expect(useProjectStore.getState().agentProfile).toBe('team')
+    selectTask('legacy')
+    expect(useProjectStore.getState().agentProfile).toBe('research')
+    selectTask('review')
+    expect(useProjectStore.getState().agentProfile).toBe('custom:review_2')
+    resetWorkspaceState()
+    expect(useProjectStore.getState().agentProfile).toBe('research')
+  })
+
+  it('copies the source profile when duplicating a project from a different Team session', () => {
+    const createProjectShell = vi.fn().mockResolvedValue('copy')
+    const task = useProjectStore.getState().tasks[0]
+    useProjectStore.setState({
+      agentProfile: 'team', createProjectShell,
+      tasks: [{ ...task, agentProfile: 'team' }, { ...task, id: 'other', label: 'Other', agentProfile: 'custom:review' }],
+    })
+    useProjectStore.getState().duplicateTask('other')
+    expect(createProjectShell).toHaveBeenCalledWith('Other (copy)', { agentProfile: 'custom:review' })
+  })
+
+  it('ignores stale project profiles during a reconnect, including a list from the previous workspace', async () => {
+    const store = useProjectStore.getState()
+    const old = () => Response.json({ projects: [{ id: 'PRJ-0001', agent_profile: 'team' }] })
+    vi.mocked(fetch).mockResolvedValueOnce(old())
+    const refresh = store.loadProjects()
+    store.setAgentProfile('custom:review')
+    await refresh
+    expect(useProjectStore.getState().agentProfile).toBe('custom:review')
+    expect(useProjectStore.getState().tasks[0].agentProfile).toBe('custom:review')
+
+    vi.mocked(fetch).mockResolvedValueOnce(old())
+    const previousWorkspace = store.loadProjects()
+    store.resetWorkspaceState()
+    await previousWorkspace
+    expect(useProjectStore.getState().tasks).toEqual([])
+    expect(useProjectStore.getState().agentProfile).toBe('research')
+  })
+
   it('keeps one project entry when reusing an already registered directory', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
       id: 'PRJ-0001', display_name: 'Existing Study', project_dir: '/projects/PRJ-0001',

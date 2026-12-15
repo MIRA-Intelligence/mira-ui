@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchJournalProfiles } from '@/services/journals'
 import { journalFixture } from '@/test/journalFixtures'
@@ -96,6 +96,7 @@ describe('WorkflowWorkspace module entry', () => {
       connected: true,
       logsByProject: {},
       streamingBySession: {},
+      activeTurnIdBySession: {},
     })
     vi.mocked(createWorkflowRun).mockResolvedValue({ run_id: 'run-1', project_sequence: 1 })
     vi.mocked(fetchWorkflowSnapshot).mockResolvedValue(snapshot)
@@ -204,6 +205,7 @@ describe('WorkflowWorkspace module entry', () => {
   })
 
   it('collects a goal, creates an enqueued run, opens its module, and sends the first message', async () => {
+    useProjectStore.setState({ agentProfile: 'team' })
     render(<WorkflowWorkspace />)
 
     fireEvent.click(screen.getByRole('button', { name: /Research.*Start module/i }))
@@ -222,6 +224,7 @@ describe('WorkflowWorkspace module entry', () => {
       expect(createWorkflowRun).toHaveBeenCalledWith('PRJ-1', {
         moduleType: 'initiation',
         moduleData: {
+          agent_profile: 'team',
           confirmation_policy: { mode: 'required' },
           intent: 'Find three testable research directions',
           literature_review: {
@@ -243,14 +246,21 @@ describe('WorkflowWorkspace module entry', () => {
     })
     expect(useProjectStore.getState().activeStage).toBe('research')
     expect(useUiStore.getState().agentPanelCollapsed).toBe(false)
+    const writer = useAgentStore.getState().activeTurnIdBySession['PRJ-1:run:run-1']
+    expect(writer).toEqual(expect.any(String))
     expect(wsClient.send).toHaveBeenCalledWith(expect.objectContaining({
       type: 'message',
+      turn_id: writer,
       content: expect.stringContaining('Selected sources: PubMed, Google Scholar'),
       session_id: 'PRJ-1',
       loop_mode: 'project',
+      agent_profile: 'team',
       workflow_run_id: 'run-1',
       workflow_module_type: 'initiation',
     }))
+    expect(useAgentStore.getState().logsByProject['PRJ-1:run:run-1'][0].metadata).toMatchObject({
+      _user: true, speaker: 'user', workflow_run_id: 'run-1',
+    })
     const visiblePrompt = useAgentStore.getState().logsByProject['PRJ-1:run:run-1']?.[0]?.content
     expect(visiblePrompt).toContain('Find three testable research directions')
     expect(visiblePrompt).toContain('User references:\nhttps://doi.org/10.1000/example')
@@ -362,6 +372,7 @@ describe('WorkflowWorkspace module entry', () => {
       expect(createWorkflowRun).toHaveBeenCalledWith('PRJ-1', {
         moduleType: 'experiment',
         moduleData: {
+          agent_profile: 'research',
           confirmation_policy: { mode: 'required' },
           intent: 'Why?',
           experiment_execution_mode: mode,
@@ -380,6 +391,7 @@ describe('WorkflowWorkspace module entry', () => {
   })
 
   it.each([false, true])('starts a continued branch with inherited artifacts and journal selection=%s', async (selectJournal) => {
+    useProjectStore.setState({ agentProfile: 'custom:review' })
     vi.mocked(fetchJournalProfiles).mockResolvedValue([journalFixture])
     const completedSnapshot: WorkflowSnapshot = {
       ...snapshot,
@@ -438,6 +450,7 @@ describe('WorkflowWorkspace module entry', () => {
         moduleType: 'delivery',
         enqueue: true,
         moduleData: {
+          agent_profile: 'custom:review',
           confirmation_policy: { mode: 'required' },
           delivery_format: 'paper_article',
           intent: 'Write a concise research report from the selected direction',
@@ -458,14 +471,33 @@ describe('WorkflowWorkspace module entry', () => {
     expect(wsClient.send).toHaveBeenCalledWith(expect.objectContaining({
       type: 'message',
       content: expect.stringContaining('Target format: Journal Article (.docx)'),
+      agent_profile: 'custom:review',
       workflow_run_id: 'delivery-run',
       workflow_module_type: 'delivery',
     }))
   })
 
-  it('can start an already queued run so existing stranded branches recover', async () => {
+  it('discards the previous project draft when switching from Team to another profile', () => {
+    useProjectStore.setState({
+      agentProfile: 'team',
+      tasks: [task, { ...task, id: 'PRJ-2', coreQuestion: 'Next project', agentProfile: 'custom:review' }],
+    })
+    render(<WorkflowWorkspace />)
+    fireEvent.click(screen.getByRole('button', { name: /Research.*Start module/i }))
+    fireEvent.change(screen.getByLabelText('Goal for this run'), { target: { value: 'Team draft' } })
+    act(() => useProjectStore.getState().selectTask('PRJ-2'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Research.*Start module/i }))
+    expect(screen.getByLabelText('Goal for this run')).toHaveValue('Next project')
+    expect(useProjectStore.getState().agentProfile).toBe('custom:review')
+    expect(createWorkflowRun).not.toHaveBeenCalled()
+  })
+
+  it('can start an already queued run with the current profile instead of its historical one', async () => {
+    useProjectStore.setState({ agentProfile: 'custom:review' })
+    const run = snapshot.runs[0]
     useWorkflowStore.setState({
-      snapshots: { 'PRJ-1': snapshot },
+      snapshots: { 'PRJ-1': { ...snapshot, runs: [{ ...run, module_data: { ...run.module_data, agent_profile: 'team' } }] } },
       selectedRunByProject: { 'PRJ-1': 'run-1' },
     })
 
@@ -476,6 +508,8 @@ describe('WorkflowWorkspace module entry', () => {
     expect(wsClient.send).toHaveBeenCalledWith(expect.objectContaining({
       type: 'message',
       content: expect.stringContaining('Find a direction'),
+      agent_profile: 'custom:review',
+      turn_id: useAgentStore.getState().activeTurnIdBySession['PRJ-1:run:run-1'],
       workflow_run_id: 'run-1',
       workflow_module_type: 'initiation',
     }))

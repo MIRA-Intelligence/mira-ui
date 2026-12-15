@@ -68,6 +68,22 @@ describe('workflowStore', () => {
     expect(useWorkflowStore.getState().selectedRunByProject['PRJ-1']).toBe('run-1')
   })
 
+  it('does not repopulate a new workspace with a previous run or continue its profile-bound turn', async () => {
+    const store = useWorkflowStore.getState()
+    useWorkflowStore.setState({ snapshots: { 'PRJ-1': snapshot } })
+    vi.mocked(createWorkflowRun).mockResolvedValueOnce({ run_id: 'old', project_sequence: 4 })
+    const load = store.loadProject('PRJ-1')
+    const create = store.createRun('PRJ-1', 'delivery', 'Old', { moduleData: { agent_profile: 'team' } })
+    const resume = store.commandRun('PRJ-1', 'run-1', 'enqueue')
+    store.clear()
+    await load
+    await expect(create).rejects.toThrow('Workspace changed')
+    await expect(resume).rejects.toThrow('Workspace changed')
+    expect(useWorkflowStore.getState().snapshots).toEqual({})
+    expect(useWorkflowStore.getState().selectedRunByProject).toEqual({})
+    expect(fetchWorkflowSnapshot).toHaveBeenCalledTimes(1)
+  })
+
   it('synchronizes experiment candidate selection with the detail without leaving overview', () => {
     useWorkflowStore.setState({ snapshots: { 'PRJ-1': experimentSnapshot() } })
     useProjectStore.setState({ selectedTaskId: 'PRJ-1', selectedExpId: null, activeStage: 'modules' })
