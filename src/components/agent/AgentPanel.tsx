@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react'
-import { useAgentStore } from '@/stores/agentStore'
+import { useAgentStore, writerTailIndex, type SubagentWait } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useWorkflowStore } from '@/stores/workflowStore'
 import { useChatStore } from '@/stores/chatStore'
@@ -22,7 +22,7 @@ import {
   TEAM_ROLE_VISUALS,
 } from './teamRoles'
 import { cn, formatTime } from '@/lib/utils'
-import type { LogEntry as AgentLogEntry, TurnStopReason } from '@/types'
+import type { BusyAction, LogEntry as AgentLogEntry, TurnStopReason, WsMessage } from '@/types'
 import { t, type I18nKey } from '@/i18n'
 import { GLOBAL_SKILLS_SESSION_ID, useSkillPluginsStore } from '@/stores/skillPluginsStore'
 import { useKnowledgeStore } from '@/stores/knowledgeStore'
@@ -60,7 +60,7 @@ function condenseActivity(text: string, max: number): string {
 // activity entry. Keep the actual tool-call summary (including useful args)
 // instead of reducing it to just the tool name.
 function deriveActivityLabel(logs: AgentLogEntry[]): string | null {
-  for (let i = logs.length - 1; i >= 0; i--) {
+  for (let i = writerTailIndex(logs); i >= 0; i = writerTailIndex(logs, i - 1)) {
     const entry = logs[i]
     if (entry.type !== 'tool_call' && entry.type !== 'progress') {
       // Reached a finalized response / user message: no active task trailing.
@@ -78,6 +78,58 @@ function deriveWorkflowActivityLabel(activity: string | undefined): string | nul
   const normalized = activity.trim()
   if (!normalized || /^mira is working(?:\.\.\.)?$/i.test(normalized)) return null
   return condenseActivity(normalized, 80)
+}
+
+const WAIT_TOOL = /\bwait_subagents\b/i
+const WAIT_LABELS = {
+  starting: 'subagentStarting',
+  model: 'subagentModel',
+  tools: 'subagentTools',
+  retrying: 'subagentRetrying',
+  ok: 'completed',
+  error: 'failed',
+  stopped: 'subagentStopped',
+  cancelled: 'subagentCancelled',
+  unknown: 'subagentUnknown',
+} as const
+
+function SubagentWaitProgress({ wait, lang }: { wait: SubagentWait; lang: Language }) {
+  const waiting = wait.tasks.filter((task) => task.status === 'running').length
+  const minutes = Math.floor(wait.elapsedSeconds / 60)
+  const elapsed = t(minutes ? 'subagentMinutesSeconds' : 'subagentSeconds', lang, {
+    minutes, seconds: wait.elapsedSeconds % 60,
+  })
+  return (
+    <div className="px-4 py-2" role="status" aria-live="polite">
+      <div className="inline-flex max-w-full flex-col gap-1.5 rounded-lg bg-[var(--color-bg-tertiary)] px-3 py-2 text-[var(--color-text-secondary)]">
+        <div className="flex items-center gap-2 text-sm tabular-nums">
+          <span aria-hidden="true" className="size-1.5 shrink-0 animate-pulse rounded-full bg-[var(--color-accent)]" />
+          {t('subagentWait', lang, { waiting, total: wait.tasks.length, elapsed })}
+        </div>
+        <ul className="min-w-0 space-y-1 text-xs">
+          {wait.tasks.map((task) => {
+            const state = task.status === 'running' ? task.phase : task.status
+            return (
+              <li key={task.id} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <span className="truncate font-medium" title={task.label}>{task.label}</span>
+                <span className={cn(
+                  'min-w-0 break-words',
+                  state === 'retrying' && 'font-medium text-[var(--color-notice-text)]',
+                  state === 'error' && 'font-medium text-[var(--color-error-text)]',
+                  state === 'ok' && 'text-[var(--color-success)]',
+                  (state === 'cancelled' || state === 'stopped') && 'text-[var(--color-text-muted)]',
+                )}>
+                  {task.status === 'running' && task.step > 0 && `${t('subagentStep', lang, { step: task.step })} · `}
+                  {t(WAIT_LABELS[state], lang)}
+                  {task.tool && <span className="font-mono"> {task.tool}</span>}
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+      </div>
+    </div>
+  )
 }
 
 // The engine answered a form with its recommended choice (auto mode timeout).
@@ -160,6 +212,20 @@ function activeMentionRange(text: string, cursor: number): { start: number; quer
   return atIndex >= 0 ? { start: atIndex, query: match[1] } : null
 }
 
+type ComposerMessage = Pick<WsMessage, 'content' | 'selected_skill_ids' | 'media'>
+const BUSY_ACTIONS = {
+  ask: { label: 'busyAsk', hint: 'busyAskHint' },
+  steer: { label: 'busySteer', hint: 'busySteerHint' },
+  queue: { label: 'busyQueue', hint: 'busyQueueHint' },
+} as const
+
+// Only explicit slash-command syntax and structured payloads require a task.
+// Free text (including file paths, quoted text and Team mentions) follows the picker.
+function requiresQueue(message: ComposerMessage): boolean {
+  return Boolean(message.selected_skill_ids?.length || message.media?.length
+    || /^\/[a-z][\w-]*(?:\s|$)/i.test(message.content))
+}
+
 function ChatComposer({
   sessionId,
   isStreaming,
@@ -184,10 +250,13 @@ function ChatComposer({
   quotedText?: string | null
   onClearQuote?: () => void
   teamMentionsEnabled?: boolean
-  onSend: (text: string, selectedSkills: string[]) => void
+  onSend: (message: ComposerMessage, action: BusyAction) => void
   onStop: () => void
 }) {
   const [input, setInput] = useState('')
+  const [busyAction, setBusyAction] = useState<BusyAction>('ask')
+  const busyChat = knowledgeScope === 'chat' && isStreaming && !!sessionId
+  const writerId = useAgentStore((s) => busyChat ? s.activeTurnIdBySession[sessionId] : undefined)
   const [selectedSkills, setSelectedSkills] = useState<string[]>([])
   const [skillPickerOpen, setSkillPickerOpen] = useState(false)
   const [skillQuery, setSkillQuery] = useState('')
@@ -251,6 +320,10 @@ function ChatComposer({
     setSelectedSkills([])
     setSkillPickerOpen(false)
   }, [sessionId])
+
+  useEffect(() => {
+    setBusyAction('ask')
+  }, [sessionId, busyChat, writerId])
 
   // Skills can be installed outside this panel (MIRA Hub via the agent, the
   // settings modal, a copied folder), so re-read the list whenever it opens.
@@ -351,11 +424,20 @@ function ChatComposer({
     }
   }, [quotedText, sessionId])
 
-  const sendCurrent = () => {
+  const draft = useMemo<ComposerMessage>(() => {
     const text = input.trim()
-    if (!text || !sessionId || savingEffort) return
-    const payload = quotedText ? formatQuotedPrompt(quotedText, text) : text
-    onSend(payload, Array.from(new Set([...selectedSkills, ...mentionedSkills])))
+    return {
+      content: text && quotedText ? formatQuotedPrompt(quotedText, text) : text,
+      selected_skill_ids: Array.from(new Set([...selectedSkills, ...mentionedSkills])),
+    }
+  }, [input, quotedText, selectedSkills, mentionedSkills])
+  const queueRequired = busyChat && requiresQueue(draft)
+  const effectiveAction = queueRequired ? 'queue' : busyAction
+
+  const sendCurrent = () => {
+    if (!draft.content || !sessionId || isStopping || savingEffort) return
+    onSend(draft, effectiveAction)
+    setBusyAction('ask')
     manualHeight.current = 40
     setInput('')
     setSelectedSkills([])
@@ -397,6 +479,33 @@ function ChatComposer({
 
   return (
     <div className="p-3 border-t border-[var(--color-border)] shrink-0">
+      {busyChat && (
+        <div role="group" aria-label={t('busyAction', lang)} data-testid="busy-actions" className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+          <div className="flex flex-wrap gap-0.5 rounded-lg bg-[var(--color-bg-tertiary)] p-0.5">
+            {(['ask', 'steer', 'queue'] as const).map((action) => (
+              <button
+                key={action}
+                type="button"
+                data-busy-action={action}
+                aria-pressed={effectiveAction === action}
+                disabled={isStopping || (queueRequired && action !== 'queue')}
+                onClick={() => setBusyAction(action)}
+                className={cn(
+                  'rounded-md px-2 py-1 font-medium disabled:opacity-50',
+                  effectiveAction === action
+                    ? 'bg-[var(--color-bg-primary)] text-[var(--color-accent)] shadow-sm'
+                    : 'text-[var(--color-text-secondary)] enabled:hover:bg-[var(--color-bg-hover)]',
+                )}
+              >
+                {t(BUSY_ACTIONS[action].label, lang)}
+              </button>
+            ))}
+          </div>
+          <span aria-live="polite" className="text-[var(--color-text-muted)]">
+            {t(queueRequired ? 'busyQueueRequired' : BUSY_ACTIONS[effectiveAction].hint, lang)}
+          </span>
+        </div>
+      )}
       {quotedText && onClearQuote && (
         <QuotedSelectionBar text={quotedText} lang={lang} onClear={onClearQuote} />
       )}
@@ -507,6 +616,7 @@ function ChatComposer({
             </div>
           )}
           <textarea
+            data-testid="agent-composer-input"
             ref={textareaRef}
             value={input}
             onChange={(e) => {
@@ -623,6 +733,7 @@ function ChatComposer({
           </div>
         </div>
         <button
+          data-testid="agent-send"
           onClick={sendCurrent}
           disabled={!sessionId || isStopping || savingEffort}
           className="h-10 px-3 py-2 rounded-lg bg-[var(--color-accent)] text-white text-sm font-medium hover:bg-[var(--color-accent)]/80 transition-colors shrink-0 disabled:opacity-50"
@@ -630,6 +741,7 @@ function ChatComposer({
           {t('send', lang)}
         </button>
         <button
+          data-testid="agent-stop"
           onClick={onStop}
           disabled={!sessionId || isStopping}
           title={isStreaming ? t('stopCurrentTask', lang) : t('cancelAutoOrStop', lang)}
@@ -839,10 +951,11 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   // lights up this panel (e.g. a freshly created chat).
   const isStreaming = useAgentStore((s) => Boolean(conversationId && s.streamingBySession[conversationId]))
   const isStopping = useAgentStore((s) => Boolean(sessionId && s.stoppingBySession[sessionId]))
+  const subagentWait = useAgentStore((s) => (conversationId ? s.subagentWaitBySession[conversationId] : undefined))
   const lastTurnEnd = useAgentStore((s) => (conversationId ? s.lastTurnEndBySession[conversationId] : undefined))
   const skillPlugins = useSkillPluginsStore((s) => s.plugins)
   const loadSkillPlugins = useSkillPluginsStore((s) => s.load)
-  const activeTurnIds = useRef<Record<string, string>>({})
+  const projectTurnIds = useRef<Record<string, string>>({})
   const availableSkills = useMemo(() => Array.from(new Set(
     skillPlugins.flatMap((plugin) => plugin.enabled.effective
       ? plugin.skills.filter((skill) => skill.enabled.effective).map((skill) => skill.name)
@@ -873,19 +986,20 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     }
     wasStreaming.current = isStreaming
   }, [isChat, isStreaming, selectedTaskId, selectedWorkflowRunId])
-  // Once tokens are actively streaming into the last entry, the growing bubble
+  // Once tokens are actively streaming into the writer's last entry, the growing bubble
   // is the activity indicator — drop the separate "thinking" dots so they don't
   // sit redundantly beneath the live reply.
-  const lastEntry = logs[logs.length - 1]
+  const lastEntry = logs[writerTailIndex(logs)]
   const isStreamingEntryLive = lastEntry?.type === 'response' && lastEntry.metadata?._streaming === true
-  const showThinking = isStreaming && !isStreamingEntryLive
+  const showThinking = isStreaming && !isStreamingEntryLive && !subagentWait
   // Surface the current task (e.g. latest tool call) so the indicator proves
   // Mira is actively working rather than a static "thinking" spinner.
-  const activityLabel = useMemo(
-    () => deriveActivityLabel(logs)
-      ?? (!isChat ? deriveWorkflowActivityLabel(workflowActivity) : null),
-    [isChat, logs, workflowActivity],
-  )
+  const activityLabel = useMemo(() => {
+    const label = deriveActivityLabel(logs) ?? (!isChat ? deriveWorkflowActivityLabel(workflowActivity) : null)
+    // The raw call can still be the last log or workflow summary after a timeout.
+    // Only live snapshots establish a wait; older engines get the thinking dots.
+    return label && WAIT_TOOL.test(label) ? null : label
+  }, [isChat, logs, workflowActivity])
 
   const [collapsedProgressGroups, setCollapsedProgressGroups] = useState<Record<string, boolean>>({})
   const [quotedSelection, setQuotedSelection] = useState<string | null>(null)
@@ -930,7 +1044,8 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     }
 
     for (const entry of logs) {
-      if (entry.type === 'tool_call' && !showToolCallHistory) {
+      if (!showToolCallHistory && (entry.type === 'tool_call'
+        || (entry.type === 'progress' && entry.metadata?._tool_hint && WAIT_TOOL.test(entry.content)))) {
         continue
       }
       if (entry.type === 'progress' || entry.type === 'tool_call') {
@@ -973,6 +1088,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     logs.length,
     tailLength,
     showThinking,
+    subagentWait,
     conversationId,
     pendingInteractionId,
   ])
@@ -1031,24 +1147,36 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     })
   }, [connected, sessionId])
 
-  const handleSend = (text: string, selectedSkills: string[] = []) => {
+  const handleSend = (message: ComposerMessage, action: BusyAction = 'ask') => {
     if (!composerSessionId || !sessionId) return
+    const { content: text, selected_skill_ids: selectedSkills = [] } = message
+    const agent = useAgentStore.getState()
+    const turnId = createClientId('turn')
+    const busyAction = isChat && agent.isSessionStreaming(sessionId)
+      ? requiresQueue(message) ? 'queue' : action
+      : undefined
+    const writerId = agent.activeTurnIdBySession[sessionId]
     if (isChat) touchChat(sessionId, text)
     const sendTeamProfile = isChat && isTeamGroupView
-    useAgentStore.getState().addLog(conversationId ?? sessionId, {
-      id: `user-${Date.now()}`,
+    agent.addLog(conversationId ?? sessionId, {
+      id: `user-${turnId}`,
       timestamp: new Date().toISOString(),
       content: text,
       type: 'response',
-      metadata: { _user: true, ...(sendTeamProfile ? { speaker: 'user' } : {}) },
+      metadata: {
+        _user: true,
+        ...(sendTeamProfile && { speaker: 'user' }),
+        ...(busyAction && { busy_action: busyAction, turn_id: turnId }),
+      },
     })
-    // Show the thinking indicator even while the socket is reconnecting: the
-    // client queues the frame and delivers it as soon as the link is back.
-    useAgentStore.getState().markSessionPending(conversationId ?? sessionId)
+    // Only writer sends start optimistic work. A queued send takes ownership
+    // later, through turn_started (or /turns after reconnect).
+    if (!busyAction) {
+      agent.markSessionPending(conversationId ?? sessionId, isChat ? turnId : undefined)
+      if (!isChat) projectTurnIds.current[sessionId] = turnId
+    }
 
     const { mode: currentMode, agentProfile: currentAgentProfile } = useProjectStore.getState()
-    const turnId = createClientId('turn')
-    activeTurnIds.current[sessionId] = turnId
     // Projects keep their knowledge bases server-side; a chat sends its own choice.
     const chatKbIds = isChat ? useKnowledgeStore.getState().chatBases[sessionId] : undefined
     const knowledge = chatKbIds?.length ? { selected_kb_ids: chatKbIds } : {}
@@ -1089,12 +1217,14 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     }
     wsClient.send({
       type: 'message',
-      content: text,
+      ...message,
       session_id: sessionId,
       user_id: 'ui_user',
       loop_mode: appMode,
       stream: useSettingsStore.getState().streamResponses,
       turn_id: turnId,
+      ...(busyAction && { busy_action: busyAction }),
+      ...(busyAction && busyAction !== 'queue' && writerId && { target_turn_id: writerId }),
       selected_skill_ids: selectedSkills,
       ...knowledge,
       ...privacy,
@@ -1114,7 +1244,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   }
 
   const handleResend = (content: string) => {
-    handleSend(content)
+    handleSend({ content })
   }
 
   const handleStop = () => {
@@ -1127,7 +1257,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       session_id: sessionId,
       user_id: 'ui_user',
       loop_mode: appMode,
-      turn_id: activeTurnIds.current[sessionId],
+      turn_id: isChat ? useAgentStore.getState().activeTurnIdBySession[sessionId] : projectTurnIds.current[sessionId],
       request_id: createClientId('stop'),
     })
     if (!isChat && selectedWorkflowRunId) {
@@ -1354,6 +1484,14 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
               </div>
             )
           }
+          if (entry.metadata?._side_reply === true) {
+            // A side answer/ack is not a turn by the Team supervisor.
+            return (
+              <div key={entry.id} data-side-reply={entry.metadata.busy_action}>
+                <LogEntry entry={entry} />
+              </div>
+            )
+          }
           return <LogEntry key={entry.id} entry={entry} teamMode={isTeamGroupView} />
         })}
 
@@ -1378,9 +1516,11 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
           <TurnEndNotice
             reason={lastTurnEnd.stopReason}
             lang={lang}
-            onContinue={composerSessionId ? () => handleSend(t('turnContinueMessage', lang)) : undefined}
+            onContinue={composerSessionId ? () => handleSend({ content: t('turnContinueMessage', lang) }) : undefined}
           />
         )}
+
+        {subagentWait && <SubagentWaitProgress wait={subagentWait} lang={lang} />}
 
         {showThinking && (
           <div className="px-4 py-2" role="status" aria-live="polite">
@@ -1407,7 +1547,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
           </div>
         )}
 
-        {logs.length === 0 && !showThinking && !pendingInteractionId && (
+        {logs.length === 0 && !showThinking && !subagentWait && !pendingInteractionId && (
           <div className="flex flex-col items-center justify-center h-full text-[var(--color-text-muted)] gap-2">
             <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="opacity-30">
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />

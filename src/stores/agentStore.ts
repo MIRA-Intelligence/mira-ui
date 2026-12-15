@@ -14,13 +14,33 @@ export interface SessionUsage {
   updatedAt: number
 }
 
+const WAIT_STATUSES = ['running', 'ok', 'error', 'stopped', 'cancelled', 'unknown'] as const
+const WAIT_PHASES = ['starting', 'model', 'tools', 'retrying'] as const
+
+export interface SubagentWait {
+  turnId: string | null
+  elapsedSeconds: number
+  tasks: {
+    id: string
+    label: string
+    status: typeof WAIT_STATUSES[number]
+    step: number
+    phase: typeof WAIT_PHASES[number]
+    tool?: string
+  }[]
+}
+
 interface AgentState {
   logsByProject: Record<string, LogEntry[]>
   // Per-session streaming flag. The engine multiplexes many sessions over one
   // socket, so a single global flag leaks one session's activity into every
   // panel (e.g. a brand-new chat showing "mira is thinking"). Keyed by session.
   streamingBySession: Record<string, boolean>
+  /** Current writer, never an ask, steer or not-yet-started queued message. */
+  activeTurnIdBySession: Record<string, string>
   stoppingBySession: Record<string, boolean>
+  /** Latest live wait only. Like streaming, each workflow run has its own key. */
+  subagentWaitBySession: Record<string, SubagentWait>
   /** Active Team group-chat speaker currently streaming or executing per session. */
   activeSpeakerBySession: Record<string, TeamSpeaker | null>
   // Set once the engine sends turn_started/turn_finished over this socket.
@@ -42,7 +62,7 @@ interface AgentState {
   handleWsMessage: (msg: WsResponse) => void
   /** Apply any buffered stream deltas immediately (normally flushed per frame). */
   flushStreamDeltas: () => void
-  markSessionPending: (sessionId: string) => void
+  markSessionPending: (sessionId: string, turnId?: string) => void
   markSessionIdle: (sessionId: string) => void
   markSessionStopping: (sessionId: string) => void
   isSessionStreaming: (sessionId: string | null) => boolean
@@ -86,6 +106,36 @@ function isTerminalProgressMessage(msg: WsResponse): boolean {
 function readMetadataString(meta: Record<string, unknown> | undefined, key: string): string | null {
   const value = meta?.[key]
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
+}
+
+// Pick only display fields from the wire; never retain task results or error details.
+function readSubagentWait(raw: unknown, turnId: string | null): SubagentWait | undefined {
+  if (!raw || typeof raw !== 'object') return
+  const { elapsed_s, tasks } = raw as Record<string, unknown>
+  if (typeof elapsed_s !== 'number' || !Number.isFinite(elapsed_s) || elapsed_s < 0 || !Array.isArray(tasks)) return
+  const rows: SubagentWait['tasks'] = []
+  for (const task of tasks) {
+    if (!task || typeof task !== 'object') continue
+    const id = readMetadataString(task, 'id')
+    const status = WAIT_STATUSES.find((value) => value === task.status)
+    const phase = WAIT_PHASES.find((value) => value === task.phase)
+    if (!id || !status || !phase || !Number.isInteger(task.step) || task.step < 0) continue
+    const tool = status === 'running' && readMetadataString(task, 'tool')
+    rows.push({ id, label: readMetadataString(task, 'label') ?? id, status, phase, step: task.step, ...(tool && { tool }) })
+  }
+  if (rows.length) return { turnId, elapsedSeconds: Math.floor(elapsed_s), tasks: rows }
+}
+
+function withoutSession<T>(map: Record<string, T>, key: string, includeRuns = false) {
+  if (!includeRuns && !(key in map)) return map
+  const next = { ...map }
+  delete next[key]
+  if (includeRuns) {
+    for (const id of Object.keys(next)) {
+      if (id.startsWith(`${key}:run:`)) delete next[id]
+    }
+  }
+  return next
 }
 
 function resolveProjectRefreshId(msg: WsResponse, sessionId: string): string | null {
@@ -137,12 +187,25 @@ function sameStreamChannel(a: Record<string, unknown> | undefined, b: Record<str
   return (a?.speaker ?? null) === (b?.speaker ?? null)
 }
 
+// Side exchanges are ordinary visible bubbles, but do not split a live reply
+// or replace the current tool/progress entry as the writer's activity.
+export function writerTailIndex(list: LogEntry[], from = list.length - 1): number {
+  let i = from
+  while (i >= 0) {
+    const meta = list[i].metadata
+    if (meta?._side_reply !== true && !(meta?._user && meta.busy_action)) break
+    i--
+  }
+  return i
+}
+
 function appendStreamDelta(list: LogEntry[], content: string, meta?: Record<string, unknown>): LogEntry[] {
-  const last = list[list.length - 1]
+  const index = writerTailIndex(list)
+  const last = list[index]
   const picked = extractStreamMeta(meta)
   if (last && last.type === 'response' && last.metadata?._streaming && sameStreamChannel(last.metadata, picked)) {
     const next = list.slice()
-    next[next.length - 1] = { ...last, content: last.content + content }
+    next[index] = { ...last, content: last.content + content }
     return next
   }
   return [
@@ -158,7 +221,7 @@ function appendStreamDelta(list: LogEntry[], content: string, meta?: Record<stri
 }
 
 function hasLiveStreamEntry(list: LogEntry[] | undefined, meta?: Record<string, unknown>): boolean {
-  const last = list?.[list.length - 1]
+  const last = list?.[writerTailIndex(list)]
   return Boolean(last && last.type === 'response' && last.metadata?._streaming && sameStreamChannel(last.metadata, meta))
 }
 
@@ -287,7 +350,9 @@ function setSessionStreaming(
 export const useAgentStore = create<AgentState>((set, get) => ({
   logsByProject: {},
   streamingBySession: {},
+  activeTurnIdBySession: {},
   stoppingBySession: {},
+  subagentWaitBySession: {},
   activeSpeakerBySession: {},
   turnEventsSupported: false,
   lastTurnEndBySession: {},
@@ -305,6 +370,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   hydrateLogs: (projectId, entries) =>
     set((state) => {
+      entries = entries.filter((entry) => entry.metadata?._subagent_wait === undefined)
       const pending = _pendingDeltas.get(projectId)
       if (pending) {
         state = { ...state, logsByProject: { ...state.logsByProject, [projectId]: appendStreamDelta(state.logsByProject[projectId] ?? [], pending.content, pending.meta) } }
@@ -391,16 +457,59 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     }
     const workflowRunId = readMetadataString(msg.metadata, 'workflow_run_id')
     const logSessionId = workflowRunId ? `${sessionId}:run:${workflowRunId}` : sessionId
+    if (msg.type === 'response' && msg.metadata?._side_reply === true) {
+      // A side response is transcript-only, even on a reconnected socket
+      // where we have not yet seen lifecycle events. It can also arrive late.
+      if (msg.metadata.busy_action === 'stop' && get().stoppingBySession[sessionId]) {
+        // A delayed stop targeted a different request. Keep the new writer live.
+        set((state) => ({ stoppingBySession: withoutSession(state.stoppingBySession, sessionId) }))
+      }
+      get().addLog(logSessionId, {
+        id: `log-${++logIdCounter}`,
+        timestamp: new Date().toISOString(),
+        content: msg.content,
+        type: 'response',
+        metadata: msg.metadata,
+      })
+      return
+    }
     noteActivity(logSessionId)
 
+    // A generic heartbeat can interleave with snapshots. Only explicit null
+    // ends the wait (including a timeout); the parent turn can still be busy.
+    const rawWait = msg.metadata?._subagent_wait
+    if (msg.type === 'progress' && rawWait !== undefined) {
+      const turnId = readMetadataString(msg.metadata, 'turn_id')
+      const wait = readSubagentWait(rawWait, turnId)
+      if (rawWait !== null && !wait) return
+      set((state) => {
+        const waits = state.subagentWaitBySession
+        const current = waits[logSessionId]
+        const owner = state.activeTurnIdBySession[logSessionId] ?? current?.turnId
+        if (owner && turnId && owner !== turnId) return state
+        if (!wait) return current ? { subagentWaitBySession: withoutSession(waits, logSessionId) } : state
+        if (state.stoppingBySession[sessionId] || (state.turnEventsSupported && !state.streamingBySession[logSessionId])) return state
+        return {
+          subagentWaitBySession: { ...waits, [logSessionId]: wait },
+          streamingBySession: setSessionStreaming(state.streamingBySession, logSessionId, true),
+        }
+      })
+      return
+    }
+
     if (msg.type === 'turn_started') {
+      const turnId = readMetadataString(msg.metadata, 'turn_id')
       get().clearUserInteractions(logSessionId, { keepTaskScoped: true })
       set((state) => {
         const lastTurnEnd = { ...state.lastTurnEndBySession }
         delete lastTurnEnd[logSessionId]
         return {
           turnEventsSupported: true,
+          activeTurnIdBySession: turnId
+            ? { ...state.activeTurnIdBySession, [logSessionId]: turnId }
+            : withoutSession(state.activeTurnIdBySession, logSessionId),
           lastTurnEndBySession: lastTurnEnd,
+          subagentWaitBySession: withoutSession(state.subagentWaitBySession, logSessionId),
           streamingBySession: setSessionStreaming(state.streamingBySession, logSessionId, true),
         }
       })
@@ -408,6 +517,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     }
 
     if (msg.type === 'turn_finished') {
+      const turnId = readMetadataString(msg.metadata, 'turn_id') ?? ''
+      const writer = get().activeTurnIdBySession[logSessionId]
+      // A queued writer may already have taken over when the old finish arrives.
+      if (isChatSessionId(sessionId) && writer && turnId && writer !== turnId) return
       get().clearUserInteractions(logSessionId, { keepTaskScoped: true })
       if (msg.session_id) {
         if (readMetadataString(msg.metadata, 'sensitivity') === 'sensitive') {
@@ -420,7 +533,6 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       }
       const rawReason = readMetadataString(msg.metadata, 'stop_reason')
       const stopReason = (rawReason && TURN_STOP_REASONS.has(rawReason) ? rawReason : 'completed') as TurnStopReason
-      const turnId = readMetadataString(msg.metadata, 'turn_id') ?? ''
       set((state) => {
         const stopping = { ...state.stoppingBySession }
         delete stopping[sessionId]
@@ -431,6 +543,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         return {
           turnEventsSupported: true,
           stoppingBySession: stopping,
+          activeTurnIdBySession: withoutSession(state.activeTurnIdBySession, logSessionId),
+          subagentWaitBySession: withoutSession(state.subagentWaitBySession, logSessionId),
           activeSpeakerBySession: activeSpeakers,
           streamingBySession: setSessionStreaming(state.streamingBySession, logSessionId, false),
           lastTurnEndBySession: { ...state.lastTurnEndBySession, [logSessionId]: { turnId, stopReason } },
@@ -487,6 +601,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         }
         return {
           stoppingBySession: stopping,
+          activeTurnIdBySession: withoutSession(state.activeTurnIdBySession, sessionId, true),
+          subagentWaitBySession: withoutSession(state.subagentWaitBySession, sessionId, true),
           activeSpeakerBySession: activeSpeakers,
           streamingBySession: streaming,
           logsByProject: nextLogsByProject,
@@ -583,6 +699,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           activeSpeakerBySession: activeSpeakers,
           // stream_end closes one LLM call, not the turn; with lifecycle events
           // turn_finished decides when the session is idle.
+          activeTurnIdBySession: state.turnEventsSupported
+            ? state.activeTurnIdBySession
+            : withoutSession(state.activeTurnIdBySession, logSessionId),
+          subagentWaitBySession: state.turnEventsSupported
+            ? state.subagentWaitBySession
+            : withoutSession(state.subagentWaitBySession, logSessionId),
           streamingBySession: state.turnEventsSupported
             ? state.streamingBySession
             : setSessionStreaming(state.streamingBySession, logSessionId, false),
@@ -615,6 +737,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         streamingBySession: state.turnEventsSupported
           ? state.streamingBySession
           : setSessionStreaming(state.streamingBySession, logSessionId, streaming),
+      }
+      if (!state.turnEventsSupported && !streaming) {
+        next.activeTurnIdBySession = withoutSession(state.activeTurnIdBySession, logSessionId)
+      }
+      if (terminalProgress || (!state.turnEventsSupported && !streaming)) {
+        next.subagentWaitBySession = withoutSession(state.subagentWaitBySession, logSessionId)
       }
       if (speaker && (msg.type === 'progress' || msg.type === 'tool_call')) {
         next.activeSpeakerBySession = { ...state.activeSpeakerBySession, [logSessionId]: speaker }
@@ -681,22 +809,31 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     }
   },
 
-  markSessionPending: (sessionId) =>
+  markSessionPending: (sessionId, turnId) =>
     set((state) => {
       noteActivity(sessionId)
       const next = setSessionStreaming(state.streamingBySession, sessionId, true)
-      return next === state.streamingBySession ? state : { streamingBySession: next }
+      return next === state.streamingBySession ? state : {
+        streamingBySession: next,
+        // Enable immediate Stop before the engine echoes the first turn id.
+        ...(turnId && { activeTurnIdBySession: { ...state.activeTurnIdBySession, [sessionId]: turnId } }),
+      }
     }),
 
   markSessionIdle: (sessionId) =>
     set((state) => {
       const next = setSessionStreaming(state.streamingBySession, sessionId, false)
-      return next === state.streamingBySession ? state : { streamingBySession: next }
+      return next === state.streamingBySession ? state : {
+        streamingBySession: next,
+        activeTurnIdBySession: withoutSession(state.activeTurnIdBySession, sessionId),
+        subagentWaitBySession: withoutSession(state.subagentWaitBySession, sessionId),
+      }
     }),
 
   markSessionStopping: (sessionId) =>
     set((state) => ({
       stoppingBySession: { ...state.stoppingBySession, [sessionId]: true },
+      subagentWaitBySession: withoutSession(state.subagentWaitBySession, sessionId, true),
     })),
 
   isSessionStreaming: (sessionId) => {
@@ -706,19 +843,31 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   syncActiveTurns: (sessionId, active) =>
     set((state) => {
-      const activeKeys = new Set(active.map((turn) => (
-        turn.workflow_run_id ? `${sessionId}:run:${turn.workflow_run_id}` : sessionId
-      )))
+      const activeKeys = new Set<string>()
       let streaming = state.streamingBySession
-      for (const key of activeKeys) streaming = setSessionStreaming(streaming, key, true)
+      let writers = state.activeTurnIdBySession
+      let waits = state.subagentWaitBySession
+      for (const turn of active) {
+        const key = turn.workflow_run_id ? `${sessionId}:run:${turn.workflow_run_id}` : sessionId
+        activeKeys.add(key)
+        streaming = setSessionStreaming(streaming, key, true)
+        if (writers[key] !== turn.turn_id) {
+          writers = { ...writers, [key]: turn.turn_id }
+          if (waits[key]?.turnId && waits[key].turnId !== turn.turn_id) waits = withoutSession(waits, key)
+        }
+      }
       const now = Date.now()
       for (const key of Object.keys(streaming)) {
         if (!streaming[key] || activeKeys.has(key)) continue
         if (key !== sessionId && !key.startsWith(`${sessionId}:run:`)) continue
         if (now - (_lastActivityAt[key] ?? 0) < TURN_SYNC_GRACE_MS) continue
         streaming = setSessionStreaming(streaming, key, false)
+        writers = withoutSession(writers, key)
+        waits = withoutSession(waits, key)
       }
-      return streaming === state.streamingBySession ? state : { streamingBySession: streaming }
+      return streaming === state.streamingBySession && writers === state.activeTurnIdBySession ? state : {
+        streamingBySession: streaming, activeTurnIdBySession: writers, subagentWaitBySession: waits,
+      }
     }),
 
   setConnected: (connected) =>
@@ -732,7 +881,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           Object.keys(state.streamingBySession).map((id) => [id, false]),
         ) as Record<string, boolean>
         // The engine may have been replaced while offline; relearn on reconnect.
-        return { connected, streamingBySession, stoppingBySession: {}, turnEventsSupported: false }
+        return { connected, streamingBySession, activeTurnIdBySession: {}, stoppingBySession: {}, subagentWaitBySession: {}, turnEventsSupported: false }
       }
       return { connected }
     }),
@@ -802,7 +951,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       return {
         logsByProject: updated,
         streamingBySession: streaming,
+        activeTurnIdBySession: withoutSession(state.activeTurnIdBySession, projectId, true),
         stoppingBySession: stopping,
+        subagentWaitBySession: withoutSession(state.subagentWaitBySession, projectId, true),
         activeSpeakerBySession: activeSpeakers,
         usageBySession: usage,
         userInteractionsBySession: interactions,
@@ -823,7 +974,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set({
       logsByProject: {},
       streamingBySession: {},
+      activeTurnIdBySession: {},
       stoppingBySession: {},
+      subagentWaitBySession: {},
       activeSpeakerBySession: {},
       lastTurnEndBySession: {},
       usageBySession: {},
