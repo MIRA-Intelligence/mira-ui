@@ -304,7 +304,7 @@ describe('McpPage', () => {
 
       expect(await within(dialog).findByText(/Left out 3 bundled environment/)).toBeInTheDocument()
       expect(within(dialog).queryByText(/No requirements.txt/)).not.toBeInTheDocument()
-      expect(inspectMcpBundle).toHaveBeenCalledWith(zip)
+      expect(inspectMcpBundle).toHaveBeenCalledWith(zip, expect.any(AbortSignal))
       expect(within(dialog).getByText(/Worked out from the files/)).toBeInTheDocument()
       expect(within(dialog).getByText('3.11')).toBeInTheDocument()
       expect(within(dialog).getByLabelText('Environment (KEY=value per line)')).toHaveValue('PYTHONPATH=src:repo/TISSUE')
@@ -314,7 +314,7 @@ describe('McpPage', () => {
 
       await waitFor(() => expect(installMcpBundle).toHaveBeenCalledWith('abcdef0123456789', {
         name: 'paper', entry: 'src/helper.py', env: { PYTHONPATH: 'src:repo/TISSUE' },
-      }))
+      }, expect.any(AbortSignal)))
       expect(await within(dialog).findByText(/Creating the Python environment/)).toBeInTheDocument()
       // The finished job switches the dialog to the installed server, with its tools listed.
       const serverDialog = await screen.findByRole('dialog', { name: 'paper' }, { timeout: 3000 })
@@ -333,7 +333,7 @@ describe('McpPage', () => {
       fireEvent.change(within(dialog).getByLabelText('Or a folder or .zip path on the engine machine'), { target: { value: ' ~/b ' } })
       fireEvent.click(within(dialog).getByRole('button', { name: 'Read bundle' }))
       expect(await within(dialog).findByText(/mira-mcp.json/)).toBeInTheDocument()
-      expect(inspectMcpBundle).toHaveBeenCalledWith('~/b')
+      expect(inspectMcpBundle).toHaveBeenCalledWith('~/b', expect.any(AbortSignal))
       expect(within(dialog).getByText('uv default')).toBeInTheDocument()
       expect(within(dialog).getByText(/No requirements.txt found/)).toBeInTheDocument()
       expect(within(dialog).queryByText(/Left out/)).not.toBeInTheDocument()
@@ -344,7 +344,7 @@ describe('McpPage', () => {
       expect(install).toBeEnabled()
 
       fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }))
-      expect(discardMcpBundle).toHaveBeenCalledWith('abcdef0123456789')
+      expect(discardMcpBundle).toHaveBeenCalledWith('abcdef0123456789', expect.any(AbortSignal))
       expect(within(dialog).getByRole('button', { name: 'Read bundle' })).toBeInTheDocument()
     })
 

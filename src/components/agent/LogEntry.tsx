@@ -7,6 +7,8 @@ import { t, type I18nKey } from '@/i18n'
 import { useAccountStore } from '@/stores/accountStore'
 import { useUiStore } from '@/stores/uiStore'
 import { MarkdownContent } from '@/components/common/MarkdownContent'
+import { readDeliveries, type DeliveryAttachment } from '@/services/deliveries'
+import { DeliveryCards } from './DeliveryCards'
 import {
   extractMessageKind,
   extractSpeaker,
@@ -20,6 +22,8 @@ interface LogEntryProps {
   entry: LogEntryType
   defaultCollapsed?: boolean
   teamMode?: boolean
+  sessionId?: string | null
+  deliveries?: DeliveryAttachment[]
 }
 
 const ERROR_CODE_KEYS: Record<string, I18nKey> = {
@@ -69,7 +73,7 @@ function localizeError(entry: LogEntryType, lang: Language): string {
 
 // Memoised: while a reply streams only the live entry's reference changes, so
 // every earlier message skips re-rendering (and re-parsing its markdown).
-export const LogEntry = memo(function LogEntry({ entry, defaultCollapsed = false, teamMode = false }: LogEntryProps) {
+export const LogEntry = memo(function LogEntry({ entry, defaultCollapsed = false, teamMode = false, sessionId, deliveries }: LogEntryProps) {
   const lang = useSettingsStore((s) => s.language)
   const [collapsed, setCollapsed] = useState(entry.collapsed ?? defaultCollapsed)
 
@@ -144,6 +148,10 @@ export const LogEntry = memo(function LogEntry({ entry, defaultCollapsed = false
   }
 
   const errorText = entry.type === 'error' ? localizeError(entry, lang) : entry.content
+  const files = sessionId && (deliveries ?? readDeliveries(entry))
+  const cards = sessionId && files && files.length > 0
+    ? <DeliveryCards key={sessionId} sessionId={sessionId} files={files} lang={lang} />
+    : null
 
   if (roleVisual && entry.type !== 'error') {
     return (
@@ -195,6 +203,7 @@ export const LogEntry = memo(function LogEntry({ entry, defaultCollapsed = false
               )}
             >
               <MarkdownContent content={entry.content} />
+              {cards}
             </div>
           </div>
         </div>
@@ -222,6 +231,7 @@ export const LogEntry = memo(function LogEntry({ entry, defaultCollapsed = false
       >
         {entry.type === 'response' ? <MarkdownContent content={entry.content} /> : errorText}
       </div>
+      {cards}
       {entry.type === 'error' && <ErrorActions code={entry.metadata?.error_code} lang={lang} />}
     </div>
   )

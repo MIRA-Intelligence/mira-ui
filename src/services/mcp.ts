@@ -162,24 +162,34 @@ export function testMcpServer(name: string): Promise<McpTestResult> {
   return request(`${server(name)}/test`, { method: 'POST' })
 }
 
-/** Stage a bundle: an uploaded ZIP, or a folder/.zip path on the engine's machine. */
-export function inspectMcpBundle(source: File | string): Promise<McpBundlePlan> {
-  if (typeof source === 'string') return request(`${base()}/bundles`, json('POST', { path: source }))
+export interface McpBundleAttachment {
+  session_id: string
+  id: string
+}
+
+/** Stage an upload, a manually entered engine path, or a session-scoped delivery. */
+export function inspectMcpBundle(source: File | string | McpBundleAttachment, signal: AbortSignal): Promise<McpBundlePlan> {
+  const url = `${base()}/bundles`
+  if (typeof source === 'string') return request(url, { ...json('POST', { path: source }), signal })
+  if ('session_id' in source) {
+    const { session_id, id } = source
+    return request(url, { ...json('POST', { attachment: { session_id, id } }), signal })
+  }
   const form = new FormData()
   form.append('file', source)
-  return request(`${base()}/bundles`, { method: 'POST', body: form })
+  return request(url, { method: 'POST', body: form, signal })
 }
 
-export function discardMcpBundle(token: string): Promise<{ ok: boolean }> {
-  return request(`${base()}/bundles/${encodeURIComponent(token)}`, { method: 'DELETE' })
+export function discardMcpBundle(token: string, signal: AbortSignal): Promise<{ ok: boolean }> {
+  return request(`${base()}/bundles/${encodeURIComponent(token)}`, { method: 'DELETE', signal })
 }
 
-export function installMcpBundle(token: string, body: { name: string; entry: string; env: Record<string, string> }): Promise<McpBundleJob> {
-  return request(`${base()}/bundles/${encodeURIComponent(token)}/install`, json('POST', body))
+export function installMcpBundle(token: string, body: { name: string; entry: string; env: Record<string, string> }, signal: AbortSignal): Promise<McpBundleJob> {
+  return request(`${base()}/bundles/${encodeURIComponent(token)}/install`, { ...json('POST', body), signal })
 }
 
-export function fetchMcpBundleJob(id: string): Promise<McpBundleJob> {
-  return request(`${base()}/bundles/jobs/${encodeURIComponent(id)}`)
+export function fetchMcpBundleJob(id: string, signal: AbortSignal): Promise<McpBundleJob> {
+  return request(`${base()}/bundles/jobs/${encodeURIComponent(id)}`, { signal })
 }
 
 /** Tool definitions (with JSON Schema) for any configured server. */

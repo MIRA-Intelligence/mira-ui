@@ -7,6 +7,7 @@ import { useUiStore } from '@/stores/uiStore'
 import { useSettingsStore, type Language } from '@/stores/settingsStore'
 import { wsClient } from '@/services/websocket'
 import { fetchSessionHistory } from '@/services/api'
+import { readDeliveries, type DeliveryAttachment } from '@/services/deliveries'
 import { useConnectedEngine } from '@/hooks/useConnectedEngine'
 import { isAdmin } from '@/lib/teamServerProtocol'
 import { useTeamServerStore } from '@/stores/teamServerStore'
@@ -147,7 +148,7 @@ function autoDecidedNotice(entry: AgentLogEntry, lang: Language): string | null 
 }
 
 type RenderItem =
-  | { kind: 'entry'; entry: AgentLogEntry }
+  | { kind: 'entry'; entry: AgentLogEntry; deliveries?: DeliveryAttachment[] }
   | { kind: 'activity_group'; id: string; entries: AgentLogEntry[] }
 
 // Every message of a private session says so; the engine also remembers.
@@ -894,6 +895,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   // of them (including sessions not shown here).
   const connected = useAgentStore((s) => s.connected)
   const hydrateLogs = useAgentStore((s) => s.hydrateLogs)
+  const historyEngine = useConnectedEngine()?.engine
   const showProgressMessages = useSettingsStore((s) => s.showProgressMessages)
   const showToolCallHistory = useSettingsStore((s) => s.showToolCallHistory ?? false)
   const lang = useSettingsStore((s) => s.language)
@@ -1030,6 +1032,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
 
   const renderItems = useMemo<RenderItem[]>(() => {
     const items: RenderItem[] = []
+    const seenDeliveries = new Set<string>()
     let activityBuffer: AgentLogEntry[] = []
 
     const flushActivity = () => {
@@ -1053,11 +1056,14 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         continue
       }
       flushActivity()
-      items.push({ kind: 'entry', entry })
+      const deliveries = isChat && Array.isArray(entry.metadata?.attachments) && !entry.metadata?._skill_fallback_required
+        ? readDeliveries(entry, seenDeliveries)
+        : undefined
+      items.push({ kind: 'entry', entry, deliveries })
     }
     flushActivity()
     return items
-  }, [logs, showToolCallHistory])
+  }, [isChat, logs, showToolCallHistory])
 
   // Follow the conversation while it grows. Deltas extend the last entry
   // without changing `logs.length`, so key on the tail's content length too;
@@ -1121,19 +1127,19 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   }, [showProgressMessages, sessionId])
 
   useEffect(() => {
-    if (!sessionId) return
+    if (!sessionId || !historyEngine) return
 
     let cancelled = false
     void (async () => {
       const history = await fetchSessionHistory(sessionId, isChat ? undefined : (selectedWorkflowRunId ?? undefined))
-      if (cancelled || history.length === 0) return
+      if (cancelled || historyEngine.signal.aborted || history.length === 0) return
       hydrateLogs(conversationId ?? sessionId, history)
     })()
 
     return () => {
       cancelled = true
     }
-  }, [conversationId, hydrateLogs, isChat, selectedWorkflowRunId, sessionId])
+  }, [conversationId, historyEngine, hydrateLogs, isChat, selectedWorkflowRunId, sessionId])
 
   useEffect(() => {
     if (!connected || !sessionId) return
@@ -1488,11 +1494,16 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
             // A side answer/ack is not a turn by the Team supervisor.
             return (
               <div key={entry.id} data-side-reply={entry.metadata.busy_action}>
-                <LogEntry entry={entry} />
+                <LogEntry entry={entry} sessionId={isChat ? activeChatId : null} deliveries={item.deliveries} />
               </div>
             )
           }
-          return <LogEntry key={entry.id} entry={entry} teamMode={isTeamGroupView} />
+          return (
+            <LogEntry
+              key={entry.id} entry={entry} teamMode={isTeamGroupView}
+              sessionId={isChat ? activeChatId : null} deliveries={item.deliveries}
+            />
+          )
         })}
 
         {pendingInteractionId && selectedTaskId && selectedWorkflowRun && (
