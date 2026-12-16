@@ -8,6 +8,7 @@ import {
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useAgentStore } from '@/stores/agentStore'
 import { cn } from '@/lib/utils'
+import { MeshTransportStatus, meshTransportStatus } from '@/components/common/MeshTransportStatus'
 
 const POLL_INTERVAL_MS = 10_000
 
@@ -44,7 +45,7 @@ export function MeshPeersChip() {
       unsupportedRef.current = false
       setUnsupported(false)
       setStatus(nextStatus)
-      if (nextStatus.enabled || nextStatus.hub?.running || nextStatus.peer_count > 0) {
+      if (nextStatus.enabled || nextStatus.connected || nextStatus.hub?.running || nextStatus.peer_count > 0) {
         const peerData = await fetchMeshPeers(true)
         setPeers(peerData.peers)
       } else {
@@ -93,23 +94,25 @@ export function MeshPeersChip() {
   }, [open, refresh])
 
   if (unsupported || !status) return null
-  const active = status.enabled || status.hub?.running || status.remote_peer_count > 0
+  const { rows, hasError } = meshTransportStatus(status, zh)
+  const active = status.enabled || status.connected || hasError || status.hub?.running || status.remote_peer_count > 0
   if (!active) return null
 
   const remotePeers = peers.filter((p) => !p.is_self && p.node_id !== status.node_id)
   const remoteCount = remotePeers.length > 0 ? remotePeers.length : status.remote_peer_count
-  const dotClass = status.connected
-    ? (remoteCount > 0 ? 'bg-emerald-400' : 'bg-sky-400')
-    : status.state === 'error'
-      ? 'bg-red-400'
+  const dotClass = hasError
+    ? (status.connected ? 'bg-amber-400' : 'bg-red-400')
+    : status.connected
+      ? (remoteCount > 0 ? 'bg-emerald-400' : 'bg-sky-400')
       : 'bg-amber-400 animate-pulse'
 
   const chipLabel = zh
     ? `组网 · ${remoteCount}`
     : `Mesh · ${remoteCount}`
-  const titleText = zh
-    ? `局域网组网 (${status.state}) · ${remoteCount} 台远端节点在线`
-    : `LAN Mesh (${status.state}) · ${remoteCount} remote peer${remoteCount === 1 ? '' : 's'} online`
+  const titleText = [
+    zh ? `组网 · ${remoteCount} 台远端节点在线` : `Mesh · ${remoteCount} remote peer${remoteCount === 1 ? '' : 's'} online`,
+    ...rows.map(({ name, label, error }) => `${name}: ${label}${error ? ` (${error})` : ''}`),
+  ].join('\n')
 
   return (
     <div ref={root} className="relative flex shrink-0 items-stretch">
@@ -176,17 +179,7 @@ export function MeshPeersChip() {
                 <span className="text-[var(--color-text-muted)]">{zh ? '本机节点' : 'This node'}</span>
                 <span className="font-mono text-[11px] truncate">{status.node_id}</span>
               </div>
-              {status.hub_url && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[var(--color-text-muted)]">Hub</span>
-                  <span className="font-mono text-[10px] text-[var(--color-text-secondary)] truncate">
-                    {status.hub_url}
-                  </span>
-                </div>
-              )}
-              {status.last_error && !status.connected && (
-                <p className="text-[11px] text-red-300 break-all">{status.last_error}</p>
-              )}
+              <MeshTransportStatus rows={rows} />
             </div>
 
             <div>

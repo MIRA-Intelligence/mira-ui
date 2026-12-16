@@ -15,9 +15,15 @@ import {
 } from '@/services/mesh'
 import type { Language } from '@/stores/settingsStore'
 import { cn } from '@/lib/utils'
+import { MeshTransportStatus, meshTransportStatus, redactMeshEndpoints } from '@/components/common/MeshTransportStatus'
 
 const inputClass =
   'w-full px-3 py-1.5 text-xs rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:outline-none focus:border-[var(--color-accent)]'
+
+// Only prefill plain Hub addresses, never credentials, signed URLs or private paths.
+function publicHubUrl(value: string) {
+  return /^wss?:\/\/[^/?#@\s\\]+(?:\/(?:mesh\/ws\/?)?)?$/i.test(value) ? value : ''
+}
 
 /** LAN Mesh management panel inside SettingsModal. Saved immediately against `/api/mesh/*`. */
 export function LanMeshSection({ lang }: { lang: Language }) {
@@ -51,7 +57,7 @@ export function LanMeshSection({ lang }: { lang: Language }) {
       setStatus(nextStatus)
       if (nextStatus.hub_url && !hubUrlSeededRef.current) {
         hubUrlSeededRef.current = true
-        setJoinHubUrl(nextStatus.hub_url)
+        setJoinHubUrl(publicHubUrl(nextStatus.hub_url))
       }
       const [peerPayload, nodes] = await Promise.all([
         fetchMeshPeers(true).catch(() => ({ self_node_id: nextStatus.node_id, peers: [] })),
@@ -119,8 +125,8 @@ export function LanMeshSection({ lang }: { lang: Language }) {
       setJoinCode('')
       setFeedback({
         text: zh
-          ? `已配对并连接至 ${res.hub_url}（节点 ${res.node_id}）`
-          : `Paired and connected to ${res.hub_url} as ${res.node_id}`,
+          ? `已配对并连接（节点 ${res.node_id}）`
+          : `Paired and connected as ${res.node_id}`,
         error: false,
       })
       await load()
@@ -173,6 +179,7 @@ export function LanMeshSection({ lang }: { lang: Language }) {
     }
   }
 
+  const { rows, hasError } = meshTransportStatus(status, zh)
   const remotePeers = peers.filter((p) => !p.is_self && p.node_id !== status.node_id)
   const inMesh = Boolean(
     status.connected
@@ -215,23 +222,17 @@ export function LanMeshSection({ lang }: { lang: Language }) {
             <span
               className={cn(
                 'w-2 h-2 rounded-full shrink-0',
-                status.connected
-                  ? 'bg-emerald-400'
-                  : status.state === 'error'
-                    ? 'bg-red-400'
+                hasError
+                  ? (status.connected ? 'bg-amber-400' : 'bg-red-400')
+                  : status.connected
+                    ? 'bg-emerald-400'
                     : 'bg-slate-500',
               )}
               aria-hidden
             />
             <span className="font-mono text-[var(--color-text-primary)] truncate">{status.node_id}</span>
-            <span className="text-[11px] text-[var(--color-text-muted)]">({status.state})</span>
           </div>
           <div className="flex items-center gap-2 min-w-0">
-            {status.hub_url && (
-              <span className="font-mono text-[10px] text-[var(--color-text-muted)] break-all">
-                {status.hub_url}
-              </span>
-            )}
             {inMesh && !confirmingLeave && (
               <button
                 type="button"
@@ -244,6 +245,7 @@ export function LanMeshSection({ lang }: { lang: Language }) {
             )}
           </div>
         </div>
+        <MeshTransportStatus rows={rows} />
 
         {inMesh && confirmingLeave && (
           <div
@@ -318,14 +320,10 @@ export function LanMeshSection({ lang }: { lang: Language }) {
                 {zh ? '登录 MIRA 账号自动组网（CVM 中继 · 端到端加密）' : 'MIRA Account Auto-Join (CVM Relay · E2EE)'}
               </span>
               <span className="text-[10px] text-[var(--color-text-muted)] block">
-                {status.relay?.signed_in
-                  ? (status.relay.connected
-                    ? (zh
-                      ? `已通过账号中继在线${status.relay.account_email ? ` (${status.relay.account_email})` : ''}，中继仅盲转发密文`
-                      : `Connected via account relay${status.relay.account_email ? ` (${status.relay.account_email})` : ''}; relay sees only E2EE ciphertext`)
-                    : (zh
-                      ? `账号中继状态：${status.relay.state}${status.relay.last_error ? ` (${status.relay.last_error})` : ''}`
-                      : `Account relay state: ${status.relay.state}${status.relay.last_error ? ` (${status.relay.last_error})` : ''}`))
+                {status.relay?.signed_in && status.relay.connected
+                  ? (zh
+                    ? `已通过账号中继在线${status.relay.account_email ? ` (${status.relay.account_email})` : ''}，中继仅盲转发密文`
+                    : `Connected via account relay${status.relay.account_email ? ` (${status.relay.account_email})` : ''}; relay sees only E2EE ciphertext`)
                   : (zh
                     ? '登录同一 MIRA Account 的设备跨网自动互联；离线服务器仍可通过下方局域网配对加入'
                     : 'Devices signed into the same MIRA Account auto-connect across networks; offline servers still join via LAN pairing below')}
@@ -411,7 +409,7 @@ export function LanMeshSection({ lang }: { lang: Language }) {
                 </p>
                 {status.hub.urls && status.hub.urls.length > 0 && (
                   <p className="font-mono text-[10px] text-[var(--color-text-muted)]">
-                    {status.hub.urls[0]}
+                    {publicHubUrl(status.hub.urls[0])}
                   </p>
                 )}
               </div>
@@ -542,7 +540,7 @@ export function LanMeshSection({ lang }: { lang: Language }) {
 
         {feedback && (
           <p className={cn('text-xs leading-relaxed', feedback.error ? 'text-red-300' : 'text-emerald-400')}>
-            {feedback.text}
+            {redactMeshEndpoints(feedback.text)}
           </p>
         )}
       </div>

@@ -10,15 +10,18 @@ export interface MeshHubStatus {
   urls?: string[]
 }
 
-export interface MeshRelayStatus {
+export interface MeshLinkStatus {
+  connected: boolean
+  state: string
+  last_error?: string
+}
+
+export interface MeshRelayStatus extends MeshLinkStatus {
   auto_join: boolean
   signed_in: boolean
   account_email?: string
-  connected: boolean
-  state: string
   url?: string
   e2ee_required?: boolean
-  last_error?: string
 }
 
 export interface MeshStatus {
@@ -36,6 +39,7 @@ export interface MeshStatus {
   peer_count: number
   remote_peer_count: number
   hub: MeshHubStatus
+  lan?: MeshLinkStatus
   relay?: MeshRelayStatus
 }
 
