@@ -1,4 +1,5 @@
 import { ServerEditorDialog, draftFromEntry, draftPayload } from './ServerEditorDialog'
+import { McpTestLog } from './McpTestLog'
 import { McpToolRunner } from './McpToolRunner'
 import { BundleInstallForm } from './BundleInstallForm'
 import { Field, inputClass, parsePairs, primaryButton, secondaryButton, textareaClass } from './McpFormFields'
@@ -102,6 +103,9 @@ export function McpPage() {
   const lang = useSettingsStore((s) => s.language)
   const apiUrl = useSettingsStore((s) => s.apiUrl)
   const binding = useConnectedEngine()
+  useEffect(() => {
+    if (binding) return useMcpStore.getState().clearTests
+  }, [binding])
   const { servers, catalog, locked, loaded, error, clearError, load } = useMcpStore(
     useShallow((s) => ({
       servers: s.servers,
@@ -257,6 +261,20 @@ export function McpIcon({ icon, name, size = 'md' }: { icon: string; name: strin
   )
 }
 
+function ServerState({ server, lang }: { server: McpServer; lang: Lang }) {
+  const result = useMcpStore((s) => s.tests[server.name])
+  if (server.catalog_id === 'TotalSegmentator' && server.enabled && result) {
+    if (result === 'running') return <span role="status" className="text-xs">{t('mcpTesting', lang)}</span>
+    if (result === 'cancelled') return <span className="text-xs">{t('mcpTestCancelled', lang)}</span>
+    if (!result.ok) return <StatePill state="failed" lang={lang} />
+    // A probe closes its session after listing tools. Only the live engine can report a persistent connection.
+    if (server.status.state !== 'connected') {
+      return <span className="text-xs text-[var(--color-text-secondary)]">{t('mcpTestPassed', lang)}</span>
+    }
+  }
+  return <StatePill state={server.status.state} lang={lang} />
+}
+
 function StatePill({ state, lang }: { state: McpServerState; lang: Lang }) {
   const style = STATE_STYLE[state]
   return (
@@ -308,7 +326,7 @@ function McpCard({ card, lang, onOpen }: { card: Card; lang: Lang; onOpen: () =>
           )}
         </span>
         {card.server ? (
-          <StatePill state={card.server.status.state} lang={lang} />
+          <ServerState server={card.server} lang={lang} />
         ) : missing.length ? (
           <span className="text-[11px] text-amber-400">{t('mcpNeeds', lang, { tools: missing.join(', ') })}</span>
         ) : (
@@ -355,7 +373,13 @@ function McpDialog({
     body = <InstalledServerView card={card} server={card.server} lang={lang} locked={locked} onRemoved={onClose} />
   } else if (card?.entry) {
     title = card.name
-    body = <CatalogEntryView card={card} entry={card.entry} lang={lang} locked={locked} onInstalled={(name) => onSelect({ kind: 'server', name })} />
+    body = <CatalogEntryView card={card} entry={card.entry} lang={lang} locked={locked} onInstalled={(name) => {
+      onSelect({ kind: 'server', name })
+      // A forwarded URL may have been reused by another engine during installation.
+      if (name === 'TotalSegmentator' && binding && !binding.engine.signal.aborted) {
+        void useMcpStore.getState().test(name)
+      }
+    }} />
   } else {
     // The card vanished (e.g. uninstalled elsewhere).
     return null
@@ -417,6 +441,7 @@ function CatalogEntryView({
   onInstalled: (name: string) => void
 }) {
   const install = useMcpStore((s) => s.install)
+  const installAndTest = entry.id === 'TotalSegmentator'
   const busy = useMcpStore((s) => s.busy === entry.id)
   const [inputs, setInputs] = useState<Record<string, string>>({})
   const ready = entry.inputs.every((item) => !item.required || inputs[item.key]?.trim())
@@ -458,7 +483,7 @@ function CatalogEntryView({
           }}
           className={primaryButton}
         >
-          {busy ? t('mcpInstalling', lang) : t('mcpInstall', lang)}
+          {busy ? t('mcpInstalling', lang) : t(installAndTest ? 'mcpInstallAndTest' : 'mcpInstall', lang)}
         </button>
       </div>
     </>
@@ -481,6 +506,7 @@ function InstalledServerView({
   const update = useMcpStore((s) => s.update)
   const uninstall = useMcpStore((s) => s.uninstall)
   const runTest = useMcpStore((s) => s.test)
+  const cancelTest = useMcpStore((s) => s.cancelTest)
   const busy = useMcpStore((s) => s.busy === server.name)
   const test = useMcpStore((s) => s.tests[server.name])
   const [editing, setEditing] = useState(false)
@@ -494,9 +520,9 @@ function InstalledServerView({
       {server.description && <p className="text-sm leading-6 text-[var(--color-text-secondary)]">{card.description}</p>}
       <div className="flex items-center justify-between rounded-lg border border-[var(--color-border)] px-3 py-2">
         <div className="space-y-0.5">
-          <StatePill state={server.status.state} lang={lang} />
-          {server.status.state === 'idle' && <p className="text-[11px] text-[var(--color-text-muted)]">{t('mcpIdleHint', lang)}</p>}
-          {server.status.state === 'connected' && (
+          <ServerState server={server} lang={lang} />
+          {server.status.state === 'idle' && !(server.catalog_id === 'TotalSegmentator' && test) && <p className="text-[11px] text-[var(--color-text-muted)]">{t('mcpIdleHint', lang)}</p>}
+          {server.status.state === 'connected' && !(server.catalog_id === 'TotalSegmentator' && test) && (
             <p className="text-[11px] text-[var(--color-text-muted)]">{t('mcpToolCount', lang, { count: server.status.tools.length })}</p>
           )}
         </div>
@@ -512,8 +538,44 @@ function InstalledServerView({
           />
         </label>
       </div>
-      {server.status.error && (
-        <pre className="whitespace-pre-wrap break-words rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-300">{server.status.error}</pre>
+      <div className="space-y-2">
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => void runTest(server.name)} disabled={locked || busy || !server.enabled || test === 'running'} className={secondaryButton}>
+            {test === 'running' ? t('mcpTesting', lang) : t('mcpTest', lang)}
+          </button>
+          {test === 'running' && (
+            <button type="button" onClick={() => cancelTest(server.name)} className={secondaryButton}>
+              {t('mcpCancelTest', lang)}
+            </button>
+          )}
+          {test === 'cancelled' && server.catalog_id !== 'TotalSegmentator' && (
+            <span role="status" className="text-xs text-[var(--color-text-secondary)]">{t('mcpTestCancelled', lang)}</span>
+          )}
+        </div>
+        {test === 'running' && <p className="text-[11px] text-[var(--color-text-muted)]">{t(server.catalog_id === 'TotalSegmentator' ? 'mcpSegTestingHint' : 'mcpTestingHint', lang)}</p>}
+        {test && <McpTestLog name={server.name} lang={lang} running={test === 'running'} />}
+        {test && typeof test === 'object' && (
+          test.ok ? (
+            <div className="rounded-lg border border-[var(--color-border)]">
+              <p className="px-3 py-2 text-xs text-[var(--color-success)] border-b border-[var(--color-border)]">
+                {t('mcpTestOk', lang, { count: test.tools.length })}
+              </p>
+              <ul className="max-h-56 overflow-y-auto divide-y divide-[var(--color-border)]">
+                {test.tools.map((tool) => (
+                  <li key={tool.name} className="px-3 py-1.5">
+                    <div className="font-mono text-xs text-[var(--color-text-primary)]">{tool.name}</div>
+                    {tool.description && <div className="text-[11px] text-[var(--color-text-muted)] line-clamp-2">{tool.description}</div>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <pre className="whitespace-pre-wrap break-words rounded-lg bg-red-500/10 px-3 py-2 text-xs text-[var(--color-error-text)]">{test.error}</pre>
+          )
+        )}
+      </div>
+      {server.status.error && !(server.catalog_id === 'TotalSegmentator' && test) && (
+        <pre className="whitespace-pre-wrap break-words rounded-lg bg-red-500/10 px-3 py-2 text-xs text-[var(--color-error-text)]">{server.status.error}</pre>
       )}
       {server.transport !== 'stdio' ? (
         <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-300">
@@ -557,29 +619,6 @@ function InstalledServerView({
         <button type="button" disabled={locked || !server.enabled} onClick={() => setRunnerOpen(true)} className={secondaryButton}>
           {lang === 'zh' ? '调用 MCP 工具' : 'Run MCP tool'}
         </button>
-        <button type="button" onClick={() => void runTest(server.name)} disabled={locked || !server.enabled || test === 'running'} className={secondaryButton}>
-          {test === 'running' ? t('mcpTesting', lang) : t('mcpTest', lang)}
-        </button>
-        {test === 'running' && <p className="text-[11px] text-[var(--color-text-muted)]">{t('mcpTestingHint', lang)}</p>}
-        {test && test !== 'running' && (
-          test.ok ? (
-            <div className="rounded-lg border border-[var(--color-border)]">
-              <p className="px-3 py-2 text-xs text-[var(--color-success)] border-b border-[var(--color-border)]">
-                {t('mcpTestOk', lang, { count: test.tools.length })}
-              </p>
-              <ul className="max-h-56 overflow-y-auto divide-y divide-[var(--color-border)]">
-                {test.tools.map((tool) => (
-                  <li key={tool.name} className="px-3 py-1.5">
-                    <div className="font-mono text-xs text-[var(--color-text-primary)]">{tool.name}</div>
-                    {tool.description && <div className="text-[11px] text-[var(--color-text-muted)] line-clamp-2">{tool.description}</div>}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : (
-            <pre className="whitespace-pre-wrap break-words rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-300">{test.error}</pre>
-          )
-        )}
       </div>
 
       <div className="flex justify-end gap-2 pt-2 border-t border-[var(--color-border)]">
