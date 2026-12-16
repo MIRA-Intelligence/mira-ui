@@ -58,6 +58,15 @@ export interface McpOverview {
   locked: boolean
 }
 
+export interface McpTestProgress {
+  stage: 'starting' | 'connecting' | 'uv' | 'initializing' | 'python_downloading' | 'python_downloaded'
+    | 'downloading' | 'downloaded' | 'resolved' | 'prepared' | 'installed' | 'list_tools'
+  package?: string
+  size?: string
+  pending?: string
+  count?: string
+}
+
 export interface McpTestResult {
   ok: boolean
   tools: { name: string; description: string }[]
@@ -115,7 +124,10 @@ function base(): string {
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(url, init)
+  return readJson<T>(await fetch(url, init))
+}
+
+async function readJson<T>(resp: Response): Promise<T> {
   let data: unknown = null
   try {
     data = await resp.json()
@@ -158,8 +170,44 @@ export function uninstallMcpServer(name: string): Promise<McpOverview> {
   return request(server(name), { method: 'DELETE' })
 }
 
-export function testMcpServer(name: string): Promise<McpTestResult> {
-  return request(`${server(name)}/test`, { method: 'POST' })
+export async function testMcpServer(
+  name: string,
+  onProgress?: (event: McpTestProgress) => void,
+  signal?: AbortSignal,
+): Promise<McpTestResult> {
+  const response = await fetch(`${server(name)}/test`, {
+    method: 'POST', headers: { Accept: 'application/x-ndjson' }, signal,
+  })
+  // Older engines answer the same POST with the final JSON result.
+  if (!response.ok || !response.headers.get('content-type')?.includes('application/x-ndjson')) {
+    const result = await readJson<McpTestResult>(response)
+    if (typeof result?.ok !== 'boolean') throw new Error('Invalid MCP test response')
+    return result
+  }
+  const reader = response.body?.getReader()
+  if (!reader) throw new Error('Missing MCP test stream')
+  const decoder = new TextDecoder()
+  let pending = ''
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      pending += decoder.decode(value, { stream: !done })
+      const lines = pending.split('\n')
+      pending = done ? '' : lines.pop()!
+      for (const line of lines) {
+        if (!line.trim()) continue // heartbeat
+        const event = JSON.parse(line) as
+          | ({ type: 'progress' } & McpTestProgress)
+          | { type: 'result'; result: McpTestResult }
+        if (event.type === 'result') return event.result
+        if (event.type === 'progress') onProgress?.(event)
+      }
+      if (done) throw new Error('MCP test connection closed before a result was received')
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
 }
 
 export interface McpBundleAttachment {
