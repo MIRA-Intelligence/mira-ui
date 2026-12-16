@@ -4,21 +4,32 @@ import { cn } from '@/lib/utils'
 import { formatCredits, type AccountRedeemResult } from '@/services/account'
 import { useAccountStore } from '@/stores/accountStore'
 import { useSettingsStore, type Language } from '@/stores/settingsStore'
-import { CreditsAmount, formatAccountDate } from './AccountBits'
+import { CreditsAmount, EventCredits, formatAccountDate, formatPassTime, useCreditBalances } from './AccountBits'
 import { PrimaryButton, SecondaryButton } from './MiraLoginFlow'
 
-// The contract's redeem errors; anything else shows the engine's message.
-export function redeemErrorMessage(code: string, message: string, lang: Language): string {
+// Only known redemption errors have user-facing messages.
+export function redeemErrorMessage(code: string, lang: Language): string {
   switch (code) {
     case 'invalid_code': return t('redeemInvalid', lang)
     case 'already_redeemed': return t('redeemAlready', lang)
     case 'rate_limited': return t('redeemRateLimited', lang)
     case 'not_signed_in': return t('redeemNotSignedIn', lang)
-    default: return t('redeemFailed', lang, { error: message })
+    default: return t('redeemFailed', lang, { error: lang === 'zh' ? '请稍后重试。' : 'Please try again later.' })
   }
 }
 
 export function redeemResultMessage(result: AccountRedeemResult, lang: Language): string {
+  if (result.kind === 'event') {
+    const start = result.event?.starts_at
+    const scheduled = result.event?.status === 'scheduled' || (start && Date.parse(start) > Date.now())
+    const title = lang === 'zh'
+      ? (scheduled ? '活动通行证已预约' : '活动通行证已兑换')
+      : (scheduled ? 'Event Pass scheduled' : 'Event Pass redeemed')
+    const models = result.event?.allowed_models.join(', ')
+    const message = models ? `${title}: ${models}` : title
+    const time = scheduled && start ? formatPassTime(start, lang) : null
+    return time ? `${message} · ${lang === 'zh' ? `${time} 生效` : `Starts ${time}`}` : message
+  }
   if (result.kind === 'plan_days' && result.plan) {
     return result.plan.status === 'scheduled'
       ? t('redeemPlanScheduled', lang, { plan: result.plan.name })
@@ -29,7 +40,23 @@ export function redeemResultMessage(result: AccountRedeemResult, lang: Language)
 
 type Outcome = { ok: true; result: AccountRedeemResult } | { ok: false; text: string }
 
-// 兑换码: credits or plan days, through the engine's /api/account/redeem.
+function RedeemSuccess({ result, lang }: { result: AccountRedeemResult; lang: Language }) {
+  const passes = useAccountStore((s) => s.account?.me?.event_passes)
+  const balances = useCreditBalances(result.event ? [result.event] : passes, lang)
+  return (
+    <>
+      <p>✓ {redeemResultMessage(result, lang)}</p>
+      {result.event && balances.active.length > 0 && <EventCredits pass={result.event} lang={lang} />}
+      {result.kind !== 'event' && result.balance && (
+        <p className="text-[var(--color-text-secondary)]">
+          {balances.label}: <CreditsAmount units={result.balance.units} lang={lang} />
+        </p>
+      )}
+    </>
+  )
+}
+
+// 兑换码: credits, Event Pass or plan days via the engine's /api/account/redeem.
 export function RedeemDialog() {
   const lang = useSettingsStore((s) => s.language)
   const open = useAccountStore((s) => s.redeemOpen)
@@ -58,7 +85,7 @@ export function RedeemDialog() {
     setOutcome(null)
     try {
       const result = await useAccountStore.getState().redeem(code)
-      setOutcome(result.ok ? result : { ok: false, text: redeemErrorMessage(result.code, result.message, lang) })
+      setOutcome(result.ok ? result : { ok: false, text: redeemErrorMessage(result.code, lang) })
       if (result.ok) setCode('')
     } finally {
       setBusy(false)
@@ -112,16 +139,7 @@ export function RedeemDialog() {
             />
             {outcome && (
               <div role={outcome.ok ? 'status' : 'alert'} className={cn('text-xs leading-relaxed', outcome.ok ? 'text-[var(--color-success)]' : 'text-red-400')}>
-                {outcome.ok ? (
-                  <>
-                    <p>✓ {redeemResultMessage(outcome.result, lang)}</p>
-                    {outcome.result.balance && (
-                      <p className="text-[var(--color-text-secondary)]">
-                        {t('accountBalance', lang)}: <CreditsAmount units={outcome.result.balance.units} lang={lang} />
-                      </p>
-                    )}
-                  </>
-                ) : outcome.text}
+                {outcome.ok ? <RedeemSuccess result={outcome.result} lang={lang} /> : outcome.text}
               </div>
             )}
             <div className="flex justify-end gap-2 pt-1">

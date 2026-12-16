@@ -97,6 +97,21 @@ function ensureRecord(parent: JsonRecord, key: string): JsonRecord {
   return next
 }
 
+function hasProviderSetup(defaults: JsonRecord, providers: JsonRecord): boolean {
+  // The Windows service can write AgentDefaults and empty ProviderConfig records
+  // before Electron starts. Treat only those untouched defaults as a fresh setup.
+  if (defaults.provider && defaults.provider !== 'auto') return true
+  if (defaults.model && defaults.model !== 'anthropic/claude-opus-4-5') return true
+  for (const role of ['supervisor', 'student', 'critic']) {
+    const provider = defaults[`${role}Provider`] ?? defaults[`${role}_provider`]
+    if ((provider && provider !== 'auto') || defaults[`${role}Model`] || defaults[`${role}_model`]) return true
+  }
+  // Even enabled: false is a choice. Empty records have only null, '' and [] values.
+  return Object.values(providers).some((entry) => isRecord(entry) && Object.values(entry).some(
+    (value) => value != null && value !== '' && !(Array.isArray(value) && value.length === 0),
+  ))
+}
+
 function engineExecutableName(): string {
   return process.platform === 'win32' ? 'mira-engine.exe' : 'mira-engine'
 }
@@ -368,10 +383,21 @@ export class LocalEngineManager {
       changed = true
     }
 
+    if (!hasProviderSetup(defaults, providers)) {
+      customProvider.enabled = true
+      ensureRecord(providers, 'deepseek').enabled = true
+      // The engine auto-enables local and OAuth providers even without credentials.
+      // Other empty providers are already off; Mira Account follows sign-in.
+      for (const name of ['vllm', 'ollama', 'ovms', 'openaiCodex', 'githubCopilot']) {
+        ensureRecord(providers, name).enabled = false
+      }
+      changed = true
+    }
+
     setIfMissing(defaults, 'workspace', this.defaultWorkspacePath())
     setIfMissing(defaults, 'provider', BUNDLE_SETUP_PROVIDER)
     setIfMissing(defaults, 'model', BUNDLE_SETUP_MODEL)
-    setIfMissing(customProvider, 'apiBase', BUNDLE_SETUP_API_BASE)
+    if (!customProvider.api_base) setIfMissing(customProvider, 'apiBase', BUNDLE_SETUP_API_BASE)
 
     if (uiChannel.enabled !== true) {
       uiChannel.enabled = true

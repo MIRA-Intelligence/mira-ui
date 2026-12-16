@@ -2,7 +2,7 @@ import { t } from '@/i18n'
 import { accountSiteUrl, openAccountPage } from '@/services/account'
 import { useAccountStore } from '@/stores/accountStore'
 import type { Language } from '@/stores/settingsStore'
-import { accountDisplayName, AccountAvatar, CreditsAmount, DebtNotice, PlanBadge } from './AccountBits'
+import { accountDisplayName, AccountAvatar, BalanceNotes, CreditsAmount, PlanBadge, useCreditBalances } from './AccountBits'
 import { MiraLoginFlow } from './MiraLoginFlow'
 
 // The account part of the Mira AI provider page (in place of an API key):
@@ -12,6 +12,7 @@ export function MiraAIProviderCard({ lang }: { lang: Language }) {
   const account = useAccountStore((s) => s.account)
   const openRedeem = useAccountStore((s) => s.openRedeem)
   const me = phase === 'signedIn' ? account?.me ?? null : null
+  const balances = useCreditBalances(me?.event_passes, lang)
 
   if (phase === 'disabled') {
     return (
@@ -44,7 +45,7 @@ export function MiraAIProviderCard({ lang }: { lang: Language }) {
       </div>
       <div className="px-4 py-3 space-y-1.5">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-xs text-[var(--color-text-muted)]">{t('accountBalance', lang)}</span>
+          <span className="text-xs text-[var(--color-text-muted)]">{balances.label}</span>
           <CreditsAmount units={me.balance.units} lang={lang} className="text-sm font-semibold text-[var(--color-text-primary)]" />
           <div className="ml-auto flex items-center gap-3">
             <button
@@ -63,7 +64,7 @@ export function MiraAIProviderCard({ lang }: { lang: Language }) {
             </button>
           </div>
         </div>
-        <DebtNotice me={me} lang={lang} />
+        <BalanceNotes me={me} passes={balances.active} lang={lang} />
         {account.stale && <p className="text-[11px] text-[var(--color-notice-text)]">{t('accountStale', lang)}</p>}
         <p className="text-[11px] text-[var(--color-text-muted)]">{t('providersMiraManaged', lang)}</p>
       </div>

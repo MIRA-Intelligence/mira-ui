@@ -57,6 +57,57 @@ describe('account links', () => {
 })
 
 describe('sanitizeEngineAccount', () => {
+  it('keeps only active event ids for older services, without replacing an explicitly empty catalog', () => {
+    const me = {
+      user: { id: 'event-user' }, recommended_model: 'personal',
+      event_passes: [
+        { status: 'active', allowed_models: ['pass-a', 'pass-b'] },
+        { status: 'scheduled', allowed_models: ['future'] },
+        { status: 'active', allowed_models: ['pass-b', 'pass-c'] },
+        { status: 'exhausted', allowed_models: ['spent'] },
+      ],
+    }
+    const account = sanitizeEngineAccount({ signed_in: true, me })
+    expect(account.me?.event_model_ids).toEqual(['pass-a', 'pass-b', 'pass-c'])
+    expect(account.me?.recommended_model).toBe('pass-a')
+    const empty = sanitizeEngineAccount({ signed_in: true, me: { ...me, event_model_ids: [] } })
+    expect(empty.me?.event_model_ids).toEqual([])
+    expect(empty.me?.recommended_model).toBeNull()
+  })
+
+  it('keeps only public pass data, independently of regular credits and debt', () => {
+    const balance = { units: -50_000, debt_units: 50_000 }
+    const pass = {
+      status: 'active', starts_at: '2020-01-01T00:00:00Z', ends_at: '2099-01-02T03:04:00Z',
+      remaining_units: 345_678, allowed_models: ['event-model'],
+    }
+    const { me } = sanitizeEngineAccount({ me: {
+      user: {}, balance, event_passes: [null, { ...pass, cap_units: 1_000_000, private_data: 'ignored' }],
+    } })
+    expect(me?.balance).toEqual(balance)
+    expect(me?.event_passes).toEqual([pass])
+    expect(me?.event_model_ids).toEqual(['event-model'])
+  })
+
+  it('does not infer a balance from the limit, or unlock inactive pass models on older services', () => {
+    const active = { status: 'active', cap_units: 20_000_000, remaining_units: 250_000 }
+    const { me } = sanitizeEngineAccount({ me: {
+      user: {}, balance: { units: 0, debt_units: 0 },
+      event_passes: [
+        { ...active, remaining_units: undefined, allowed_models: ['old'] },
+        { ...active, remaining_units: '250000', allowed_models: ['unknown'] },
+        { ...active, remaining_units: 0, allowed_models: ['empty'] },
+        { ...active, status: 'exhausted', allowed_models: ['spent'] },
+        { ...active, starts_at: '2099-01-01T00:00:00Z', allowed_models: ['future'] },
+        { ...active, expires_at: '2020-01-01T00:00:00Z', allowed_models: ['past'] },
+        { ...active, ends_at: 'invalid', allowed_models: ['malformed'] },
+      ],
+    } })
+    expect(me?.balance.units).toBe(0)
+    expect(me?.event_passes?.map((pass) => pass.remaining_units)).toEqual([null, null, 0, 250_000, 250_000, 250_000, 250_000])
+    expect(me?.event_model_ids).toEqual(['old', 'unknown'])
+  })
+
   it('fills defaults and refuses a signed-in account without a profile', () => {
     expect(sanitizeEngineAccount({ enabled: true, signed_in: true, me: null })).toEqual({
       enabled: true,

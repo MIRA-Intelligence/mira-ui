@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -721,6 +721,76 @@ describe('PR-06b MIRA_HOME alignment and safe bundle config seeding', () => {
     await rm(tempDir, { recursive: true, force: true })
   })
 
+  async function seedProviders(config?: object) {
+    process.env.MIRA_HOME = tempDir
+    const configPath = path.join(tempDir, 'config.json')
+    if (config) await writeFile(configPath, JSON.stringify(config), 'utf8')
+    const manager = new LocalEngineManager() as unknown as {
+      ensureBundleRuntimeConfig: () => Promise<{ ok: boolean }>
+    }
+    expect((await manager.ensureBundleRuntimeConfig()).ok).toBe(true)
+    return JSON.parse(await readFile(configPath, 'utf8')).providers
+  }
+
+  it.each([
+    ['no config', undefined],
+    ['empty provider records written by the gateway', {
+      agents: { defaults: { provider: 'auto', model: 'anthropic/claude-opus-4-5' } },
+      providers: {
+        deepseek: { enabled: null, apiKey: '', apiBase: null, models: [] },
+        ollama: { enabled: null, apiKey: '', apiBase: null, models: [] },
+      },
+    }],
+  ] as const)('enables only DeepSeek and Custom on first launch with %s', async (_, config) => {
+    const providers = await seedProviders(config)
+    expect(providers).toMatchObject({
+      custom: { enabled: true, apiBase: 'http://127.0.0.1:9/v1' },
+      deepseek: { enabled: true },
+      vllm: { enabled: false },
+      ollama: { enabled: false },
+      ovms: { enabled: false },
+      openaiCodex: { enabled: false },
+      githubCopilot: { enabled: false },
+    })
+    expect(providers).not.toHaveProperty('miraAi')
+    expect(providers).not.toHaveProperty('mira_ai')
+    expect(await seedProviders()).toEqual(providers)
+  })
+
+  it('preserves explicit choices, including disabled defaults and signed-in providers', async () => {
+    const providers = {
+      deepseek: { enabled: false },
+      custom: { enabled: false, apiBase: 'https://custom.example/v1' },
+      openai_codex: { enabled: true },
+      miraAi: { enabled: true },
+    }
+    expect(await seedProviders({ providers })).toEqual(providers)
+  })
+
+  it.each([
+    { ovms: { enabled: false } },
+    { ollama: { apiBase: 'http://localhost:11434/v1' } },
+    { vllm: { enabled: null, models: ['local-model'] } },
+    { openai: { apiKey: 'saved' } },
+    { custom: { api_base: 'https://custom.example/v1' } },
+  ])('skips first-run toggles when provider settings exist: %j', async (providers) => {
+    const saved = await seedProviders({ providers })
+    expect(saved).toMatchObject(providers)
+    expect(saved).not.toHaveProperty('deepseek')
+    expect(saved.custom).not.toHaveProperty('enabled')
+    if ('custom' in providers) expect(saved.custom).not.toHaveProperty('apiBase')
+  })
+
+  it.each([
+    { provider: 'ollama' },
+    { provider: 'auto', model: 'ollama/local-model' },
+    { criticProvider: 'openai_codex' },
+  ])('does not disable a provider selected by a runtime binding: %j', async (defaults) => {
+    const saved = await seedProviders({ agents: { defaults } })
+    expect(saved).not.toHaveProperty('ollama')
+    expect(saved).not.toHaveProperty('openaiCodex')
+  })
+
   it('honors MIRA_HOME for config, workspace, and log paths and does not seed wildcard corsOrigins', async () => {
     const customHome = path.join(tempDir, 'custom-mira-home')
     process.env.MIRA_HOME = customHome
@@ -735,7 +805,6 @@ describe('PR-06b MIRA_HOME alignment and safe bundle config seeding', () => {
 
     const expectedConfig = path.join(customHome, 'config.json')
     expect(result.configPath).toBe(expectedConfig)
-    const { readFile } = await import('node:fs/promises')
     const saved = JSON.parse(await readFile(expectedConfig, 'utf8')) as {
       agents: { defaults: { workspace: string } }
       channels: { ui: { enabled: boolean; corsOrigins?: string[] } }
@@ -764,7 +833,6 @@ describe('PR-06b MIRA_HOME alignment and safe bundle config seeding', () => {
 
     const result = await manager.ensureBundleRuntimeConfig()
     expect(result.ok).toBe(true)
-    const { readFile } = await import('node:fs/promises')
     const saved = JSON.parse(await readFile(configPath, 'utf8')) as {
       channels: { web?: unknown; ui: { enabled: boolean; corsOrigins?: string[] } }
     }

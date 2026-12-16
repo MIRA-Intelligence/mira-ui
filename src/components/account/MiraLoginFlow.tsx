@@ -3,7 +3,7 @@ import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { useAccountStore } from '@/stores/accountStore'
 import type { Language } from '@/stores/settingsStore'
-import { accountDisplayName, CreditsAmount } from './AccountBits'
+import { accountDisplayName, BalanceNotes, CreditsAmount, useCreditBalances } from './AccountBits'
 
 // Seconds left until ``expiresAt``, ticking once a second while shown.
 function useSecondsLeft(expiresAt: number | null): number | null {
@@ -49,6 +49,7 @@ export function MiraLoginFlow({
   const [switching, setSwitching] = useState(false)
   const waiting = login?.status === 'pending' || login?.status === 'slow_down'
   const secondsLeft = useSecondsLeft(waiting ? login.expires_at : null)
+  const balances = useCreditBalances(account?.me?.event_passes, lang)
 
   if (login?.status === 'authorized') {
     const me = account?.me
@@ -67,9 +68,10 @@ export function MiraLoginFlow({
         </p>
         {me && (
           <p className="text-xs text-[var(--color-text-secondary)]">
-            {t('accountBalance', lang)}: <CreditsAmount units={me.balance.units} lang={lang} className="font-medium" />
+            {balances.label}: <CreditsAmount units={me.balance.units} lang={lang} className="font-medium" />
           </p>
         )}
+        {me && <BalanceNotes me={me} passes={balances.active} lang={lang} />}
         {switchOffer ? (
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-3 py-2 space-y-2">
             <p className="text-xs text-[var(--color-text-primary)]">{t('accountSwitchTitle', lang)}</p>

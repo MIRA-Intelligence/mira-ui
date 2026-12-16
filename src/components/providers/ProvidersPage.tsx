@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils'
 import { FullScreenPage } from '@/components/layout/FullScreenPage'
 import { ProviderIcon } from './ProviderIcon'
 import { providerDescription, providerDocsUrl, providerNotice } from './catalog'
+import { useCreditBalances } from '@/components/account/AccountBits'
 import { MiraAIProviderCard } from '@/components/account/MiraAIProviderCard'
 import { MIRA_AI_PROVIDER, useAccountStore } from '@/stores/accountStore'
 import { formatCredits } from '@/services/account'
@@ -204,7 +205,11 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   // The engine's primary provider as the rest of the app knows it.
   const storeProvider = useSettingsStore((s) => s.runtimeConfig?.runtime.provider ?? null)
   const accountPhase = useAccountStore((s) => s.phase)
-  const accountBalance = useAccountStore((s) => s.account?.me?.balance.units ?? null)
+  const accountMe = useAccountStore((s) => s.account?.me)
+  const accountBalance = accountMe?.balance.units ?? null
+  const balances = useCreditBalances(accountMe?.event_passes, lang)
+  const eventModels = accountMe?.event_model_ids?.map((id) => `${MIRA_AI_PROVIDER}/${id}`)
+  const accountScope = JSON.stringify(accountMe?.event_model_ids)
 
   const [payload, setPayload] = useState<RuntimeConfigPayload | null>(null)
   const [drafts, setDrafts] = useState<Record<string, ProviderDraft>>({})
@@ -219,9 +224,12 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   const [newModel, setNewModel] = useState('')
   // Models returned by the most recent "Fetch from provider", shown in a side
   // panel so the user can pick which ones to add to the curated list.
-  const [fetchedModels, setFetchedModels] = useState<string[]>([])
+  const [fetchedList, setFetchedModels] = useState<string[]>([])
+  const [fetchedScope, setFetchedScope] = useState<string>()
+  const fetchedModels = selected === MIRA_AI_PROVIDER && fetchedScope !== accountScope ? [] : fetchedList
   // Subset of fetchedModels explicitly marked `allowed: false` (e.g. outside account plan).
   const [fetchedLockedModels, setFetchedLockedModels] = useState<Set<string>>(() => new Set())
+  const availableCount = fetchedModels.filter((model) => !fetchedLockedModels.has(model)).length
   // Model id whose role-assignment dropdown is currently open (null = closed).
   const [roleMenu, setRoleMenu] = useState<string | null>(null)
   // Editable form state for the global model-parameter rules.
@@ -288,7 +296,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   }, [engine, reloadKey])
 
   useEffect(() => {
-    if (engine) void useAccountStore.getState().refresh()
+    if (engine) void useAccountStore.getState().refresh({ force: true })
   }, [engine])
 
   // Signing in or out changes what the engine reports for Mira AI, and the
@@ -394,7 +402,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
     setFetchingModels(false)
     setFetchedModels([])
     setFetchedLockedModels(new Set())
-  }, [engine, accountPhase])
+  }, [engine, accountPhase, accountMe?.user.id])
 
   // Switching provider resets the fetched-models panel and any open role menu.
   // Done here rather than in an effect on ``selected``: an effect flushed late
@@ -510,15 +518,34 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
     setFetchingModels(true)
     setFeedback(null)
     try {
+      // An event may have started or ended since this panel was opened.
+      if (name === MIRA_AI_PROVIDER) {
+        await useAccountStore.getState().refresh({ force: true })
+        if (!currentSelection()) return
+      }
+      const scope = useAccountStore.getState().account?.me?.event_model_ids
       const result = await fetchProviderModels(name, { refresh: true, ...engine })
       if (!currentSelection()) return
       const locked = new Set<string>()
       for (const detail of result.model_details ?? []) {
         if (detail.allowed === false && detail.config_model) locked.add(detail.config_model)
       }
-      setFetchedModels(result.models)
+      if (name === MIRA_AI_PROVIDER && scope) {
+        // Older gateways also mark personal-plan models as allowed during a pass.
+        const pass = new Set(scope.map((id) => `${MIRA_AI_PROVIDER}/${id}`))
+        for (const model of result.models) {
+          if (!pass.has(model)) locked.add(model)
+        }
+      }
+      // The engine alphabetizes its cache. Restore availability-first ordering
+      // without changing the order within each group or the cached response.
+      const visible = locked.size
+        ? [...result.models].sort((a, b) => Number(locked.has(a)) - Number(locked.has(b)))
+        : result.models
+      setFetchedScope(JSON.stringify(scope))
+      setFetchedModels(visible)
       setFetchedLockedModels(locked)
-      setFeedback({ text: t('providersFetchSuccess', lang, { count: result.models.length }), error: false })
+      setFeedback({ text: t('providersFetchSuccess', lang, { count: visible.length }), error: false })
       const beforeRefresh = useSettingsStore.getState().runtimeConfig
       try {
         const refreshed = await fetchRuntimeConfig(engine.apiUrl, engine.signal)
@@ -636,6 +663,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
         && selected !== MODEL_PARAMS_VIEW
         && selected !== RUNTIME_VIEW
         && drafts[selected]
+        && !(selected === MIRA_AI_PROVIDER && eventModels)
         && allSettings[selected]?.managed_by !== 'team',
       )
       const draftsToSave: Record<string, ProviderDraft> = canCommitPending && selected
@@ -764,8 +792,14 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   const catalogKey = selectedIsCustom ? 'custom' : selected ?? ''
   const selectedLabel = selected ? labelFor(selected) : ''
   const selectedNameError = selected ? nameErrorFor(selected) : null
+  // Event access is temporary. Never replace the user's saved personal list
+  // with the event projection when saving an unrelated setting.
+  const eventScoped = selected === MIRA_AI_PROVIDER && eventModels !== undefined
   const modelOptionsFor = (provider: string): string[] =>
-    drafts[provider]?.models ?? payload?.providers[provider]?.models ?? []
+    provider === MIRA_AI_PROVIDER && eventModels
+      ? eventModels
+      : drafts[provider]?.models ?? payload?.providers[provider]?.models ?? []
+  const selectedModels = selected ? modelOptionsFor(selected) : []
   const miraEntry = providerEntries.find(([name]) => name === MIRA_AI_PROVIDER)
 
   return (
@@ -871,8 +905,11 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                   <ProviderIcon provider={MIRA_AI_PROVIDER} displayName={miraEntry[1].display_name} size={22} />
                   <span className="text-sm font-medium text-[var(--color-text-primary)] truncate flex-1">{miraEntry[1].display_name}</span>
                   {accountPhase === 'signedIn' && accountBalance !== null ? (
-                    <span className={cn('text-[10px] tabular-nums shrink-0', accountBalance < 0 ? 'text-red-400' : 'text-[var(--color-text-muted)]')}>
-                      {t('accountCreditsValue', lang, { amount: formatCredits(accountBalance) })}
+                    <span className="flex flex-col items-end text-[10px] tabular-nums shrink-0 text-[var(--color-text-muted)]">
+                      <span className={cn(accountBalance < 0 && 'text-red-400')}>
+                        {t('accountCreditsValue', lang, { amount: formatCredits(accountBalance) })}
+                      </span>
+                      {balances.compact && <span className="text-[var(--color-accent)]">{balances.compact}</span>}
                     </span>
                   ) : accountPhase === 'signedOut' ? (
                     <span className="text-[10px] text-[var(--color-accent)] shrink-0">{t('accountSignIn', lang)}</span>
@@ -1079,16 +1116,16 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                   </div>
                 </div>
 
-                {selectedDraft.models.length === 0 ? (
+                {selectedModels.length === 0 ? (
                   <p className="text-[11px] text-[var(--color-text-muted)] mb-2">{t(accountManaged ? 'providersMiraNoModels' : 'providersNoModels', lang)}</p>
                 ) : (
                   <ul className="space-y-1 mb-2">
-                    {selectedDraft.models.map((model) => (
+                    {selectedModels.map((model) => (
                       <li
                         key={model}
                         className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-3 py-1.5"
                       >
-                        <span className="text-sm text-[var(--color-text-primary)] font-mono truncate">{model}</span>
+                        <span title={model} className="text-sm text-[var(--color-text-primary)] font-mono truncate">{model}</span>
                         <div className="flex items-center gap-2 shrink-0">
                           {/* Badges showing the roles this model is currently bound to. */}
                           {active?.provider === selected && active?.model === model && (
@@ -1173,7 +1210,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                             )}
                           </div>
 
-                          {!teamManaged && (
+                          {!teamManaged && !eventScoped && (
                             <button
                               type="button"
                               onClick={() => removeModel(selected, model)}
@@ -1188,7 +1225,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                   </ul>
                 )}
 
-                {!teamManaged && (
+                {!teamManaged && !eventScoped && (
                 <div className="flex items-center gap-2">
                   <input
                     value={newModel}
@@ -1224,6 +1261,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                 modelValue={active.model}
                 providerEntries={providerEntries}
                 modelOptions={modelOptionsFor(active.provider)}
+                eventScoped={active.provider === MIRA_AI_PROVIDER && eventModels !== undefined}
                 includeAuto
                 onProviderChange={changePrimaryProvider}
                 onModelChange={(model) => updateActive({ model })}
@@ -1240,6 +1278,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                     modelValue={active[`${role}_model`]}
                     providerEntries={providerEntries}
                     modelOptions={modelOptionsFor(active[`${role}_provider`])}
+                    eventScoped={active[`${role}_provider`] === MIRA_AI_PROVIDER && eventModels !== undefined}
                     includeAuto
                     autoLabel={t('providersAutoDetect', lang)}
                     modelPlaceholder={t('providersRoleInherit', lang)}
@@ -1261,11 +1300,20 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
             <div role="region" aria-label={t('providersFetchedTitle', lang)} className="flex-1 min-w-0 flex max-h-[70vh] flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] lg:sticky lg:top-0">
               <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--color-border)]">
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-[var(--color-text-primary)] truncate">{t('providersFetchedTitle', lang)}</p>
-                  <p className="text-[11px] text-[var(--color-text-muted)]">{t('providersFetchedCount', lang, { count: fetchedModels.length })}</p>
+                  <p className="flex items-center gap-2 text-sm font-medium text-[var(--color-text-primary)]">
+                    <span className="truncate">{t('providersFetchedTitle', lang)}</span>
+                    {selected === MIRA_AI_PROVIDER && (
+                      <span className="shrink-0 text-xs tabular-nums text-[var(--color-text-secondary)]">
+                        {availableCount}/{fetchedModels.length}
+                      </span>
+                    )}
+                  </p>
+                  {selected !== MIRA_AI_PROVIDER && (
+                    <p className="text-[11px] text-[var(--color-text-muted)]">{t('providersFetchedCount', lang, { count: fetchedModels.length })}</p>
+                  )}
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
-                  {fetchedModels.some((m) => !fetchedLockedModels.has(m)) && (
+                  {!eventScoped && availableCount > 0 && (
                     <button
                       type="button"
                       onClick={() => addAllFetched(selected)}
@@ -1296,9 +1344,11 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                       key={model}
                       className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-[var(--color-bg-hover)]/60"
                     >
-                      <span className="text-xs font-mono text-[var(--color-text-primary)] truncate">{model}</span>
+                      <span title={model} className={cn('text-xs font-mono truncate', locked ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-text-primary)]')}>{model}</span>
                       {locked ? (
                         <span className="text-[10px] text-[var(--color-text-muted)] shrink-0">{t('providersOutsidePlan', lang)}</span>
+                      ) : eventScoped ? (
+                        <span className="text-[10px] text-[var(--color-accent)] shrink-0">{lang === 'zh' ? '活动可用' : 'Event Pass'}</span>
                       ) : added ? (
                         <span className="text-[10px] text-[var(--color-text-muted)] shrink-0">{t('providersAdded', lang)}</span>
                       ) : (
@@ -1405,6 +1455,7 @@ function ModelBinding({
   modelValue,
   providerEntries,
   modelOptions,
+  eventScoped,
   includeAuto,
   autoLabel,
   modelPlaceholder,
@@ -1418,6 +1469,7 @@ function ModelBinding({
   modelValue: string
   providerEntries: Array<[string, RuntimeConfigPayload['providers'][string]]>
   modelOptions: string[]
+  eventScoped?: boolean
   includeAuto?: boolean
   autoLabel?: string
   modelPlaceholder?: string
@@ -1456,18 +1508,32 @@ function ModelBinding({
           </select>
         </div>
         <div className="flex-1">
-          <input
-            value={modelValue}
-            onChange={(e) => onModelChange(e.target.value)}
-            list={listId}
-            placeholder={modelPlaceholder}
-            className={inputClass}
-          />
-          <datalist id={listId}>
-            {modelOptions.map((m) => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
+          {eventScoped ? (
+            <select aria-label={label} title={modelValue} value={modelValue} onChange={(e) => onModelChange(e.target.value)} className={inputClass}>
+              {!modelOptions.includes(modelValue) && (
+                <option disabled value={modelValue}>
+                  {modelValue
+                    ? (lang === 'zh' ? '当前模型不在活动内，请选择活动可用模型' : 'Current model outside pass; select an eligible model')
+                    : (modelPlaceholder || (lang === 'zh' ? '请选择活动模型' : 'Select an event model'))}
+                </option>
+              )}
+              {modelOptions.map((m) => <option key={m} title={m} value={m}>{m}</option>)}
+            </select>
+          ) : (
+            <>
+              <input
+                value={modelValue}
+                title={modelValue}
+                onChange={(e) => onModelChange(e.target.value)}
+                list={listId}
+                placeholder={modelPlaceholder}
+                className={inputClass}
+              />
+              <datalist id={listId}>
+                {modelOptions.map((m) => <option key={m} value={m} />)}
+              </datalist>
+            </>
+          )}
         </div>
       </div>
     </div>

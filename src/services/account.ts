@@ -41,11 +41,23 @@ export interface AccountDevice {
   created_at: string
 }
 
+export interface AccountEventPass {
+  status: string | null
+  starts_at: string | null
+  ends_at: string | null
+  // Older responses can supply the pass and its models before the balance.
+  remaining_units: number | null
+  allowed_models: string[]
+}
+
 export interface AccountMe {
   user: AccountUser
   plan: AccountPlan
   entitlements: AccountEntitlements
   balance: AccountBalance
+  event_passes?: AccountEventPass[]
+  // Absent means personal catalog. An empty event catalog must stay empty.
+  event_model_ids?: string[]
   recommended_model: string | null
   device: AccountDevice | null
 }
@@ -95,8 +107,9 @@ export interface AccountUsage {
 }
 
 export interface AccountRedeemResult {
-  kind: 'credits' | 'plan_days'
+  kind: 'credits' | 'plan_days' | 'event'
   credits_units: number
+  event?: AccountEventPass
   plan: (AccountPlan & { status: 'active' | 'scheduled' }) | null
   balance: AccountBalance | null
 }
@@ -177,6 +190,34 @@ function sanitizeBalance(value: unknown): AccountBalance | null {
   return { units: num(value.units), debt_units: Math.max(0, num(value.debt_units)) }
 }
 
+function modelIds(value: unknown): string[] {
+  return Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === 'string' && !!id.trim()))] : []
+}
+
+function sanitizeEventPass(value: Record<string, unknown>): AccountEventPass {
+  const remaining = optionalNum(value.remaining_units)
+  return {
+    status: str(value.status),
+    starts_at: str(value.starts_at ?? value.start_at ?? value.valid_from),
+    ends_at: str(value.ends_at ?? value.end_at ?? value.expires_at ?? value.valid_until),
+    remaining_units: remaining !== null && Number.isSafeInteger(remaining) ? Math.max(0, remaining) : null,
+    allowed_models: modelIds(value.allowed_models),
+  }
+}
+
+export function isActiveEventPass(pass: AccountEventPass, now = Date.now()): boolean {
+  return pass.status === 'active' && pass.remaining_units !== 0
+    && (!pass.starts_at || Date.parse(pass.starts_at) <= now)
+    && (!pass.ends_at || Date.parse(pass.ends_at) > now)
+}
+
+function eventCatalog(ids: unknown, passes: AccountEventPass[] | undefined): string[] | undefined {
+  if (Array.isArray(ids)) return modelIds(ids)
+  // Older services return pass details but no scoped catalog.
+  const active = passes?.filter((pass) => isActiveEventPass(pass))
+  return active?.length ? [...new Set(active.flatMap((pass) => pass.allowed_models))] : undefined
+}
+
 function sanitizePlan(value: unknown): AccountPlan {
   const plan = isRecord(value) ? value : {}
   const id = str(plan.id) ?? 'free'
@@ -188,6 +229,9 @@ export function sanitizeMe(value: unknown): AccountMe | null {
   const user = value.user
   const entitlements = isRecord(value.entitlements) ? value.entitlements : {}
   const device = isRecord(value.device) ? value.device : null
+  const passes = Array.isArray(value.event_passes) ? value.event_passes.filter(isRecord).map(sanitizeEventPass) : undefined
+  const eventModels = eventCatalog(value.event_model_ids, passes)
+  const recommended = str(value.recommended_model)
   return {
     user: {
       id: str(user.id) ?? '',
@@ -204,7 +248,9 @@ export function sanitizeMe(value: unknown): AccountMe | null {
       features: isRecord(entitlements.features) ? entitlements.features : {},
     },
     balance: sanitizeBalance(value.balance) ?? { units: 0, debt_units: 0 },
-    recommended_model: str(value.recommended_model),
+    ...(passes && { event_passes: passes }),
+    ...(eventModels && { event_model_ids: eventModels }),
+    recommended_model: eventModels && (!recommended || !eventModels.includes(recommended)) ? eventModels[0] ?? null : recommended,
     device: device ? { id: str(device.id) ?? '', name: str(device.name) ?? '', created_at: str(device.created_at) ?? '' } : null,
   }
 }
@@ -293,11 +339,22 @@ export async function fetchAccountUsage(days = 30): Promise<AccountUsage> {
 export async function redeemAccountCode(code: string): Promise<AccountRedeemResult> {
   const data = await request('/redeem', post({ code }))
   const record = isRecord(data) ? data : {}
+  // Event redemption confirms the pass, not a change to regular credits.
+  // The store refreshes the account immediately after a successful redeem.
+  if (record.kind === 'event') {
+    return {
+      kind: 'event',
+      ...(isRecord(record.event) && { event: sanitizeEventPass(record.event) }),
+      credits_units: 0,
+      plan: null,
+      balance: null,
+    }
+  }
   const plan = isRecord(record.plan)
     ? { ...sanitizePlan(record.plan), status: record.plan.status === 'scheduled' ? 'scheduled' as const : 'active' as const }
     : null
   return {
-    kind: record.kind === 'plan_days' ? 'plan_days' : 'credits',
+    kind: record.kind === 'plan_days' ? record.kind : 'credits',
     credits_units: num(record.credits_units),
     plan,
     balance: sanitizeBalance(record.balance),

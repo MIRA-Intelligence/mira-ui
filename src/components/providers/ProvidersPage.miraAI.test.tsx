@@ -128,6 +128,116 @@ describe('ProvidersPage: Mira AI', () => {
     expect(vi.mocked(saveProvidersConfig).mock.calls.at(-1)![0].runtime).toMatchObject({ provider: 'mira_ai', model: 'mira_ai/qwen3-max' })
   })
 
+  it('keeps regular and Event Pass credits separate on the card and in the rail', async () => {
+    engine.signedIn = true
+    engine.me = {
+      ...engine.me,
+      balance: { units: 0, debt_units: 0 },
+      event_passes: [{
+        status: 'active', starts_at: null, ends_at: '2099-03-15T15:00:00Z',
+        remaining_units: 765_400, allowed_models: ['deepseek-v3.2'],
+      }],
+    }
+    await useAccountStore.getState().refresh()
+    vi.mocked(fetchRuntimeConfig).mockResolvedValue(payload('mira_ai', 'mira_ai/deepseek-v3.2'))
+    await openPage()
+    expect(await screen.findByText('Regular credits')).toBeInTheDocument()
+    expect(screen.getByText('Event Pass credits')).toBeInTheDocument()
+    expect(screen.getByText('76.54 credits')).toBeInTheDocument()
+    expect(screen.getByText(/^Expires /)).toHaveAttribute('datetime', '2099-03-15T15:00:00Z')
+    const entry = within(rail()).getAllByRole('button')[2]
+    expect(entry).toHaveTextContent('0.00 credits')
+    expect(entry).toHaveTextContent('Event Pass 76.54')
+    expect(screen.getAllByText('0.00 credits')).toHaveLength(2)
+    expect(screen.queryByText(/¥|direct limit|reserved for|wallet balance|sub[- ]?key/i)).toBeNull()
+    expect(useAccountStore.getState().account?.me?.balance.units).toBe(0)
+  })
+
+  it('pins event models above locked results and limits bindings without rewriting personal favorites', async () => {
+    engine.signedIn = true
+    engine.me = { ...engine.me, event_model_ids: ['event-model'], recommended_model: 'event-model' }
+    await useAccountStore.getState().refresh()
+    const config = payload('mira_ai', 'mira_ai/event-model')
+    vi.mocked(fetchRuntimeConfig).mockResolvedValue(config)
+    vi.mocked(fetchProviderModels).mockResolvedValue({
+      provider: 'mira_ai', api_base: null, cached: false,
+      models: ['mira_ai/a-long-personal-model-name-with-a-suffix', 'mira_ai/event-model', 'mira_ai/stale-personal'],
+      model_details: [
+        { id: 'stale-personal', config_model: 'mira_ai/stale-personal', allowed: true },
+      ],
+    })
+    await openPage()
+    expect(await screen.findByText('mira_ai/event-model', { selector: 'li span' })).toHaveAttribute('title', 'mira_ai/event-model')
+    expect(screen.queryByText('mira_ai/qwen3-max')).toBeNull()
+    expect(screen.queryByPlaceholderText(t('providersModelPlaceholder', 'en'))).toBeNull()
+    const modelPicker = screen.getByRole('combobox', { name: t('providersPrimaryModel', 'en') })
+    expect(modelPicker).toHaveAttribute('title', 'mira_ai/event-model')
+    expect(within(modelPicker).getAllByRole('option').map((item) => item.textContent)).toEqual(['mira_ai/event-model'])
+    fireEvent.click(screen.getByRole('button', { name: t('providersFetchModels', 'en') }))
+    const panel = within(await screen.findByRole('region', { name: t('providersFetchedTitle', 'en') }))
+    const rows = panel.getAllByRole('listitem')
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toHaveTextContent('mira_ai/event-model')
+    expect(rows[0]).not.toHaveTextContent(t('providersOutsidePlan', 'en'))
+    expect(rows[1]).toHaveTextContent('mira_ai/a-long-personal-model-name-with-a-suffix')
+    expect(rows[2]).toHaveTextContent('mira_ai/stale-personal')
+    for (const row of rows.slice(1)) {
+      expect(row).toHaveTextContent(t('providersOutsidePlan', 'en'))
+      expect(within(row).queryByRole('button')).toBeNull()
+      const label = within(row).getByText(/^mira_ai\//)
+      expect(label).toHaveAttribute('title', label.textContent)
+    }
+    expect(panel.queryByText(t('providersAddAll', 'en'))).toBeNull()
+    fireEvent.click(screen.getByText(t('save', 'en')))
+    await waitFor(() => expect(saveProvidersConfig).toHaveBeenCalled())
+    expect(vi.mocked(saveProvidersConfig).mock.calls.at(-1)![0].providers?.mira_ai).toBeUndefined()
+    engine.me = { ...engine.me, event_model_ids: undefined }
+    await act(async () => { await useAccountStore.getState().refresh({ force: true }) })
+    expect(await screen.findByText('mira_ai/qwen3-max')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: t('providersFetchedTitle', 'en') })).toBeNull()
+  })
+
+  it('keeps both allowed models above an alphabetized catalog from a legacy engine and shows the usable count', async () => {
+    engine.signedIn = true
+    const ids = ['GLM-4.5-Flash', 'GLM-4V-Flash']
+    engine.me = { ...engine.me, event_model_ids: ids, recommended_model: ids[0] }
+    await useAccountStore.getState().refresh()
+    vi.mocked(fetchRuntimeConfig).mockResolvedValue(payload('mira_ai', `mira_ai/${ids[0]}`))
+    const catalog = [...Array.from({ length: 32 }, (_, i) => `A-${i}`), ids[0], 'GLM-4.6', ids[1]]
+    vi.mocked(fetchProviderModels).mockResolvedValue({
+      provider: 'mira_ai', api_base: null, cached: true,
+      models: catalog.map((id) => `mira_ai/${id}`),
+      model_details: catalog.map((id) => ({ id, config_model: `mira_ai/${id}`, allowed: ids.includes(id) })),
+    })
+    await openPage()
+    fireEvent.click(await screen.findByRole('button', { name: t('providersFetchModels', 'en') }))
+    const panel = within(await screen.findByRole('region', { name: t('providersFetchedTitle', 'en') }))
+    const rows = panel.getAllByRole('listitem')
+    expect(rows).toHaveLength(35)
+    expect(panel.getByText('2/35')).toBeInTheDocument()
+    expect(rows[0]).toHaveTextContent('mira_ai/GLM-4.5-Flash')
+    expect(rows[1]).toHaveTextContent('mira_ai/GLM-4V-Flash')
+    expect(rows.slice(2).every((row) => row.textContent?.includes(t('providersOutsidePlan', 'en')))).toBe(true)
+  })
+
+  it('refreshes pass scope on fetch and warns about a saved personal binding without silently changing it', async () => {
+    engine.signedIn = true
+    await useAccountStore.getState().refresh()
+    vi.mocked(fetchRuntimeConfig).mockResolvedValue(payload('mira_ai', 'mira_ai/qwen3-max'))
+    vi.mocked(fetchProviderModels).mockResolvedValue({
+      provider: 'mira_ai', api_base: null, cached: false, models: ['mira_ai/active', 'mira_ai/qwen3-max'],
+    })
+    await openPage()
+    expect(await screen.findByText('mira_ai/qwen3-max')).toBeInTheDocument()
+    engine.me = { ...engine.me, event_model_ids: ['active'] }
+    fireEvent.click(screen.getByRole('button', { name: t('providersFetchModels', 'en') }))
+    const panel = within(await screen.findByRole('region', { name: t('providersFetchedTitle', 'en') }))
+    expect(panel.getByText('mira_ai/active')).toBeInTheDocument()
+    expect(panel.getByText('mira_ai/qwen3-max').closest('li')).toHaveTextContent(t('providersOutsidePlan', 'en'))
+    expect(screen.getByText(/select an eligible model/)).toBeDisabled()
+    expect(saveProvidersConfig).not.toHaveBeenCalled()
+  })
+
   it('opens on Mira AI when it is the primary provider and supports curating candidate models like other providers', async () => {
     engine.signedIn = true
     await useAccountStore.getState().refresh()
@@ -150,7 +260,7 @@ describe('ProvidersPage: Mira AI', () => {
     vi.mocked(fetchProviderModels).mockResolvedValue({
       provider: 'mira_ai',
       api_base: null,
-      models: [available, locked],
+      models: [locked, available],
       model_details: [
         { id: 'new-free-model', config_model: available, allowed: true },
         { id: 'pro-model', config_model: locked, allowed: false },
@@ -159,6 +269,8 @@ describe('ProvidersPage: Mira AI', () => {
     })
     fireEvent.click(await screen.findByRole('button', { name: t('providersFetchModels', 'en') }))
     const panel = within(await screen.findByRole('region', { name: t('providersFetchedTitle', 'en') }))
+    expect(panel.getAllByRole('listitem')[0]).toHaveTextContent(available)
+    expect(panel.getByText(available)).toHaveAttribute('title', available)
     // Fetched models are NOT dumped into the left curated list automatically.
     expect(screen.getAllByText(available)).toHaveLength(1)
     const lockedRow = within(panel.getByText(locked).closest('li')!)
