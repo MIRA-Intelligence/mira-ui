@@ -444,7 +444,16 @@ function CatalogEntryView({
   const installAndTest = entry.id === 'TotalSegmentator'
   const busy = useMcpStore((s) => s.busy === entry.id)
   const [inputs, setInputs] = useState<Record<string, string>>({})
-  const ready = entry.inputs.every((item) => !item.required || inputs[item.key]?.trim())
+  // An explicitly cleared field opts out of the catalog default.
+  const values = { ...inputs }
+  for (const item of entry.inputs) {
+    if (item.default) values[item.key] ??= item.default
+  }
+  const ready = entry.inputs.every((item) => !item.required || values[item.key]?.trim())
+
+  function setInput(key: string, value: string) {
+    setInputs((prev) => ({ ...prev, [key]: value }))
+  }
 
   return (
     <>
@@ -463,23 +472,41 @@ function CatalogEntryView({
           {t('mcpMissingHint', lang, { tools: entry.missing.join(', ') })}
         </p>
       )}
-      {entry.inputs.map((item) => (
-        <Field key={item.key} label={`${localized(item.label, lang)}${item.required ? ' *' : ''}`}>
-          <input
-            type={item.secret ? 'password' : 'text'}
-            value={inputs[item.key] ?? ''}
-            placeholder={item.placeholder}
-            onChange={(e) => setInputs((prev) => ({ ...prev, [item.key]: e.target.value }))}
-            className={inputClass}
-          />
-        </Field>
-      ))}
+      {entry.inputs.map((item) => {
+        const value = inputs[item.key] ?? ''
+        const suggestion = value.trim() ? undefined : item.default
+        return (
+          <Field key={item.key} label={`${localized(item.label, lang)}${item.required ? ' *' : ''}`}>
+            <span className="relative block">
+              <input
+                type={item.secret ? 'password' : 'text'}
+                value={value}
+                placeholder={item.default ?? item.placeholder}
+                onChange={(e) => setInput(item.key, e.target.value)}
+                onKeyDown={(e) => {
+                  if (!suggestion || e.key !== 'Tab' || e.nativeEvent.isComposing) return
+                  if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return
+                  e.preventDefault()
+                  setInput(item.key, suggestion)
+                }}
+                aria-keyshortcuts={suggestion ? 'Tab' : undefined}
+                className={cn(inputClass, suggestion && 'pr-14')}
+              />
+              {suggestion && (
+                <kbd aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded border border-[var(--color-border)] px-1.5 text-xs text-[var(--color-text-secondary)]">
+                  Tab
+                </kbd>
+              )}
+            </span>
+          </Field>
+        )
+      })}
       <div className="flex justify-end">
         <button
           type="button"
           disabled={locked || busy || !ready}
           onClick={async () => {
-            if (await install(entry.id, inputs)) onInstalled(entry.id)
+            if (await install(entry.id, values)) onInstalled(entry.id)
           }}
           className={primaryButton}
         >
