@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/services/mcp', () => ({
@@ -31,6 +31,7 @@ import {
   type McpCatalogEntry,
   type McpOverview,
   type McpServer,
+  type McpTestResult,
 } from '@/services/mcp'
 import { useMcpStore } from '@/stores/mcpStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -117,6 +118,95 @@ describe('McpPage', () => {
     expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
   })
 
+  it('tests TotalSegmentator on installation and shows a failed startup instead of Ready', async () => {
+    const name = 'TotalSegmentator'
+    const catalog = [entry({ id: name, name })]
+    vi.mocked(fetchMcpOverview).mockResolvedValue(overview({ servers: [], catalog }))
+    vi.mocked(installMcpFromCatalog).mockResolvedValue(overview({
+      servers: [server({ name, catalog_id: name, command: 'uv' })], catalog,
+    }))
+    vi.mocked(testMcpServer).mockResolvedValue({ ok: false, tools: [], error: 'Select x64 Python' })
+    render(<McpPage />)
+    fireEvent.click(await screen.findByRole('button', { name }))
+    fireEvent.click(screen.getByRole('button', { name: 'Install and test' }))
+    expect(await screen.findByText('Select x64 Python')).toBeInTheDocument()
+    expect(testMcpServer).toHaveBeenCalledExactlyOnceWith(name, expect.any(Function), expect.any(AbortSignal))
+    expect(screen.queryByText('Ready')).not.toBeInTheDocument()
+  })
+
+  it('shows real progress during installation, scrolls to the latest step and clears it on retry', async () => {
+    const name = 'TotalSegmentator'
+    const catalog = [entry({ id: name, name })]
+    const installed = server({ name, catalog_id: name, command: 'uv' })
+    vi.mocked(fetchMcpOverview).mockResolvedValue(overview({ servers: [], catalog }))
+    vi.mocked(installMcpFromCatalog).mockResolvedValue(overview({ servers: [installed], catalog }))
+    let finish!: (result: McpTestResult) => void
+    vi.mocked(testMcpServer).mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    render(<McpPage />)
+    fireEvent.click(await screen.findByRole('button', { name }))
+    fireEvent.click(screen.getByRole('button', { name: 'Install and test' }))
+    const log = await screen.findByRole('log', { name: 'Test progress' })
+    expect(log).toHaveTextContent('Waiting for MIRA Engine')
+    const report = vi.mocked(testMcpServer).mock.calls[0][1]!
+    Object.defineProperty(log, 'scrollHeight', { value: 280 })
+    act(() => report({ stage: 'python_downloading', package: 'cpython-3.12', size: '23.8MiB' }))
+    expect(log).toHaveTextContent('Downloading Python · cpython-3.12 (23.8MiB)')
+    expect(log.scrollTop).toBe(280)
+    act(() => report({ stage: 'downloading', package: 'torch', pending: '2' }))
+    expect(screen.getByText('Downloads in progress · 2')).toBeInTheDocument()
+    act(() => report({ stage: 'installed', count: '130' }))
+    expect(screen.queryByText('Downloads in progress · 2')).not.toBeInTheDocument()
+    expect(log).toHaveTextContent('Installed 130 packages')
+    expect(screen.getByRole('button', { name: 'Testing…' })).toBeDisabled()
+    finish({ ok: false, tools: [], error: 'Startup failed' })
+    expect(await screen.findByText('Startup failed')).toBeInTheDocument()
+    expect(log).toHaveTextContent('Installed 130 packages')
+    vi.mocked(testMcpServer).mockResolvedValueOnce({ ok: true, tools: [], error: '' })
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+    expect(await screen.findByText('Connected · 0 tools')).toBeInTheDocument()
+    expect(screen.queryByText(/Installed 130 packages/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Startup failed')).not.toBeInTheDocument()
+  })
+
+  it('cancels an active test and ignores its late result after a retry', async () => {
+    let finish!: (result: McpTestResult) => void
+    vi.mocked(testMcpServer).mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+      .mockResolvedValueOnce({ ok: true, tools: [], error: '' })
+    render(<McpPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Time' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+    const [, report, signal] = vi.mocked(testMcpServer).mock.calls[0]
+    act(() => report?.({ stage: 'uv' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel test' }))
+    expect(signal?.aborted).toBe(true)
+    expect(screen.getByText('Test cancelled')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+    await screen.findByText('Connected · 0 tools')
+    await act(async () => {
+      report?.({ stage: 'downloading', package: 'old-package' })
+      finish({ ok: false, tools: [], error: 'old-test' })
+    })
+    expect(screen.getByText('Connected · 0 tools')).toBeInTheDocument()
+    expect(screen.queryByText(/old-test|old-package/)).not.toBeInTheDocument()
+  })
+
+  it('discards late progress and results from a disconnected engine', async () => {
+    let finish!: (result: McpTestResult) => void
+    vi.mocked(testMcpServer).mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    render(<McpPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Time' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+    const [, report, signal] = vi.mocked(testMcpServer).mock.calls[0]
+    act(() => useSettingsStore.setState({ apiUrl: 'http://127.0.0.1:45678/api' }))
+    await waitFor(() => expect(signal?.aborted).toBe(true))
+    await act(async () => {
+      report?.({ stage: 'downloading', package: 'old-package' })
+      finish({ ok: false, tools: [], error: 'old-engine' })
+    })
+    expect(useMcpStore.getState().tests.time).toBeUndefined()
+    expect(useMcpStore.getState().testLogs.time).toBeUndefined()
+  })
+
   it('shows installed and installable servers as a grid of cards', async () => {
     render(<McpPage />)
     expect(await screen.findByRole('button', { name: 'arXiv' })).toBeInTheDocument()
@@ -149,6 +239,7 @@ describe('McpPage', () => {
     fireEvent.click(install)
 
     await waitFor(() => expect(installMcpFromCatalog).toHaveBeenCalledWith('github', { GITHUB_TOKEN: 'tok' }))
+    expect(testMcpServer).not.toHaveBeenCalled()
     // The dialog switches to the installed server.
     expect(await within(screen.getByRole('dialog', { name: 'GitHub' })).findByText('Authorization')).toBeInTheDocument()
   })
