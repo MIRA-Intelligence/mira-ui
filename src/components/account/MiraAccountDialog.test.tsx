@@ -78,6 +78,23 @@ describe('MiraAccountDialog', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('shows both balances after first-run sign-in without requesting a switch', async () => {
+    engine.me.event_passes = [{
+      status: 'active', starts_at: null, ends_at: '2099-04-06T20:30:00Z',
+      remaining_units: 100_000, allowed_models: ['deepseek-v3.2'],
+    }]
+    render(<MiraAccountDialog />)
+    fireEvent.click(screen.getByRole('button', { name: t('accountSignInMira', 'en') }))
+    await settle(5_000)
+    const notice = screen.getByRole('status')
+    expect(notice).toHaveTextContent('Regular credits: 5,000.00 credits')
+    expect(notice).toHaveTextContent('Event Pass credits')
+    expect(notice).toHaveTextContent('10.00 credits')
+    expect(notice).toHaveTextContent('Expires')
+    expect(screen.queryByText(t('accountSwitchTitle', 'en'))).toBeNull()
+    expect(engine.calls('/account/use-mira-ai')).toHaveLength(0)
+  })
+
   it('shows when the API key is missing too', () => {
     useSettingsStore.setState({ engineSetupCode: 'missing_api_key' })
     render(<MiraAccountDialog />)

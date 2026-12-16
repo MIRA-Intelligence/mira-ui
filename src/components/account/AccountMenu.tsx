@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils'
 import { accountSiteUrl, formatCredits, openAccountPage } from '@/services/account'
 import { useAccountStore } from '@/stores/accountStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { accountDisplayName, AccountAvatar, CreditsAmount, DebtNotice, PlanBadge } from './AccountBits'
+import { accountDisplayName, AccountAvatar, BalanceNotes, CreditsAmount, PlanBadge, useCreditBalances } from './AccountBits'
 
 // Top-bar Mira account menu: avatar with the 积分 balance, opening a card
 // with the plan, Redeem, Settings → Account and Sign out. Signed out it is a
@@ -16,6 +16,8 @@ export function AccountMenu() {
   const openSettings = useSettingsStore((s) => s.openSettings)
   const phase = useAccountStore((s) => s.phase)
   const account = useAccountStore((s) => s.account)
+  const me = phase === 'signedIn' ? account?.me : null
+  const balances = useCreditBalances(me?.event_passes, lang)
   const openSignIn = useAccountStore((s) => s.openSignIn)
   const openRedeem = useAccountStore((s) => s.openRedeem)
   const [open, setOpen] = useState(false)
@@ -56,9 +58,9 @@ export function AccountMenu() {
     )
   }
 
-  const me = phase === 'signedIn' ? account?.me : null
   if (!me || !account) return null
   const name = accountDisplayName(me, lang)
+  const regular = t('accountCreditsValue', lang, { amount: formatCredits(me.balance.units) })
 
   const run = (action: () => void) => () => {
     setOpen(false)
@@ -84,7 +86,7 @@ export function AccountMenu() {
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         aria-label={t('accountMenuLabel', lang)}
-        title={`${name} · ${t('accountCreditsValue', lang, { amount: formatCredits(me.balance.units) })}`}
+        title={[name, `${balances.label}: ${regular}`, balances.compact].filter(Boolean).join(' · ')}
         onClick={() => setOpen((value) => !value)}
         className="flex h-8 items-center gap-2 rounded-full pl-1 pr-3 hover:bg-[var(--color-bg-hover)] transition-colors"
       >
@@ -92,6 +94,7 @@ export function AccountMenu() {
         <span className={cn('text-xs tabular-nums text-[var(--color-text-secondary)]', me.balance.units < 0 && 'text-red-400')}>
           {formatCredits(me.balance.units)}
         </span>
+        {balances.compact && <span className="text-xs tabular-nums text-[var(--color-accent)]">{balances.compact}</span>}
       </button>
       {open && (
         <section
@@ -110,10 +113,10 @@ export function AccountMenu() {
           </div>
           <div className="px-3 py-2 space-y-1 border-b border-[var(--color-border)]">
             <div className="flex items-center justify-between gap-3 text-xs">
-              <span className="text-[var(--color-text-muted)]">{t('accountBalance', lang)}</span>
+              <span className="text-[var(--color-text-muted)]">{balances.label}</span>
               <CreditsAmount units={me.balance.units} lang={lang} className="font-medium" />
             </div>
-            <DebtNotice me={me} lang={lang} />
+            <BalanceNotes me={me} passes={balances.active} lang={lang} />
             {account.stale && <p className="text-[11px] text-[var(--color-notice-text)]">{t('accountStale', lang)}</p>}
           </div>
           <div className="py-1 text-xs">

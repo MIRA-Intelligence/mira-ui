@@ -5,7 +5,7 @@ import { accountSiteUrl, fetchAccountUsage, formatCredits, openAccountPage, type
 import { formatTokens } from '@/services/teamUsage'
 import { useAccountStore } from '@/stores/accountStore'
 import type { Language } from '@/stores/settingsStore'
-import { accountDisplayName, AccountAvatar, CreditsAmount, DebtNotice, PlanBadge } from './AccountBits'
+import { accountDisplayName, AccountAvatar, BalanceNotes, CreditsAmount, PlanBadge, useCreditBalances } from './AccountBits'
 import { MiraLoginFlow } from './MiraLoginFlow'
 
 export const ACCOUNT_USAGE_DAYS = 30
@@ -25,6 +25,7 @@ export function AccountPanel({ lang }: { lang: Language }) {
   }, [])
 
   const me = phase === 'signedIn' ? account?.me ?? null : null
+  const balances = useCreditBalances(me?.event_passes, lang)
 
   if (!me || !account) {
     return (
@@ -61,12 +62,12 @@ export function AccountPanel({ lang }: { lang: Language }) {
       <div className="px-4 py-3 space-y-1.5">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <p className="text-[11px] text-[var(--color-text-muted)]">{t('accountBalance', lang)}</p>
+            <p className="text-[11px] text-[var(--color-text-muted)]">{balances.label}</p>
             <CreditsAmount units={me.balance.units} lang={lang} className="text-lg font-semibold text-[var(--color-text-primary)]" />
           </div>
           <SmallAction onClick={openRedeem}>{t('accountRedeem', lang)}</SmallAction>
         </div>
-        <DebtNotice me={me} lang={lang} />
+        <BalanceNotes me={me} passes={balances.active} lang={lang} />
         {account.stale && <p className="text-[11px] text-[var(--color-notice-text)]">{t('accountStale', lang)}</p>}
       </div>
 
