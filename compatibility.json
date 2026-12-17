@@ -1,7 +1,7 @@
 {
   "release_train": "2026.12",
-  "ui": "0.6.0rc10",
-  "agent": "0.6.0rc10",
+  "ui": "0.6.0",
+  "agent": "0.6.0",
   "api_contract": "v1",
-  "min_agent_for_ui": "0.6.0rc10"
+  "min_agent_for_ui": "0.6.0"
 }
