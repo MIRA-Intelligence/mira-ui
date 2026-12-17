@@ -755,7 +755,7 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
                   <div>
                     <div className="flex items-center justify-between gap-3">
                       <label className="text-xs font-medium text-[var(--color-text-secondary)]">
-                        {lang === 'zh' ? '停止条件' : 'Stopping conditions'}
+                        {lang === 'zh' ? '停止条件（请许愿）' : 'Stopping conditions'}
                       </label>
                       <div className="flex gap-1">
                         {(['AND', 'OR'] as AutomationGoalLogic[]).map((logic) => (
