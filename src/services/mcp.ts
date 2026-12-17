@@ -11,6 +11,8 @@ export interface McpCatalogInput {
   required?: boolean
   secret?: boolean
   placeholder?: string
+  /** Suggested value used by the install form until the user edits the field. */
+  default?: string
 }
 
 export interface McpCatalogEntry {
