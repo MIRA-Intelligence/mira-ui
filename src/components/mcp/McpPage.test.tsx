@@ -118,6 +118,73 @@ describe('McpPage', () => {
     expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
   })
 
+  describe('TotalSegmentator package index', () => {
+    const name = 'TotalSegmentator'
+    const mirror = 'https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple'
+    const catalog = [entry({ id: name, name, inputs: [
+      { key: 'PYPI_INDEX_URL', label: { en: 'PyPI index / mirror', zh: 'PyPI 安装源 / 镜像' }, default: mirror, placeholder: mirror },
+      { key: 'UV_PYTHON_INSTALL_MIRROR', label: { en: 'Python mirror', zh: 'Python 镜像' }, placeholder: 'https://mirror.example/python' },
+    ] })]
+
+    async function openInstallForm() {
+      vi.mocked(fetchMcpOverview).mockResolvedValue(overview({ servers: [], catalog }))
+      vi.mocked(installMcpFromCatalog).mockResolvedValue(overview({
+        servers: [server({ name, catalog_id: name, command: 'uv' })], catalog,
+      }))
+      vi.mocked(testMcpServer).mockResolvedValue({ ok: true, tools: [], error: '' })
+      render(<McpPage />)
+      fireEvent.click(await screen.findByRole('button', { name }))
+      return screen.getByRole('textbox', { name: 'PyPI index / mirror' })
+    }
+
+    async function submit(expected: string) {
+      fireEvent.click(screen.getByRole('button', { name: 'Install and test' }))
+      await waitFor(() => expect(installMcpFromCatalog).toHaveBeenCalledWith(name, { PYPI_INDEX_URL: expected }))
+      const dialog = screen.getByRole('dialog', { name })
+      expect(await within(dialog).findByText('Test passed')).toBeInTheDocument()
+    }
+
+    it('uses the suggested PyPI index on direct install without submitting other placeholders', async () => {
+      const input = await openInstallForm()
+      expect(input).toHaveAttribute('placeholder', mirror)
+      expect(input).toHaveValue('')
+      await submit(mirror)
+    })
+
+    it('accepts the mirror on plain Tab only and releases Tab once filled', async () => {
+      const input = await openInstallForm()
+      input.focus()
+      expect(input).toHaveAttribute('aria-keyshortcuts', 'Tab')
+      expect(fireEvent.keyDown(input, { key: 'Tab', shiftKey: true })).toBe(true)
+      expect(fireEvent.keyDown(input, { key: 'Tab', ctrlKey: true })).toBe(true)
+      expect(input).toHaveValue('')
+      expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(false)
+      expect(input).toHaveValue(mirror)
+      expect(input).not.toHaveAttribute('aria-keyshortcuts')
+      expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(true)
+      const python = screen.getByRole('textbox', { name: 'Python mirror' })
+      expect(fireEvent.keyDown(python, { key: 'Tab' })).toBe(true)
+      expect(python).toHaveValue('')
+      await submit(mirror)
+    })
+
+    it('leaves a custom index unchanged on Tab', async () => {
+      const input = await openInstallForm()
+      const custom = 'https://repo.example/simple'
+      fireEvent.change(input, { target: { value: custom } })
+      expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(true)
+      expect(input).toHaveValue(custom)
+      await submit(custom)
+    })
+
+    it('honors an explicitly cleared mirror', async () => {
+      const input = await openInstallForm()
+      fireEvent.keyDown(input, { key: 'Tab' })
+      fireEvent.change(input, { target: { value: '' } })
+      await submit('')
+    })
+  })
+
   it('tests TotalSegmentator on installation and shows a failed startup instead of Ready', async () => {
     const name = 'TotalSegmentator'
     const catalog = [entry({ id: name, name })]

@@ -503,7 +503,7 @@ function ModelChip({ model, provider, terms, lang }: {
                 )}
                 <div className="flex justify-between gap-3">
                   <dt className="text-[var(--color-text-muted)] shrink-0">{t('dataTermsFieldModel', lang)}</dt>
-                  <dd className="text-right font-mono text-[11px] truncate">{model}</dd>
+                  <dd title={model} className="text-right font-mono text-[11px] truncate">{model}</dd>
                 </div>
                 <div className="flex justify-between gap-3">
                   <dt className="text-[var(--color-text-muted)] shrink-0">{t('dataTermsFieldTraining', lang)}</dt>

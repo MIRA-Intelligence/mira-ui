@@ -40,6 +40,8 @@ describe('AccountPanel', () => {
     expect(screen.getByText('Pro')).toBeInTheDocument()
     expect(screen.getByText(/until Jan 2, 2027/)).toBeInTheDocument()
     expect(screen.getByText('5,000.00 credits')).toBeInTheDocument()
+    expect(screen.queryByText(/Event Pass/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Event Pass/)).not.toBeInTheDocument()
 
     const usage = screen.getByLabelText(t('accountUsageTitle', 'en'))
     expect(await within(usage).findByText('15 requests · 1,500 tokens · 1.63 credits')).toBeInTheDocument()
@@ -47,6 +49,44 @@ describe('AccountPanel', () => {
     const table = within(usage).getByRole('table')
     expect(within(table).getByText('deepseek-v3.2')).toBeInTheDocument()
     expect(engine.calls('/account/usage?days=30')).toHaveLength(1)
+  })
+
+  it('shows a pending balance, never the pass limit, until remaining credits sync', async () => {
+    const pass = {
+      status: 'active', starts_at: null, ends_at: '2099-10-18T09:30:00Z',
+      remaining_units: null, allowed_models: [], cap_units: 7_000_000,
+    }
+    engine.me.event_passes = [pass]
+    await useAccountStore.getState().refresh({ force: true })
+    render(<AccountPanel lang="en" />)
+    expect(await screen.findByText('Sync pending')).toBeInTheDocument()
+    expect(screen.getByText('5,000.00 credits')).toBeInTheDocument()
+    expect(screen.getByText(/^Expires /)).toHaveAttribute('datetime', pass.ends_at)
+    expect(screen.queryByText('700.00 credits')).toBeNull()
+    engine.me.event_passes = [{ ...pass, remaining_units: 250_000 }]
+    await act(() => useAccountStore.getState().refresh({ force: true }))
+    expect(screen.queryByText('Sync pending')).toBeNull()
+    expect(screen.getByText('25.00 credits')).toBeInTheDocument()
+    expect(screen.getByText('5,000.00 credits')).toBeInTheDocument()
+  })
+
+  it('shows a pending balance, never the pass limit, until remaining credits sync', async () => {
+    const pass = {
+      status: 'active', starts_at: null, ends_at: '2099-10-18T09:30:00Z',
+      remaining_units: null, allowed_models: [], cap_units: 7_000_000,
+    }
+    engine.me.event_passes = [pass]
+    await useAccountStore.getState().refresh({ force: true })
+    render(<AccountPanel lang="en" />)
+    expect(await screen.findByText('Sync pending')).toBeInTheDocument()
+    expect(screen.getByText('5,000.00 credits')).toBeInTheDocument()
+    expect(screen.getByText(/^Expires /)).toHaveAttribute('datetime', pass.ends_at)
+    expect(screen.queryByText('700.00 credits')).toBeNull()
+    engine.me.event_passes = [{ ...pass, remaining_units: 250_000 }]
+    await act(() => useAccountStore.getState().refresh({ force: true }))
+    expect(screen.queryByText('Sync pending')).toBeNull()
+    expect(screen.getByText('25.00 credits')).toBeInTheDocument()
+    expect(screen.getByText('5,000.00 credits')).toBeInTheDocument()
   })
 
   it('warns about debt', () => {
