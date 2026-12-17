@@ -22,6 +22,7 @@ module.exports = {
     },
   ],
   mac: {
+    extendInfo: { NSMicrophoneUsageDescription: "MIRA uses your microphone for voice input." },
     icon: "build/icon.icns",
     identity: null,
     target: [

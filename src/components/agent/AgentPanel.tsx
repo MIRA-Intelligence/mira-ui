@@ -1,3 +1,4 @@
+import { VoiceInput } from './VoiceInput'
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react'
 import { useAgentStore, writerTailIndex, type SubagentWait } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
@@ -259,6 +260,8 @@ function ChatComposer({
   onStop: () => void
 }) {
   const [input, setInput] = useState('')
+  const [voiceBusy, setVoiceBusy] = useState(false)
+  const voiceDraft = useRef({ text: '', start: 0, end: 0 })
   const [busyAction, setBusyAction] = useState<BusyAction>('steer')
   const busyChat = knowledgeScope === 'chat' && isStreaming && !!sessionId
   const writerId = useAgentStore((s) => busyChat ? s.activeTurnIdBySession[sessionId] : undefined)
@@ -445,6 +448,7 @@ function ChatComposer({
   const effectiveAction = queueRequired ? 'queue' : busyAction
 
   const sendCurrent = () => {
+    if (voiceBusy) return
     if (!draft.content || !sessionId || isStopping || savingEffort) return
     if (onSend(draft, effectiveAction, writerId) === false) return
     setBusyAction('steer')
@@ -538,7 +542,7 @@ function ChatComposer({
         <div className="relative self-end">
           <button
             type="button"
-            disabled={!sessionId || isStopping}
+            disabled={!sessionId || isStopping || voiceBusy}
             onClick={() => setSkillPickerOpen((open) => !open)}
             className="h-10 rounded-lg border border-[var(--color-border)] px-2 text-sm text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
             title={t('selectSkill', lang)}
@@ -675,7 +679,7 @@ function ChatComposer({
                 ? t('selectionQuotedPlaceholder', lang)
                 : placeholder ?? t(sendShortcut === 'enter' ? 'typeMessage' : 'typeMessageShiftEnter', lang)
               : t('selectProjectFirst', lang)}
-            disabled={!sessionId || isStopping}
+            disabled={!sessionId || isStopping || voiceBusy}
             rows={1}
             className="block h-10 min-h-10 max-h-[240px] min-w-0 flex-1 resize-none overflow-y-auto rounded-lg bg-transparent py-2.5 pl-3 pr-1 text-sm leading-5 text-[var(--color-text-primary)] outline-none placeholder:truncate placeholder:text-[var(--color-text-muted)] disabled:opacity-50"
           />
@@ -683,7 +687,7 @@ function ChatComposer({
             type="button"
             aria-label={t('resizeMessageInput', lang)}
             title={t('resizeMessageInput', lang)}
-            disabled={!sessionId || isStopping}
+            disabled={!sessionId || isStopping || voiceBusy}
             onPointerDown={beginResize}
             onPointerMove={continueResize}
             onPointerUp={endResize}
@@ -694,6 +698,27 @@ function ChatComposer({
               <path d="M1 0h5a8 8 0 0 1 8 8v3" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
             </svg>
           </button>
+          <VoiceInput
+            sessionId={sessionId}
+            scope={knowledgeScope}
+            disabled={isStopping}
+            onBusy={setVoiceBusy}
+            onStart={() => {
+              voiceDraft.current = {
+                text: input,
+                start: textareaRef.current?.selectionStart ?? input.length,
+                end: textareaRef.current?.selectionEnd ?? input.length,
+              }
+            }}
+            onInsert={(text) => {
+              const draft = voiceDraft.current
+              setInput(draft.text.slice(0, draft.start) + text + draft.text.slice(draft.end))
+              requestAnimationFrame(() => {
+                textareaRef.current?.focus()
+                textareaRef.current?.setSelectionRange(draft.start + text.length, draft.start + text.length)
+              })
+            }}
+          />
           <div ref={effortWrapRef} className="relative mb-1 mr-1.5 shrink-0">
             <label
               title={effortTitle}
@@ -748,7 +773,7 @@ function ChatComposer({
           aria-label={t('send', lang)}
           title={t(sendShortcut === 'enter' ? 'enterToSend' : 'shiftEnterToSend', lang)}
           onClick={sendCurrent}
-          disabled={!sessionId || isStopping || savingEffort}
+          disabled={!sessionId || isStopping || savingEffort || voiceBusy}
           className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--color-accent)] text-white transition-colors enabled:hover:bg-[var(--color-accent)]/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] disabled:opacity-50"
         >
           <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
