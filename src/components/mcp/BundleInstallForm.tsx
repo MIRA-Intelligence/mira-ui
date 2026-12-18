@@ -35,6 +35,7 @@ export function BundleInstallForm({
   const [error, setError] = useState<string | null>(null)
   const [plan, setPlan] = useState<McpBundlePlan | null>(null)
   const [name, setName] = useState('')
+  const registered = useMcpStore((s) => !!onInstalled && s.servers.some((server) => server.name === name.trim()))
   const [entry, setEntry] = useState('')
   const [env, setEnv] = useState('')
   const [inputs, setInputs] = useState<Record<string, string>>({})
@@ -80,6 +81,13 @@ export function BundleInstallForm({
     }
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
   }, [job, adoptInstalled, onInstalled, signal, resume])
+
+  // The config may have been saved even if the live agent could not reload it.
+  useEffect(() => {
+    if (job?.state === 'failed' && !attachment && !signal.aborted) {
+      void useMcpStore.getState().load(signal)
+    }
+  }, [job, attachment, signal])
 
   const read = async () => {
     if (busy || locked || signal.aborted) return
@@ -269,6 +277,11 @@ export function BundleInstallForm({
       {alert}
       <div className="flex justify-end gap-2">
         <button type="button" disabled={busy} onClick={back} className={secondaryButton}>{t('mcpBundleBack', lang)}</button>
+        {registered && onInstalled && (
+          <button type="button" disabled={busy} onClick={() => onInstalled(name.trim())} className={secondaryButton}>
+            {t('mcpViewInstalled', lang)}
+          </button>
+        )}
         <button type="button" data-testid={attachment && 'delivery-install'} disabled={locked || busy || !ready} onClick={() => void install()} className={primaryButton}>
           {busy ? t('mcpInstalling', lang) : t('mcpInstall', lang)}
         </button>
