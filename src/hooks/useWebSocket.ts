@@ -23,7 +23,7 @@ import {
   onRemoteSshStatus,
   tunnelEndpoints,
 } from '@/services/remoteSsh'
-import { forgetRemoteSshToken } from '@/services/engineAuth'
+import { forgetDesktopEngineToken, forgetRemoteSshToken } from '@/services/engineAuth'
 import { useRemoteSshStore } from '@/stores/remoteSshStore'
 import { remoteSshMessage } from '@/lib/remoteSshMessages'
 import {
@@ -200,7 +200,8 @@ export function useWebSocket() {
     const unsubscribeDesktop = window.electronAPI?.onDesktopState?.((state) => {
       if (disposed || deploymentMode !== 'localBundle') return
       updateEndpoint(state)
-      if (state.phase === 'error') {
+      if (state.phase === 'error' || state.phase === 'idle') {
+        forgetDesktopEngineToken()
         setConnected(false)
         setEngineBootstrap({ status: 'unreachable', message: state.message, version: null })
       } else if (state.phase === 'ready' && useSettingsStore.getState().engineStatus === 'unreachable') {

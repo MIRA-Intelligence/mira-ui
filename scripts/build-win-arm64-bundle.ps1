@@ -5,9 +5,6 @@ param(
   [string]$OpenSslDir = "",
   [string]$UvLocalBinary = "",
   [string]$UvArchive = "",
-  [string]$WinSwLocalBinary = "",
-  [string]$WinSwAsset = "WinSW-net461.exe",
-  [string]$WinSwVersion = "v3.0.0-alpha.11",
   [string]$BundleVersion = "",
   [string]$BundleArtifactVersion = "",
   [switch]$RecreateVenv,
@@ -130,7 +127,7 @@ function Invoke-DownloadFile {
     }
   }
 
-  throw "Failed to download $Url. If GitHub downloads are unstable, pass a local file with -UvArchive, -UvLocalBinary, or -WinSwLocalBinary."
+  throw "Failed to download $Url. If GitHub downloads are unstable, pass a local file with -UvArchive or -UvLocalBinary."
 }
 
 function Invoke-GhReleaseDownload {
@@ -451,33 +448,17 @@ if (-not (Test-Path $engineExe)) {
   throw "Windows one-dir mira-engine.exe was not found: $engineExe. Ensure mira-engine.spec produced dist\mira-engine\mira-engine.exe instead of a one-file dist\mira-engine.exe."
 }
 
-$downloadsDir = Join-Path $env:USERPROFILE "Downloads"
-$resolvedWinSwExe = if ($WinSwLocalBinary) { $WinSwLocalBinary } else { Join-Path $downloadsDir $WinSwAsset }
-if ($WinSwLocalBinary -and -not (Test-Path $resolvedWinSwExe)) {
-  throw "WinSwLocalBinary does not exist: $resolvedWinSwExe"
-}
-if (-not (Test-Path $resolvedWinSwExe)) {
-  New-Item -ItemType Directory -Force -Path $downloadsDir | Out-Null
-  $winSwUrl = "https://github.com/winsw/winsw/releases/download/$WinSwVersion/$WinSwAsset"
-  $downloadedWithGh = Invoke-GhReleaseDownload -Repo "winsw/winsw" -Patterns @($WinSwAsset) -Dir $downloadsDir -Tag $WinSwVersion
-  if (-not $downloadedWithGh) {
-    Invoke-DownloadFile -Url $winSwUrl -Output $resolvedWinSwExe -WorkingDirectory $MiraUiRepo
-  }
-}
-
 if (-not $SkipNpmCi) {
   Invoke-Checked -FilePath $npmPath -Arguments @("ci") -WorkingDirectory $MiraUiRepo
 }
 
 $oldEngineDir = [System.Environment]::GetEnvironmentVariable("MIRA_ENGINE_LOCAL_DIR", "Process")
 $oldEngineBinary = [System.Environment]::GetEnvironmentVariable("MIRA_ENGINE_LOCAL_BINARY", "Process")
-$oldWinSwBinary = [System.Environment]::GetEnvironmentVariable("MIRA_WINSW_LOCAL_BINARY", "Process")
 $oldBundleVersion = [System.Environment]::GetEnvironmentVariable("MIRA_UI_BUNDLE_VERSION", "Process")
 $oldBundleArtifactVersion = [System.Environment]::GetEnvironmentVariable("MIRA_UI_BUNDLE_ARTIFACT_VERSION", "Process")
 try {
   $env:MIRA_ENGINE_LOCAL_DIR = $engineDir
   Remove-Item Env:\MIRA_ENGINE_LOCAL_BINARY -ErrorAction SilentlyContinue
-  $env:MIRA_WINSW_LOCAL_BINARY = $resolvedWinSwExe
   if ($BundleVersion) {
     $env:MIRA_UI_BUNDLE_VERSION = $BundleVersion
   }
@@ -496,11 +477,6 @@ try {
     Remove-Item Env:\MIRA_ENGINE_LOCAL_BINARY -ErrorAction SilentlyContinue
   } else {
     $env:MIRA_ENGINE_LOCAL_BINARY = $oldEngineBinary
-  }
-  if ($null -eq $oldWinSwBinary) {
-    Remove-Item Env:\MIRA_WINSW_LOCAL_BINARY -ErrorAction SilentlyContinue
-  } else {
-    $env:MIRA_WINSW_LOCAL_BINARY = $oldWinSwBinary
   }
   if ($null -eq $oldBundleVersion) {
     Remove-Item Env:\MIRA_UI_BUNDLE_VERSION -ErrorAction SilentlyContinue

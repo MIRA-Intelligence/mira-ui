@@ -66,7 +66,7 @@ async function setupWindowsTray(manager: LocalEngineManager) {
     }
   })
   const args = ['--mira-background']
-  const toggle = (openAtLogin: boolean) => app.setLoginItemSettings({ openAtLogin, args })
+  const toggle = (openAtLogin: boolean) => app.setLoginItemSettings({ name: 'MIRA.UserDesktop', openAtLogin, args })
   const { existsSync, writeFileSync } = await import('node:fs')
   const flag = path.join(app.getPath('userData'), 'login-default-applied')
   if (!existsSync(flag)) {
@@ -95,7 +95,6 @@ async function setupWindowsTray(manager: LocalEngineManager) {
       app.quit()
     } },
   ]))
-  if (process.argv.includes('--mira-background')) mainWindow?.hide()
 }
 let mainWindow: BrowserWindow | null = null
 // Remote-SSH login prompts (password, passphrase, one-time code, unknown host

@@ -35,17 +35,25 @@ function hasDesktopTokenBridge(): boolean {
   return typeof window !== 'undefined' && typeof window.electronAPI?.getEngineToken === 'function'
 }
 
+export function forgetDesktopEngineToken(): void {
+  desktopToken = null
+  desktopTokenRead = null
+}
+
 export async function refreshDesktopEngineToken(): Promise<string | null> {
   if (!hasDesktopTokenBridge()) return null
-  desktopTokenRead ??= window.electronAPI!.getEngineToken!()
+  if (desktopTokenRead) return desktopTokenRead
+  const pending: Promise<string | null> = window.electronAPI!.getEngineToken!()
     .then((token) => (typeof token === 'string' && token ? token : null))
     .catch(() => null)
     .then((token) => {
+      if (desktopTokenRead !== pending) return null
       desktopToken = token
       desktopTokenRead = null
       return token
     })
-  return desktopTokenRead
+  desktopTokenRead = pending
+  return pending
 }
 
 function usesRemoteSshToken(origin: string): boolean {

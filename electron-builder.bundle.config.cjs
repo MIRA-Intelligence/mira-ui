@@ -49,6 +49,7 @@ module.exports = {
   },
   nsis: {
     artifactName: '${productName}-bundle-${version}-${os}-${arch}-setup.${ext}',
+    include: 'build/nsis/user-engine.nsh',
     oneClick: true,
     perMachine: false,
     allowElevation: false,

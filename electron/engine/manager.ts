@@ -286,11 +286,12 @@ export class LocalEngineManager {
   }
 
   async userToken() {
-    if (!this.desktop.instance && !this.legacy) return null
+    if (this.desktop.draining || (!this.desktop.instance && !this.legacy)) return null
     return desktopCredential(this.miraHomeDir(), this.configPath())
   }
 
   private async startDesktop(): Promise<EngineBootstrapState> {
+    if (this.desktop.instance && this.state.phase === 'ready' && !this.desktop.draining) return this.getState()
     const executable = bundledEngineCandidates()[0]
     const at = Date.now()
     try {
@@ -299,6 +300,7 @@ export class LocalEngineManager {
       const home = this.miraHomeDir()
       if (!this.desktop.running) {
         // Never overwrite an old install, silently switch its identity or start a second writer.
+        if (!await isExecutable(executable)) throw new Error('Bundled Engine missing. Check protection history or repair MIRA.')
         const file = path.join(home, 'runtime', 'agent-service-state.json')
         const old = existsSync(file) ? JSON.parse(await readFile(file, 'utf8')) : null
         if (old?.installed && old.service_mode === 'windows-service') {
@@ -306,7 +308,9 @@ export class LocalEngineManager {
           if (!status.ok) throw new Error('Cannot verify previous MiraEngine service. Check its ownership before migrating.')
           const info = JSON.parse(status.stdout)
           if (info.installed) {
-            if (!info.healthy || info.port !== DEFAULT_PORT) throw new Error('Existing MiraEngine service requires maintenance. Stop and uninstall the legacy service before migrating.')
+            if (!info.healthy || !info.running || info.port !== DEFAULT_PORT ||
+                info.host !== DEFAULT_HOST || typeof info.config_path !== 'string' ||
+                path.resolve(info.config_path).toLowerCase() !== path.resolve(this.configPath()).toLowerCase()) throw new Error('Existing MiraEngine service requires maintenance. Stop and uninstall the legacy service before migrating.')
             this.legacy = true
             return this.setState({ phase: 'ready', operation: null, serviceRunning: true, serviceInstalled: true,
               runtimeMode: 'windows-service', message: 'Using existing Windows service', healthUrl: 'http://127.0.0.1:18790/health' })
@@ -314,7 +318,11 @@ export class LocalEngineManager {
         }
       }
       this.legacy = false
-      const seeded = await this.ensureBundleRuntimeConfig()
+      // Do not seed over an active engine's configuration. The Engine owns
+      // stale lease reclamation and starts only after acquiring the home lock.
+      const configPath = this.configPath()
+      const seeded = existsSync(path.join(home, 'engine.lease')) && existsSync(configPath)
+        ? { ok: true as const, configPath } : await this.ensureBundleRuntimeConfig()
       if (!seeded.ok) throw new Error(seeded.message)
       const manifest = await readEngineManifest(executable)
       if (!manifest?.sha256 || !await isExecutable(executable)) throw new Error('Bundled engine or manifest missing. Check Windows protection history and reinstall the signed package.')
@@ -969,6 +977,8 @@ export class LocalEngineManager {
   }
 
   async upgrade(packageName?: unknown): Promise<EngineCommandResult> {
+    if (this.isUserBundle()) return { ok: false, code: 1, stdout: '',
+      stderr: 'Update the MIRA desktop bundle to upgrade its Engine.', command: ['upgrade'], executablePath: this.state.executablePath }
     const validated = validateUpgradePackageSpec(packageName)
     return this.runCommand(['upgrade', '--package', validated], { timeoutMs: 180_000 })
   }
