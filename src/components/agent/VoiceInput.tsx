@@ -8,6 +8,8 @@ import {
 } from '@/stores/privacyStore'
 import {
   SpeechCapture,
+  SpeechInputUnavailableError,
+  speechInputUnavailableReason,
   speechCapabilities,
   speechUrl,
   speechEndpoint,
@@ -44,6 +46,14 @@ export function voiceDisabledReason(
     : null
 }
 const hints: Record<string, [string, string]> = {
+  insecure_context: [
+    '当前页面使用 HTTP，浏览器不允许访问麦克风。请通过 HTTPS 或 localhost 打开 MIRA。',
+    'Your browser blocks microphone access on this HTTP page. Open MIRA over HTTPS or localhost.',
+  ],
+  microphone_unsupported: [
+    '当前浏览器不支持语音输入，请使用支持麦克风和 AudioWorklet 的浏览器。',
+    'This browser does not support voice input. Use a browser with microphone and AudioWorklet support.',
+  ],
   not_signed_in: [
     '请先登录 MIRA 账户以使用语音输入',
     'Sign in to MIRA to use voice input',
@@ -182,7 +192,7 @@ export function VoiceInput({
           account?.me?.balance.units,
           privateSession,
           cap,
-        )
+        ) ?? speechInputUnavailableReason()
   const hint = reason
     ? (hints[reason] || hints.unavailable)[zh ? 0 : 1]
     : say(
@@ -321,15 +331,17 @@ export function VoiceInput({
       busyRef.current = false
       callbacks.current.onBusy(false)
       setNotice(
-        err instanceof DOMException && err.name === 'NotAllowedError'
-          ? say(
-              '麦克风权限被拒绝，请在系统设置中允许 MIRA 使用麦克风。',
-              'Microphone permission denied. Allow MIRA in system settings.',
-            )
-          : say(
-              '无法启动语音输入，请检查麦克风和网络。',
-              'Unable to start voice input. Check your microphone and network.',
-            ),
+        err instanceof SpeechInputUnavailableError
+          ? hints[err.code][zh ? 0 : 1]
+          : err instanceof DOMException && err.name === 'NotAllowedError'
+            ? say(
+                '麦克风权限被拒绝，请在浏览器网站设置和系统设置中允许麦克风访问。',
+                'Microphone permission denied. Allow microphone access in your browser site settings and system settings.',
+              )
+            : say(
+                '无法启动语音输入，请检查麦克风和网络。',
+                'Unable to start voice input. Check your microphone and network.',
+              ),
       )
     }
   }

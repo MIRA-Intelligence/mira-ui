@@ -40,6 +40,24 @@ export async function speechCapabilities(
   if (!r.ok) throw new Error('unavailable')
   return r.json()
 }
+export function speechInputUnavailableReason():
+  | 'insecure_context'
+  | 'microphone_unsupported'
+  | null {
+  if (window.isSecureContext === false) return 'insecure_context'
+  if (
+    !navigator.mediaDevices?.getUserMedia ||
+    typeof AudioContext === 'undefined' ||
+    typeof AudioWorkletNode === 'undefined'
+  ) return 'microphone_unsupported'
+  return null
+}
+export class SpeechInputUnavailableError extends Error {
+  constructor(public readonly code: 'insecure_context' | 'microphone_unsupported') {
+    super(code)
+    this.name = 'SpeechInputUnavailableError'
+  }
+}
 export class SpeechCapture {
   private stream?: MediaStream
   private context?: AudioContext
@@ -55,6 +73,8 @@ export class SpeechCapture {
     private onLevel: (level: number) => void,
   ) {}
   async start() {
+    const unavailable = speechInputUnavailableReason()
+    if (unavailable) throw new SpeechInputUnavailableError(unavailable)
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,

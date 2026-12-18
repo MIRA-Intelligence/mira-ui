@@ -4,9 +4,11 @@ import { VoiceInput, voiceDisabledReason } from './VoiceInput'
 import { useAccountStore } from '@/stores/accountStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { usePrivacyStore } from '@/stores/privacyStore'
-import type { SpeechCapabilities } from '@/services/speech'
+import { speechInputUnavailableReason, type SpeechCapabilities } from '@/services/speech'
 const fake = vi.hoisted(() => ({ emit: null as null | ((e: any) => void), starts: 0, disposed: 0 }))
 vi.mock('@/services/speech', () => ({
+  SpeechInputUnavailableError: class extends Error {},
+  speechInputUnavailableReason: vi.fn(() => null),
   speechUrl: () => 'http://localhost/speech',
   speechCapabilities: vi.fn(() =>
     Promise.resolve({
@@ -29,6 +31,7 @@ const cap = {
   units_per_minute: 10000,
 } as SpeechCapabilities
 beforeEach(() => {
+  vi.mocked(speechInputUnavailableReason).mockReturnValue(null)
   fake.starts=0;fake.disposed=0;fake.emit=null;
   const storage = new Map<string,string>();
   vi.stubGlobal('localStorage',{getItem:(key:string)=>storage.get(key)??null,setItem:(key:string,value:string)=>storage.set(key,value),removeItem:(key:string)=>storage.delete(key),clear:()=>storage.clear()});
@@ -37,6 +40,20 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 describe('voice eligibility', () => {
+  it('explains insecure LAN HTTP without requesting microphone access', async () => {
+    vi.mocked(speechInputUnavailableReason).mockReturnValue('insecure_context')
+    useAccountStore.setState({ phase: 'signedIn', refreshedAt: 1,
+      account: { signed_in: true, stale: false, me: { balance: { units: 10000 } } } as never })
+    const onStart = vi.fn()
+    render(<VoiceInput sessionId="chat" scope="chat" onStart={onStart} onBusy={() => {}} onInsert={() => {}} />)
+    const button = screen.getByRole('button', { name: '语音输入' })
+    await waitFor(() => expect(button.parentElement).toHaveAttribute('title', expect.stringContaining('HTTPS 或 localhost')))
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    expect(onStart).not.toHaveBeenCalled()
+    expect(fake.starts).toBe(0)
+    expect(screen.queryByText('开始使用')).not.toBeInTheDocument()
+  })
   it('gates by account and minimum second, not model', () => {
     expect(voiceDisabledReason('signedOut', false, 10000, false, cap)).toBe(
       'not_signed_in',
