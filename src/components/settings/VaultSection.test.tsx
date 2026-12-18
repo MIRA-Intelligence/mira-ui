@@ -71,6 +71,7 @@ describe('VaultSection', () => {
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0]).toEqual({ paths: ['~/Documents/patients', '/data/notes'] })
 
+    await waitFor(() => expect(screen.getByText('Remove')).toBeEnabled())
     fireEvent.click(screen.getByText('Remove'))
     await waitFor(() => expect(puts).toHaveLength(2))
     expect(puts[1]).toEqual({ paths: ['/data/notes'] })

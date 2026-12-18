@@ -3,5 +3,5 @@
   "ui": "0.6.1",
   "agent": "0.6.1",
   "api_contract": "v1",
-  "min_agent_for_ui": "0.6.0"
+  "min_agent_for_ui": "0.6.1"
 }
