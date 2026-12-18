@@ -12,13 +12,13 @@ jobs:
     env:
       MIRA_UI_BUNDLE_VERSION: 0.7.0-rc.1
       MIRA_ENGINE_RELEASE_TAG: v0.7.0rc1
-      SETUPTOOLS_SCM_PRETEND_VERSION_FOR_MIRA_ENGINE: 0.7.0rc1
+      MIRA_EXPECT_ENGINE_VERSION: 0.7.0rc1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
           repository: MIRA-Intelligence/mira
-          ref: d57aaa6349c7c3998d444696e191c76fee343c82
+          ref: 910ea13ac21c6c66344857977ba5cafa9303af1e
           path: engine-src
           submodules: recursive
           fetch-depth: 0
@@ -33,6 +33,10 @@ jobs:
       - run: npm run build:desktop
       - working-directory: engine-src
         run: python -m pip install -e . pyinstaller
+        env:
+          SETUPTOOLS_SCM_PRETEND_VERSION: ${{ env.MIRA_EXPECT_ENGINE_VERSION }}
+      - working-directory: engine-src
+        run: python -c "import os, mira_engine; print(mira_engine.__version__); assert mira_engine.__version__ == os.environ['MIRA_EXPECT_ENGINE_VERSION']"
       - working-directory: engine-src
         run: python scripts/fetch_uv.py --target host
         env:
@@ -42,12 +46,6 @@ jobs:
       - run: node ./scripts/build-bundle.mjs --win
         env:
           MIRA_ENGINE_LOCAL_DIR: ${{ github.workspace }}/engine-src/dist/mira-engine
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MIRA-Windows-candidate
-          path: release-bundle/*-setup.exe
-          if-no-files-found: error
-          compression-level: 0
       - name: Verify per-user installation and frozen gateway
         run: |
           $setup = Get-Item release-bundle/*-setup.exe
@@ -61,3 +59,9 @@ jobs:
           if (Get-Service MiraEngine -ErrorAction SilentlyContinue) { throw 'Unexpected Windows service' }
           if (Test-Path "$root\bundled-engine\win32\mira-engine\MiraEngineService.exe") { throw 'Unexpected service wrapper' }
           python engine-src/scripts/smoke_desktop_session.py "$root\bundled-engine\win32\mira-engine\mira-engine.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MIRA-Windows-candidate
+          path: release-bundle/*-setup.exe
+          if-no-files-found: error
+          compression-level: 0
