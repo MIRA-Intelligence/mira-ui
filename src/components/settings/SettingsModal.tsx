@@ -1,3 +1,4 @@
+import { localApiUrl, localWsUrl } from '@/lib/localEndpoint'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { engineTokenOrigin, useSettingsStore, type DeploymentMode, type Theme, type Language, type SendShortcut } from '@/stores/settingsStore'
@@ -34,8 +35,7 @@ import { requestTeamServerLogin, useTeamServerStore } from '@/stores/teamServerS
 import { useAccountStore } from '@/stores/accountStore'
 import { AccountPanel } from '@/components/account/AccountPanel'
 
-const LOCAL_API_URL = 'http://127.0.0.1:18790/api'
-const LOCAL_WS_URL = 'ws://127.0.0.1:18790/ws'
+
 
 type SettingsDraft = {
   workspacePath: string
@@ -263,7 +263,7 @@ export function SettingsModal() {
     setFeedback(null)
     setFeedbackError(false)
     try {
-      const targetApiUrl = mode === 'localBundle' ? LOCAL_API_URL : (apiUrlOverride?.trim() || draft.apiUrl.trim())
+      const targetApiUrl = mode === 'localBundle' ? localApiUrl() : (apiUrlOverride?.trim() || draft.apiUrl.trim())
 
       // Opening Settings and refreshing config are read-only. In particular,
       // never restart an engine the user deliberately stopped in this dialog.
@@ -278,7 +278,7 @@ export function SettingsModal() {
       if (!preserveEdits) setWorkspaceEdited(false)
       const endpoints = {
         apiUrl: targetApiUrl,
-        wsUrl: mode === 'localBundle' ? LOCAL_WS_URL : (draft.wsUrl || seedRef.current.wsUrl),
+        wsUrl: mode === 'localBundle' ? localWsUrl() : (draft.wsUrl || seedRef.current.wsUrl),
       }
       setDraft((current) => {
         // Background "refresh on open" preserves edits the user may have already
@@ -373,11 +373,11 @@ export function SettingsModal() {
         ...base,
         deploymentMode: mode,
         apiUrl: mode === 'localBundle'
-          ? LOCAL_API_URL
-          : storedRemote?.apiUrl ?? (current.apiUrl === LOCAL_API_URL || current.deploymentMode === 'teamServer' ? remoteApiFallback() : current.apiUrl),
+          ? localApiUrl()
+          : storedRemote?.apiUrl ?? (current.apiUrl === localApiUrl() || current.deploymentMode === 'teamServer' ? remoteApiFallback() : current.apiUrl),
         wsUrl: mode === 'localBundle'
-          ? LOCAL_WS_URL
-          : storedRemote?.wsUrl ?? (current.wsUrl === LOCAL_WS_URL || current.deploymentMode === 'teamServer' ? remoteWsFallback() : current.wsUrl),
+          ? localWsUrl()
+          : storedRemote?.wsUrl ?? (current.wsUrl === localWsUrl() || current.deploymentMode === 'teamServer' ? remoteWsFallback() : current.wsUrl),
         workspacePath: storedRemote?.workspacePath ?? base.workspacePath,
         engineToken: mode === 'localBundle'
           ? current.engineToken
@@ -385,7 +385,7 @@ export function SettingsModal() {
       }
     })
     if (mode === 'localBundle') {
-      void loadRuntimeConfig(mode, LOCAL_API_URL, false)
+      void loadRuntimeConfig(mode, localApiUrl(), false)
     }
     setWorkspaceEdited(false)
   }
@@ -417,8 +417,8 @@ export function SettingsModal() {
       throw new Error(t('settingsRemoteRequiresUrls', curLang))
     }
 
-    const targetApiUrl = local ? LOCAL_API_URL : nextApiUrl
-    const targetWsUrl = local ? LOCAL_WS_URL : nextWsUrl
+    const targetApiUrl = local ? localApiUrl() : nextApiUrl
+    const targetWsUrl = local ? localWsUrl() : nextWsUrl
     // The token must be in place before the engine is contacted below.
     if (!local) store.setEngineToken(targetApiUrl, draft.engineToken)
 

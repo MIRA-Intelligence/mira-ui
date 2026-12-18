@@ -366,7 +366,10 @@ if (process.platform === 'darwin' && args.includes('--mac') && await localElectr
 await ensureBundledEngine()
 await writeBundledFeedbackConfig()
 await writeBundledEngineManifest()
-await ensureWindowsServiceWrapper()
+if (process.platform === 'win32') {
+  await rm(winswPath, { force: true })
+  await rm(path.join(enginePayloadDir, 'MiraEngineService.xml'), { force: true })
+}
 
 const child = spawn(process.execPath, builderArgs, {
   stdio: 'inherit',

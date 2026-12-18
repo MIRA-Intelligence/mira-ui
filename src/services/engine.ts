@@ -1,3 +1,4 @@
+import { localApiUrl } from '@/lib/localEndpoint'
 import compatibility from '../../compatibility.json'
 import type { RuntimeConfigPayload, RuntimeSetupCode } from './runtimeConfig'
 import { t } from '@/i18n'
@@ -242,7 +243,7 @@ export async function probeEngineCompatibility(apiUrl: string): Promise<EnginePr
 // for setup becomes compatible and the WebSocket connects.
 export async function refreshEngineStatus(): Promise<EngineProbeResult> {
   const settings = useSettingsStore.getState()
-  const apiUrl = settings.deploymentMode === 'localBundle' ? 'http://127.0.0.1:18790/api' : settings.apiUrl
+  const apiUrl = settings.deploymentMode === 'localBundle' ? localApiUrl() : settings.apiUrl
   const probe = await probeEngineCompatibility(apiUrl)
   useSettingsStore.getState().setEngineBootstrap({
     status: probe.status,

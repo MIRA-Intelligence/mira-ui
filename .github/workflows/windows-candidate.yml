@@ -1,0 +1,59 @@
+name: Windows desktop candidate
+on:
+  push:
+    branches: [feat/windows-user-engine]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      MIRA_UI_BUNDLE_VERSION: 0.7.0-rc.1
+      MIRA_ENGINE_RELEASE_TAG: v0.7.0rc1
+      SETUPTOOLS_SCM_PRETEND_VERSION_FOR_MIRA_ENGINE: 0.7.0rc1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: MIRA-Intelligence/mira
+          ref: 79700c2cd05b3032ecab2a1e09820f608537c5b0
+          path: engine-src
+          submodules: recursive
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:desktop
+      - working-directory: engine-src
+        run: python -m pip install -e . pyinstaller
+      - working-directory: engine-src
+        run: python scripts/fetch_uv.py --target host
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - working-directory: engine-src
+        run: pyinstaller --clean mira-engine.spec
+      - run: node ./scripts/build-bundle.mjs --win
+        env:
+          MIRA_ENGINE_LOCAL_DIR: ${{ github.workspace }}/engine-src/dist/mira-engine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MIRA-Windows-candidate
+          path: release-bundle/*-setup.exe
+          if-no-files-found: error
+          compression-level: 0
+      - name: Verify per-user installation and frozen gateway
+        run: |
+          $setup = Get-Item release-bundle/*-setup.exe
+          Get-FileHash $setup.FullName
+          Get-AuthenticodeSignature $setup.FullName | Select-Object Status
+          if ((Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru).ExitCode) { throw 'Setup failed' }
+          $root = "$env:LOCALAPPDATA\Programs\MIRA\resources"
+          if (!(Test-Path "$root\user-engine.json") -or (Get-Service MiraEngine -ErrorAction SilentlyContinue)) { throw 'Unexpected install mode' }
+          python engine-src/scripts/smoke_desktop_session.py "$root\bundled-engine\win32\mira-engine\mira-engine.exe"
