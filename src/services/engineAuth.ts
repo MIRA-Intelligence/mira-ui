@@ -1,3 +1,4 @@
+import { localOrigin } from '@/lib/localEndpoint'
 import { engineTokenOrigin, useSettingsStore } from '@/stores/settingsStore'
 import {
   activeTeamServerOrigin,
@@ -12,7 +13,7 @@ import { useTeamServerStore } from '@/stores/teamServerStore'
 // MIRA-Intelligence/mira#149). Headers carry it on fetch; URLs that cannot set
 // headers (WebSocket, img/iframe src, downloads) carry it as access_token.
 export const ACCESS_TOKEN_PARAM = 'access_token'
-const LOCAL_ENGINE_ORIGIN = 'http://127.0.0.1:18790'
+
 const UNAUTHENTICATED_PATHS = new Set(['/health', '/version', '/api/health', '/api/version'])
 
 let desktopToken: string | null = null
@@ -34,17 +35,25 @@ function hasDesktopTokenBridge(): boolean {
   return typeof window !== 'undefined' && typeof window.electronAPI?.getEngineToken === 'function'
 }
 
+export function forgetDesktopEngineToken(): void {
+  desktopToken = null
+  desktopTokenRead = null
+}
+
 export async function refreshDesktopEngineToken(): Promise<string | null> {
   if (!hasDesktopTokenBridge()) return null
-  desktopTokenRead ??= window.electronAPI!.getEngineToken!()
+  if (desktopTokenRead) return desktopTokenRead
+  const pending: Promise<string | null> = window.electronAPI!.getEngineToken!()
     .then((token) => (typeof token === 'string' && token ? token : null))
     .catch(() => null)
     .then((token) => {
+      if (desktopTokenRead !== pending) return null
       desktopToken = token
       desktopTokenRead = null
       return token
     })
-  return desktopTokenRead
+  desktopTokenRead = pending
+  return pending
 }
 
 function usesRemoteSshToken(origin: string): boolean {
@@ -88,7 +97,7 @@ export function refreshManagedEngineTokens(): Promise<unknown> {
 }
 
 function usesDesktopToken(origin: string): boolean {
-  if (origin !== LOCAL_ENGINE_ORIGIN || !hasDesktopTokenBridge()) return false
+  if (origin !== localOrigin() || !hasDesktopTokenBridge()) return false
   if (usesRemoteSshToken(origin) || usesTeamServerToken(origin)) return false
   const settings = useSettingsStore.getState()
   // A remote profile pointing at the local engine may carry its own token;
@@ -128,7 +137,7 @@ async function resolveEngineToken(value: string): Promise<string | null> {
 function isKnownEngineOrigin(origin: string): boolean {
   const settings = useSettingsStore.getState()
   if (origin === engineOrigin(settings.apiUrl) || origin === engineOrigin(settings.wsUrl)) return true
-  if (origin === LOCAL_ENGINE_ORIGIN && hasDesktopTokenBridge()) return true
+  if (origin === localOrigin() && hasDesktopTokenBridge()) return true
   return Boolean(settings.engineTokens[origin])
 }
 

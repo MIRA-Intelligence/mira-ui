@@ -1,3 +1,4 @@
+import { localWsUrl } from '@/lib/localEndpoint'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { refreshManagedEngineTokens, withEngineAuth } from './engineAuth'
 import type { WorkflowSocketMessage } from '@/types'
@@ -8,7 +9,7 @@ type CursorProvider = () => number
 function workflowWsUrl(): string {
   const settings = useSettingsStore.getState()
   const configured = settings.deploymentMode === 'localBundle'
-    ? 'ws://127.0.0.1:18790/ws'
+    ? localWsUrl()
     : settings.wsUrl
   try {
     const url = new URL(configured)

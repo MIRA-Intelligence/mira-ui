@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, Tray, clipboard, crashReporter, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell } from 'electron'
 import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
 import { LocalEngineManager } from './engine/manager'
 import { getLastDeploymentMode, getSshMiraPath, isDeploymentModeHint, setLastDeploymentMode, setSshMiraPath } from './appState'
@@ -41,6 +41,61 @@ if (hasSingleInstanceLock) {
   app.on('will-quit', () => diagnostics?.markCleanShutdown())
 }
 const engineManager = hasSingleInstanceLock ? new LocalEngineManager() : null
+let tray: Tray | null = null
+let quitting = false
+
+function showDesktop() {
+  if (!mainWindow) createWindow()
+  mainWindow?.show()
+  mainWindow?.focus()
+}
+
+async function setupWindowsTray(manager: LocalEngineManager) {
+  manager.onDesktopState = (state) => {
+    if (mainWindow && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.send('engine:desktop-state', state)
+  }
+  app.on('before-quit', (event) => {
+    if (quitting) return
+    quitting = true
+    if (manager.desktop.running) {
+      event.preventDefault()
+      void manager.desktop.stop().then(() => app.quit()).catch(() => {
+        quitting = false
+        showDesktop()
+      })
+    }
+  })
+  const args = ['--mira-background']
+  const toggle = (openAtLogin: boolean) => app.setLoginItemSettings({ name: 'MIRA.UserDesktop', openAtLogin, args })
+  const { existsSync, writeFileSync } = await import('node:fs')
+  const flag = path.join(app.getPath('userData'), 'login-default-applied')
+  if (!existsSync(flag)) {
+    try {
+      toggle(true)
+      writeFileSync(flag, '1')
+    } catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
+  }
+  tray = new Tray(await app.getFileIcon(process.execPath))
+  tray.setToolTip('MIRA')
+  tray.on('click', showDesktop)
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '打开 MIRA / Open', click: showDesktop },
+    { label: '登录后启动 / Open at login', type: 'checkbox',
+      checked: app.getLoginItemSettings({ args }).openAtLogin,
+      click: (item) => { try { toggle(item.checked) } catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) } } },
+    { type: 'separator' },
+    { label: '任务完成后退出 / Quit when idle', click: () => {
+      void manager.desktop.stop(true).then(() => app.quit()).catch(() => showDesktop())
+    } },
+    { label: '退出 / Quit', click: () => {
+      if (manager.desktop.running && dialog.showMessageBoxSync({
+        type: 'warning', message: '退出会中断运行中的任务。Quit and interrupt running tasks?',
+        buttons: ['取消 / Cancel', '退出 / Quit'], defaultId: 0, cancelId: 0,
+      }) !== 1) return
+      app.quit()
+    } },
+  ]))
+}
 let mainWindow: BrowserWindow | null = null
 // Remote-SSH login prompts (password, passphrase, one-time code, unknown host
 // key) are shown by the renderer; answers go straight back to ssh.
@@ -86,6 +141,7 @@ export function isAllowedExternalUrl(raw: string): boolean {
 
 function createWindow() {
   const win = new BrowserWindow({
+    show: !(engineManager?.isUserBundle?.() && process.argv.includes('--mira-background')),
     width: 1440,
     height: 900,
     minWidth: 1024,
@@ -141,6 +197,12 @@ function createWindow() {
   void loading?.catch((error) => logDesktopEvent('renderer.load_rejected', { window_id: win.id }, error, 'ERROR'))
 
   mainWindow = win
+  if (engineManager?.isUserBundle?.()) win.on('close', (event) => {
+    if (tray && !quitting) {
+      event.preventDefault()
+      win.hide()
+    }
+  })
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
   })
@@ -254,7 +316,7 @@ function initializeApp() {
     return engineManager.bootstrapLocalEngine(options)
   })
   ipcMain.handle('engine:gateway-token', async (event) => (
-    isTrustedMainFrame(event) ? readGatewayToken(miraHome()) : null
+    isTrustedMainFrame(event) ? (engineManager.isUserBundle?.() ? engineManager.userToken() : readGatewayToken(miraHome())) : null
   ))
   const requireMainFrame = (event: IpcMainInvokeEvent) => {
     requireTrustedMainFrame(event, 'remote SSH')
@@ -361,6 +423,12 @@ function initializeApp() {
     if (result.canceled) return null
     return result.filePaths[0] ?? null
   })
+  if (engineManager.isUserBundle?.()) {
+    void setupWindowsTray(engineManager).catch((err) => {
+      logDesktopEvent('engine.tray_failed', {}, err)
+      mainWindow?.show()
+    })
+  }
   registerUpdateCheck(() => mainWindow)
   // Pre-warm the bundled local engine only when the user's last session used
   // local mode (or on first run, where the hint is absent and the bundle
