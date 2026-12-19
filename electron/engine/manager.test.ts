@@ -273,6 +273,91 @@ describe('LocalEngineManager', () => {
     expect(statusSpy).not.toHaveBeenCalled()
   })
 
+  describe('macOS bundle registration', () => {
+    const result = { ok: true, code: 0, stdout: '', stderr: '', command: [], executablePath: null }
+    beforeEach(async () => {
+      const restore = mockProcessPlatform('darwin')
+      vi.stubEnv('MIRA_HOME', path.join(tempDir, '.mira'))
+      vi.stubEnv('MIRA_CONFIG_PATH', '')
+      await mkdir(path.join(tempDir, '.mira/runtime'), { recursive: true })
+      await writeFile(path.join(tempDir, 'mira-engine.manifest.json'), JSON.stringify({ sha256: 'bundle' }))
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => String(url).endsWith('/version')
+        ? Response.json({ agent_version: '0.6.1', engine_executable: process.env.MIRA_ENGINE_PATH, engine_sha256_at_boot: 'bundle' })
+        : Response.json({ status: 'ok' }))
+      return () => {
+        restore()
+        vi.unstubAllEnvs()
+      }
+    })
+
+    async function register(overrides: Record<string, string>) {
+      const saved = {
+        installed: true, running: true, service_mode: 'launchd', engine_sha256: 'bundle',
+        engine_executable: process.env.MIRA_ENGINE_PATH, config_path: path.join(tempDir, '.mira/config.json'),
+        ...overrides,
+      }
+      await writeFile(path.join(tempDir, '.mira/runtime/agent-service-state.json'), JSON.stringify(saved))
+      return saved
+    }
+
+    it.each([
+      ['bootstrapLocalEngine', { config_path: '/tmp/mira-team-demo/config.json' }],
+      ['restart', { engine_executable: '/dev-build/mira-engine' }],
+      ['start', { engine_sha256: 'old' }],
+    ] as const)('updates stale launchd metadata on %s before trusting a healthy endpoint', async (action, overrides) => {
+      const manager = new LocalEngineManager()
+      const stale = await register(overrides)
+      vi.spyOn(manager, 'status').mockResolvedValue({ result, payload: stale })
+      const install = vi.spyOn(manager, 'installService').mockImplementation(async () => {
+        await register({})
+        return result
+      })
+      const raw = vi.spyOn(manager, 'runCommand')
+      const outcome = await manager[action]()
+      if ('phase' in outcome) expect(outcome.phase).toBe('ready')
+      else expect(outcome.ok).toBe(true)
+      expect(install).toHaveBeenCalledExactlyOnceWith(18790)
+      expect(raw).not.toHaveBeenCalled()
+    })
+
+    it('rejects a healthy response from an old executable after updating registration', async () => {
+      const manager = new LocalEngineManager()
+      const stale = await register({ engine_executable: '/dev-build/mira-engine' })
+      vi.spyOn(manager, 'status').mockResolvedValue({ result, payload: stale })
+      vi.spyOn(manager, 'installService').mockImplementation(async () => {
+        await register({})
+        return result
+      })
+      vi.mocked(globalThis.fetch).mockImplementation(async () => Response.json({
+        engine_executable: '/dev-build/mira-engine', engine_sha256_at_boot: 'bundle',
+      }))
+      expect(await manager.bootstrapLocalEngine()).toMatchObject({ phase: 'error', operation: 'update' })
+    })
+
+    it('honors a configured MIRA_CONFIG_PATH and avoids reinstall on a matching registration', async () => {
+      vi.stubEnv('MIRA_CONFIG_PATH', path.join(tempDir, 'custom.json'))
+      await register({ config_path: path.join(tempDir, 'custom.json') })
+      const manager = new LocalEngineManager()
+      const status = vi.spyOn(manager, 'status')
+      const install = vi.spyOn(manager, 'installService')
+      expect((await manager.bootstrapLocalEngine()).phase).toBe('ready')
+      expect(status).not.toHaveBeenCalled()
+      expect(install).not.toHaveBeenCalled()
+    })
+
+    it('does not overwrite an agent belonging to a different MIRA_HOME', async () => {
+      await register({ config_path: '/tmp/mira-team-demo/config.json' })
+      const manager = new LocalEngineManager()
+      vi.spyOn(manager, 'status').mockResolvedValue({
+        result: { ...result, ok: false, code: 1 },
+        payload: { state: 'conflict', last_launchctl_error: 'different MIRA_HOME' },
+      })
+      const install = vi.spyOn(manager, 'installService')
+      expect(await manager.restart()).toMatchObject({ ok: false, stderr: 'different MIRA_HOME' })
+      expect(install).not.toHaveBeenCalled()
+    })
+  })
+
   it('migrates a healthy legacy Windows background engine to a Windows service', async () => {
     const restorePlatform = mockProcessPlatform('win32')
     try {
