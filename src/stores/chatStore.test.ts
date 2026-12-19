@@ -40,7 +40,7 @@ describe('chatStore', () => {
     expect(useProjectStore.getState().appMode).toBe('normal')
     const stored = JSON.parse(localStorage.getItem('mira.chats:ws1') || '[]')
     expect(stored[0].id).toBe(id)
-    expect(stored[0].agentProfile).toBe('research')
+    expect(stored[0].agentProfile).toBe('auto')
   })
 
   it('loadForWorkspace reads persisted chats', () => {

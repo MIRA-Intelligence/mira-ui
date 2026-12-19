@@ -133,6 +133,7 @@ export interface RemoteProject {
   started_at?: string
   run_mode?: 'manual' | 'auto'
   agent_profile?: AgentProfile
+  manual_agent_profile?: AgentProfile
   contract_version?: ContractVersion
   has_plan: boolean
   has_meta?: boolean
@@ -366,12 +367,14 @@ export async function fetchSessionHistory(
   sessionId: string,
   workflowRunId?: string,
   onChatProfile?: (profile: AgentProfile) => void,
+  onAutoProfile?: (profile: AgentProfile) => void,
 ): Promise<LogEntry[]> {
   try {
     const query = workflowRunId ? `?workflow_run_id=${encodeURIComponent(workflowRunId)}` : ''
     const resp = await fetch(`${getApiUrl()}/sessions/${encodeURIComponent(sessionId)}/history${query}`)
     if (!resp.ok) return []
     const data = await resp.json()
+    if (!workflowRunId && isValidAgentProfile(data?.auto_profile)) onAutoProfile?.(data.auto_profile)
     if (!workflowRunId && isValidAgentProfile(data?.agent_profile)) onChatProfile?.(data.agent_profile)
     return Array.isArray(data?.entries) ? (data.entries as LogEntry[]) : []
   } catch {

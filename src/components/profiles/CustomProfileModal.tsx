@@ -21,6 +21,7 @@ export function CustomProfileModal({
   const customProfiles = useProfilesStore((s) => s.customProfiles)
   const templates = useProfilesStore((s) => s.templates)
   const supported = useProfilesStore((s) => s.supported)
+  const sessionAuto = useProfilesStore((s) => s.sessionAuto)
   const closeModal = useProfilesStore((s) => s.closeModal)
   const openCreateModal = useProfilesStore((s) => s.openCreateModal)
   const openEditModal = useProfilesStore((s) => s.openEditModal)
@@ -77,11 +78,11 @@ export function CustomProfileModal({
   const handleSave = async () => {
     const cleanName = name.trim()
     const cleanContent = content.trim()
-    if (!cleanName || !cleanContent) {
+    if (!cleanName || !description.trim() || !cleanContent) {
       setError(
         lang === 'zh'
-          ? '请填写 Profile 名称和 AGENTS.md 内容。'
-          : 'Please enter both a profile name and AGENTS.md content.',
+          ? '请填写名称、适用场景和 AGENTS.md 内容。'
+          : 'Enter a name, description and AGENTS.md content.',
       )
       return
     }
@@ -208,17 +209,25 @@ export function CustomProfileModal({
                 </label>
                 <label className="block space-y-1">
                   <span className="text-xs font-medium text-[var(--color-text-secondary)]">
-                    {t('customProfileDescription', lang)}
+                    {t('customProfileDescription', lang)} *
                   </span>
                   <input
+                    data-testid="custom-profile-description-input"
+                    required
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder={t('customProfileDescriptionPlaceholder', lang)}
+                    aria-describedby={sessionAuto ? "auto-description-hint" : undefined}
                     maxLength={240}
                     className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-3 py-1.5 text-xs text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]"
                   />
                 </label>
               </div>
+              {sessionAuto && (
+                <p id="auto-description-hint" className="text-xs text-[var(--color-text-secondary)]">
+                  {t('profileDescriptionNotice', lang)}
+                </p>
+              )}
 
               <div className="flex min-h-0 flex-1 flex-col space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -340,7 +349,7 @@ export function CustomProfileModal({
               <button
                 type="button"
                 data-testid="custom-profile-save-btn"
-                disabled={saving || !name.trim() || !content.trim()}
+                disabled={saving || !name.trim() || !description.trim() || !content.trim()}
                 onClick={() => void handleSave()}
                 className="cursor-pointer rounded-lg bg-[var(--color-accent)] px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-40"
               >

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { isValidAgentProfile } from '@/types'
+import { isValidAgentProfile, manualProfile, type ManualAgentProfile } from '@/types'
 import type {
   ProjectTask, Experiment, ExperimentStatus, PipelineStage,
   NewProjectInput, Stats, TaskPlan, TaskPlanContract, ResearchData, ResultData, AppMode, AgentProfile, ContractVersion,
@@ -48,6 +48,7 @@ interface ProjectState {
   selectedExpId: string | null
   activeStage: PipelineStage
   agentProfile: AgentProfile
+  draftManualProfile?: ManualAgentProfile
   contractVersion: ContractVersion
   mode: 'manual' | 'auto'
   stats: Stats
@@ -97,7 +98,7 @@ function normalizeRunMode(value: unknown, fallback: 'manual' | 'auto' = 'auto'):
     : fallback
 }
 
-function normalizeAgentProfile(value: unknown, fallback: AgentProfile = 'research'): AgentProfile {
+function normalizeAgentProfile(value: unknown, fallback: AgentProfile = 'auto'): AgentProfile {
   return isValidAgentProfile(value) ? value : fallback
 }
 
@@ -392,7 +393,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   selectedTaskId: null,
   selectedExpId: null,
   activeStage: 'modules',
-  agentProfile: 'research',
+  agentProfile: 'auto',
   contractVersion: 1,
   mode: 'auto',
   stats: { experiments: 0, completed: 0, failed: 0, running: 0 },
@@ -422,6 +423,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       activeStage: 'modules',
       mode: normalizeRunMode(task?.runMode, get().mode),
       agentProfile: normalizeAgentProfile(task?.agentProfile),
+      draftManualProfile: undefined,
       contractVersion: normalizeContractVersion(task?.contractVersion, get().contractVersion),
     })
   },
@@ -444,18 +446,20 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   setAgentProfile: (agentProfile) => {
     const selectedId = get().selectedTaskId
     const previous = get().agentProfile
-    const prevTaskProfile = selectedId
-      ? get().tasks.find((task) => task.id === selectedId)?.agentProfile
+    const previousTask = get().tasks.find((task) => task.id === selectedId)
+    const manualAgentProfile = agentProfile === 'auto'
+      ? manualProfile(previous) ?? previousTask?.manualAgentProfile ?? get().draftManualProfile
       : undefined
+    if (!selectedId) {
+      set({ agentProfile, draftManualProfile: manualAgentProfile })
+      return
+    }
     set((state) => ({
       agentProfile,
-      tasks: selectedId
-        ? state.tasks.map((task) => (
-            task.id === selectedId ? { ...task, agentProfile } : task
-          ))
-        : state.tasks,
+      tasks: state.tasks.map((task) => (
+        task.id === selectedId ? { ...task, agentProfile, manualAgentProfile } : task
+      )),
     }))
-    if (!selectedId) return
     const write = Symbol()
     pendingProfileWrites.set(selectedId, write)
     void updateProjectRuntimePreferences(selectedId, { agentProfile }).catch(() => {
@@ -466,7 +470,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
           : state.agentProfile,
         tasks: state.tasks.map((task) => (
           task.id === selectedId && task.agentProfile === agentProfile
-            ? { ...task, agentProfile: prevTaskProfile }
+            ? { ...task, agentProfile: previousTask?.agentProfile, manualAgentProfile: previousTask?.manualAgentProfile }
             : task
         )),
       }))
@@ -598,7 +602,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     useWorkflowStore.getState().clear()
     set({
       tasks: [],
-      agentProfile: 'research',
+      agentProfile: 'auto',
+      draftManualProfile: undefined,
       selectedTaskId: null,
       selectedExpId: null,
       activeStage: 'modules',
@@ -612,7 +617,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const current = get()
     const mode = normalizeRunMode(current.mode, 'auto')
     const agentProfile = normalizeAgentProfile(input.agentProfile ?? (
-      current.appMode === 'project' ? current.agentProfile : 'research'
+      current.appMode === 'project' && !current.selectedTaskId ? current.agentProfile : 'auto'
     ))
     const contractVersion = normalizeContractVersion(
       input.contractVersion ?? current.contractVersion,
@@ -715,7 +720,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         title: r.title || r.id,
         coreQuestion: r.core_question,
         runMode: normalizeRunMode(r.run_mode, 'auto'),
-        agentProfile: normalizeAgentProfile(r.agent_profile, 'research'),
+        agentProfile: normalizeAgentProfile(r.agent_profile),
+        manualAgentProfile: manualProfile(r.manual_agent_profile),
         contractVersion: normalizeContractVersion(r.contract_version, 1),
         experiments: [],
         knowledge: [],
@@ -734,6 +740,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       const profileChanged = !stableProfiles.has(task.id) || stableProfiles.get(task.id) !== task.agentProfile
         || pendingProfileWrites.has(task.id)
       const agentProfile = normalizeAgentProfile(profileChanged ? task.agentProfile : remote.agent_profile ?? task.agentProfile)
+      const manualAgentProfile = profileChanged
+        ? task.manualAgentProfile : manualProfile(remote.manual_agent_profile)
       const contractVersion = normalizeContractVersion(remote.contract_version, task.contractVersion ?? 1)
       const title = remote.title || task.title
       const coreQuestion = remote.core_question ?? task.coreQuestion
@@ -748,6 +756,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         && task.projectDir === projectDir
         && task.runMode === runMode
         && task.agentProfile === agentProfile
+        && task.manualAgentProfile === manualAgentProfile
         && task.contractVersion === contractVersion
       ) {
         return task
@@ -762,6 +771,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         startedAt,
         runMode,
         agentProfile,
+        manualAgentProfile,
         contractVersion,
       }
     })

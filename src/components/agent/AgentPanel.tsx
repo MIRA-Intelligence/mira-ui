@@ -1151,6 +1151,10 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         if (state.workspaceKey !== workspaceKey || state.activeChatId !== sessionId) return
         const chat = state.chats.find((item) => item.id === sessionId)
         if (chat && !chat.agentProfile) state.setChatProfile(sessionId, saved)
+      }, (choice) => {
+        if (cancelled || historyEngine.signal.aborted || useChatStore.getState().workspaceKey !== workspaceKey) return
+        const agent = useAgentStore.getState()
+        if (!agent.autoBySession[sessionId]) agent.rememberAuto(sessionId, choice)
       })
       if (cancelled || historyEngine.signal.aborted || useChatStore.getState().workspaceKey !== workspaceKey || history.length === 0) return
       hydrateLogs(conversationId ?? sessionId, history)
