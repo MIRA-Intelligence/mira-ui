@@ -5,6 +5,14 @@ const workflow = readFileSync('.github/workflows/desktop-release.yml', 'utf8')
 
 describe('desktop release workflow', () => {
   for (const kind of ['standalone', 'bundle']) {
+    it(`builds and verifies separate native macOS ${kind} installers`, () => {
+      const job = workflow.split(`\n  build-${kind}:`)[1].split(/\n  [\w-]+:/)[0]
+      expect(job).toContain('macos-latest')
+      expect(job).toContain('macos-15-intel')
+      expect(job).toContain(`bash scripts/verify-mac-build.sh ${kind}`)
+      expect(job).toContain(`miraui-release-${kind}-macos-` + '${{ runner.arch }}')
+    })
+
     it(`preserves dotted electron-builder arguments on Windows ${kind}`, () => {
       const step = workflow.split(`- name: Build Windows ${kind} artifacts`)[1]?.split('\n      - name:')[0]
       expect(step).toBeDefined()
