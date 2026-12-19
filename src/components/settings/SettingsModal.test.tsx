@@ -28,7 +28,7 @@ vi.mock('@/services/runtimeConfig', async (importOriginal) => {
 })
 
 import { SettingsModal } from './SettingsModal'
-import { bootstrapLocalEngine } from '@/services/desktop'
+import { bootstrapLocalEngine, hasDesktopEngineManager } from '@/services/desktop'
 import { probeEngineCompatibility } from '@/services/engine'
 import {
   fetchRuntimeConfig,
@@ -77,6 +77,7 @@ function openRemoteSettings(apiUrl: string, wsUrl: string, workspace: string) {
 describe('SettingsModal remote runtime config', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(hasDesktopEngineManager).mockReturnValue(false)
     localStorage.removeItem?.('mira-ui-settings')
     localStorage.removeItem?.('medpilot-ui-settings')
     useSettingsStore.setState(initialSettingsState, true)
@@ -243,6 +244,74 @@ describe('SettingsModal remote runtime config', () => {
       expect(state.wsUrl).toBe('wss://new.example/ws')
       expect(state.workspacePath).toBe('/new/workspace')
     })
+  })
+
+  it('shows only the local response while previewing Local from a saved Team connection', async () => {
+    const team = runtimePayload('/srv/team', '/var/lib/mira-server/team-config.json')
+    useSettingsStore.setState({
+      deploymentMode: 'teamServer', settingsOpen: true, runtimeConfig: team,
+      workspacePath: '/srv/team', engineVersion: 'remote-version', serverUrl: 'https://team.example',
+    })
+    let finish!: (value: RuntimeConfigPayload) => void
+    vi.mocked(fetchRuntimeConfig).mockImplementation(async (url) => {
+      if (url !== 'http://127.0.0.1:18790/api') return team
+      return new Promise((resolve) => { finish = resolve })
+    })
+    render(<SettingsModal />)
+    fireEvent.click(screen.getByRole('tab', { name: 'Local' }))
+    expect(screen.queryByText(/team-config.json|remote-version/)).toBeNull()
+    expect(screen.queryByDisplayValue('/srv/team')).toBeNull()
+    await act(async () => finish(runtimePayload('/local/workspace', '/local/config.json')))
+    expect(screen.getByText('Runtime config path: /local/config.json')).toBeVisible()
+    expect(useSettingsStore.getState().runtimeConfig).toEqual(team)
+    expect(bootstrapLocalEngine).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(useSettingsStore.getState().deploymentMode).toBe('teamServer')
+  })
+
+  it('ignores a late local response after returning to Team', async ({ onTestFinished }) => {
+    vi.stubGlobal('electronAPI', { teamServerSession: vi.fn() })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    useSettingsStore.setState({ deploymentMode: 'teamServer', settingsOpen: true, workspacePath: '/team' })
+    let finish!: (value: RuntimeConfigPayload) => void
+    vi.mocked(fetchRuntimeConfig).mockImplementation(async () => new Promise((resolve) => { finish = resolve }))
+    render(<SettingsModal />)
+    fireEvent.click(screen.getByRole('tab', { name: 'Local' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Team server' }))
+    await act(async () => finish(runtimePayload('/local')))
+    expect(screen.getByRole('tab', { name: 'Team server' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByDisplayValue('/local')).toBeNull()
+  })
+
+  it.each(['ready', 'error'] as const)('checks the bundle before saving a remote-to-local switch (%s)', async (phase) => {
+    const local = 'http://127.0.0.1:18790/api'
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old')
+    vi.mocked(hasDesktopEngineManager).mockReturnValue(true)
+    vi.mocked(bootstrapLocalEngine).mockResolvedValue({
+      phase, message: 'Bundle check failed', executablePath: null, healthUrl: '', version: null,
+      operation: null, serviceInstalled: true, serviceRunning: phase === 'ready', lastCommand: null, error: null,
+    })
+    vi.mocked(fetchRuntimeConfig).mockImplementation(async (url) => {
+      if (url !== local) return runtimePayload('/old')
+      if (!vi.mocked(bootstrapLocalEngine).mock.calls.length) throw new Error('Local engine offline')
+      return runtimePayload('/local')
+    })
+    render(<SettingsModal />)
+    fireEvent.click(screen.getByRole('tab', { name: 'Local' }))
+    await screen.findByText('Local engine offline')
+    expect(bootstrapLocalEngine).not.toHaveBeenCalled()
+    expect(screen.queryByText(/Runtime config path:/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    if (phase === 'ready') {
+      await waitFor(() => expect(useSettingsStore.getState().deploymentMode).toBe('localBundle'))
+      expect(useSettingsStore.getState().runtimeConfig?.config_path).toBe('/local/config.json')
+    } else {
+      await screen.findByText('Bundle check failed')
+      expect(useSettingsStore.getState().deploymentMode).toBe('remoteManual')
+      expect(useSettingsStore.getState().runtimeConfig?.config_path).toBe('/old/config.json')
+    }
+    expect(bootstrapLocalEngine).toHaveBeenCalledTimes(1)
+    expect(updateProjectsRoot).not.toHaveBeenCalled()
   })
 
   it('shows one tab per deployment mode and exposes a Manage providers entry', async () => {
