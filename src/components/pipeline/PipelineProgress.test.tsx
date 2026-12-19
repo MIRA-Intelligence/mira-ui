@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installLocalStorage } from '@/test/localStorage'
 
 import { PipelineProgress } from './PipelineProgress'
 import { useAgentStore } from '@/stores/agentStore'
@@ -10,6 +11,7 @@ import { useProjectStore } from '@/stores/projectStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUiStore } from '@/stores/uiStore'
 
+const initialChatState = useChatStore.getState()
 const initialAgentState = useAgentStore.getState()
 const initialProjectState = useProjectStore.getState()
 const initialSettingsState = useSettingsStore.getState()
@@ -43,9 +45,13 @@ function makeTask(running: boolean) {
 }
 
 describe('PipelineProgress agent profile switch', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
   beforeEach(() => {
     vi.restoreAllMocks()
+    installLocalStorage()
     useProfilesStore.getState().reset()
+    useChatStore.setState(initialChatState, true)
     useAgentStore.setState(initialAgentState, true)
     useProjectStore.setState(initialProjectState, true)
     useSettingsStore.setState(initialSettingsState, true)
@@ -193,22 +199,28 @@ describe('PipelineProgress agent profile switch', () => {
     expect(screen.getByRole('button', { name: 'Team' })).toBeInTheDocument()
     expect(screen.getByTestId('add-custom-profile-btn')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Normal' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Auto' })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Auto' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Auto' })).toBeNull()
   })
 
   it('keeps Auto selected when a streamed answer uses Research and allows a manual override', () => {
     useProjectStore.setState({ appMode: 'normal', mode: 'manual' })
     const id = useChatStore.getState().createChat()
     render(<PipelineProgress />)
-    expect(screen.getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('checkbox', { name: 'Auto' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Normal' })).toHaveAttribute('aria-pressed', 'true')
     act(() => useAgentStore.getState().handleWsMessage({
       session_id: id, type: 'stream_delta', content: 'Evidence', metadata: { effective_agent_profile: 'research' },
     }))
-    expect(screen.getByRole('button', { name: /Auto\s*· Research/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('checkbox', { name: 'Auto' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Research' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Normal' })).toHaveAttribute('aria-pressed', 'false')
     expect(useChatStore.getState().chats[0].agentProfile).toBe('auto')
+    expect(screen.getByRole('checkbox', { name: 'Auto' })).toBeDisabled()
     act(() => useAgentStore.getState().handleWsMessage({ session_id: id, type: 'stream_end', content: '' }))
     fireEvent.click(screen.getByRole('button', { name: 'Normal' }))
     expect(useChatStore.getState().chats[0].agentProfile).toBe('normal')
+    expect(screen.getByRole('checkbox', { name: 'Auto' })).not.toBeChecked()
     expect(useProjectStore.getState().mode).toBe('manual')
   })
 
@@ -218,9 +230,68 @@ describe('PipelineProgress agent profile switch', () => {
     })
     useWorkflowStore.setState({ selectedRunByProject: { 'PRJ-0001': 'module' } })
     render(<PipelineProgress />)
-    expect(screen.getByRole('button', { name: /Auto\s*· Research/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('checkbox', { name: 'Auto' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Research' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Normal' })).toHaveAttribute('aria-pressed', 'false')
     expect(useProjectStore.getState().agentProfile).toBe('auto')
     act(() => useWorkflowStore.setState({ selectedRunByProject: {} }))
+  })
+
+  it('keeps Engineer manual and restores it only in the same chat, including after reload', () => {
+    const store = useChatStore.getState()
+    store.loadForWorkspace('auto-toggle-test')
+    const id = store.createChat()
+    render(<PipelineProgress />)
+    const auto = screen.getByRole('checkbox', { name: 'Auto' })
+    const engineer = screen.getByRole('button', { name: 'Engineer' })
+    fireEvent.click(engineer)
+    expect(auto).not.toBeChecked()
+    expect(engineer).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(auto)
+    expect(auto).toBeChecked()
+    expect(engineer).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'Normal' })).toHaveAttribute('aria-pressed', 'true')
+    act(() => { store.createChat() })
+    fireEvent.click(auto)
+    expect(useChatStore.getState().chats[0].agentProfile).toBe('normal')
+    act(() => {
+      store.loadForWorkspace('other-workspace')
+      store.loadForWorkspace('auto-toggle-test')
+      store.replaceFromRemote([{ id, title: 'Chat', created_at: '', updated_at: '' }])
+      store.selectChat(id)
+    })
+    expect(auto).toBeChecked()
+    expect(useChatStore.getState().chats[0].manualAgentProfile).toBe('engineer')
+    fireEvent.click(auto)
+    expect(engineer).toHaveAttribute('aria-pressed', 'true')
+    expect(useChatStore.getState().chats[0].agentProfile).toBe('engineer')
+  })
+
+  it('persists changes to automatic profile selection independently of automatic execution', () => {
+    useProjectStore.setState({
+      appMode: 'project', tasks: [makeTask(false)], selectedTaskId: 'PRJ-0001',
+      agentProfile: 'engineer', mode: 'manual',
+    })
+    render(<PipelineProgress />)
+    const auto = screen.getByRole('checkbox', { name: 'Auto' })
+    expect(auto).not.toBeChecked()
+    fireEvent.click(auto)
+    expect(screen.getByRole('button', { name: 'Normal' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(auto)
+    expect(screen.getByRole('button', { name: 'Engineer' })).toHaveAttribute('aria-pressed', 'true')
+    expect(useProjectStore.getState().mode).toBe('manual')
+    const writes = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH')
+    expect(writes.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      { agent_profile: 'auto' }, { agent_profile: 'engineer' },
+    ])
+  })
+
+  it('honors the independent routing capability returned by the profiles API', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+      builtin: ['normal', 'engineer', 'research', 'team'], auto_profiles: ['normal', 'research'], custom: [],
+    }))
+    await useProfilesStore.getState().load()
+    expect(useProfilesStore.getState().supportsAutoProfiles).toBe(true)
   })
 
   it('shows the research fallback on older engines without replacing the saved selection', () => {
@@ -228,7 +299,7 @@ describe('PipelineProgress agent profile switch', () => {
     useProjectStore.setState({ appMode: 'normal' })
     const id = useChatStore.getState().createChat()
     render(<PipelineProgress />)
-    expect(screen.queryByRole('button', { name: 'Auto' })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: 'Auto' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Research' })).toHaveAttribute('aria-pressed', 'true')
     expect(useChatStore.getState().chats.find(c => c.id === id)?.agentProfile).toBe('auto')
   })

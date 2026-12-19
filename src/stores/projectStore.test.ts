@@ -74,6 +74,21 @@ describe('projectStore runtime preferences', () => {
     expect(useProjectStore.getState().agentProfile).toBe('auto')
   })
 
+  it('hydrates the manual selection behind Auto and keeps it on a failed project update', async () => {
+    const store = useProjectStore.getState()
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ projects: [{
+      id: 'PRJ-0001', agent_profile: 'auto', manual_agent_profile: 'engineer', run_mode: 'manual',
+    }] }))
+    await store.loadProjects()
+    expect(useProjectStore.getState().tasks[0]).toMatchObject({
+      agentProfile: 'auto', manualAgentProfile: 'engineer',
+    })
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('', { status: 500 }))
+    store.setAgentProfile('normal')
+    await vi.waitFor(() => expect(useProjectStore.getState().agentProfile).toBe('auto'))
+    expect(useProjectStore.getState().tasks[0].manualAgentProfile).toBe('engineer')
+  })
+
   it('copies the source profile when duplicating a project from a different Team session', () => {
     const createProjectShell = vi.fn().mockResolvedValue('copy')
     const task = useProjectStore.getState().tasks[0]

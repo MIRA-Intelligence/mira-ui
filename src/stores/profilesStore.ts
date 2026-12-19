@@ -87,8 +87,9 @@ export const useProfilesStore = create<ProfilesState>((set, get) => ({
         templates: payload.templates?.zh && payload.templates?.en ? payload.templates : FALLBACK_TEMPLATES,
         loaded: true,
         supported: true,
-        supportsAutoProfiles: Array.isArray(payload.builtin)
-          && payload.builtin.includes('auto') && payload.builtin.includes('normal'),
+        supportsAutoProfiles: Array.isArray(payload.builtin) && payload.builtin.includes('normal')
+          && (payload.builtin.includes('auto') || (Array.isArray(payload.auto_profiles)
+            && payload.auto_profiles.includes('normal') && payload.auto_profiles.includes('research'))),
       })
     } catch {
       // Keep existing profiles on transient network errors.

@@ -133,6 +133,7 @@ export interface RemoteProject {
   started_at?: string
   run_mode?: 'manual' | 'auto'
   agent_profile?: AgentProfile
+  manual_agent_profile?: AgentProfile
   contract_version?: ContractVersion
   has_plan: boolean
   has_meta?: boolean

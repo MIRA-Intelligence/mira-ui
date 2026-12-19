@@ -14,6 +14,7 @@ export interface CustomProfile {
 
 export interface ProfilesListPayload {
   builtin: string[]
+  auto_profiles?: string[]
   custom: CustomProfile[]
   templates: {
     zh: string

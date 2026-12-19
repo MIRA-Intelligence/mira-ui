@@ -2,9 +2,11 @@
 
 export type PipelineStage = 'modules' | 'research' | 'plan' | 'experiment' | 'result'
 export type AppMode = 'normal' | 'project'
-export type BuiltinAgentProfile = 'auto' | 'normal' | 'engineer' | 'research' | 'team'
+export type BuiltinAgentProfile = 'normal' | 'engineer' | 'research' | 'team'
 export type CustomAgentProfile = `custom:${string}`
-export type AgentProfile = BuiltinAgentProfile | CustomAgentProfile
+export type ManualAgentProfile = BuiltinAgentProfile | CustomAgentProfile
+// The Engine accepts 'auto' as a routing preference on the existing wire field.
+export type AgentProfile = ManualAgentProfile | 'auto'
 
 const CUSTOM_PROFILE_ID_RE = /^custom:[a-z0-9][a-z0-9_-]{0,47}$/
 
@@ -15,6 +17,10 @@ export function isCustomAgentProfile(value: unknown): value is CustomAgentProfil
 export function isValidAgentProfile(value: unknown): value is AgentProfile {
   return value === 'auto' || value === 'normal' || value === 'engineer' || value === 'research' || value === 'team' || isCustomAgentProfile(value)
 }
+export function manualProfile(value: unknown): ManualAgentProfile | undefined {
+  return isValidAgentProfile(value) && value !== 'auto' ? value : undefined
+}
+
 export type TeamSpeaker = 'user' | 'supervisor' | 'critic' | 'student'
 export type TeamMessageKind = 'chat' | 'critique' | 'delegation' | 'task_report' | 'question' | 'answer'
 export type ContractVersion = 1 | 2
@@ -199,6 +205,7 @@ export interface ProjectTask {
   coreQuestion?: string
   runMode?: 'manual' | 'auto'
   agentProfile?: AgentProfile
+  manualAgentProfile?: ManualAgentProfile
   contractVersion?: ContractVersion
   currentExperiment?: string
   experiments: Experiment[]

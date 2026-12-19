@@ -11,7 +11,7 @@ import { useUiStore } from '@/stores/uiStore'
 import { CustomProfileModal } from '@/components/profiles/CustomProfileModal'
 import { useConnectedEngine } from '@/hooks/useConnectedEngine'
 import { cn } from '@/lib/utils'
-import { isCustomAgentProfile, type AgentProfile, type BuiltinAgentProfile, type PipelineStage } from '@/types'
+import { isCustomAgentProfile, manualProfile, type AgentProfile, type BuiltinAgentProfile, type PipelineStage } from '@/types'
 import { t } from '@/i18n'
 import type { I18nKey } from '@/i18n'
 
@@ -32,8 +32,7 @@ const STAGES: { key: PipelineStage; icon: string; labelKey: I18nKey }[] = [
   { key: 'result', icon: '📝', labelKey: 'result' },
 ]
 
-const BUILTIN_PROFILE_OPTIONS: Array<{ key: BuiltinAgentProfile; labelKey: 'autoProfile' | 'normalMode' | 'engineerMode' | 'researchMode' | 'teamMode' }> = [
-  { key: 'auto', labelKey: 'autoProfile' },
+const BUILTIN_PROFILE_OPTIONS: Array<{ key: BuiltinAgentProfile; labelKey: 'normalMode' | 'engineerMode' | 'researchMode' | 'teamMode' }> = [
   { key: 'normal', labelKey: 'normalMode' },
   { key: 'engineer', labelKey: 'engineerMode' },
   { key: 'research', labelKey: 'researchMode' },
@@ -109,7 +108,8 @@ export function PipelineProgress() {
   const workspaceKey = useChatStore((s) => s.workspaceKey)
   const activeChatId = useChatStore((s) => s.activeChatId)
   const chats = useChatStore((s) => s.chats)
-  const activeChatProfile = chats.find((chat) => chat.id === activeChatId)?.agentProfile
+  const activeChat = chats.find((chat) => chat.id === activeChatId)
+  const draftManualProfile = useProjectStore((s) => s.draftManualProfile)
   const setChatProfile = useChatStore((s) => s.setChatProfile)
   const isChatStreaming = useAgentStore((s) => (activeChatId ? (s.streamingBySession[activeChatId] ?? false) : false))
   const customProfiles = useProfilesStore((s) => s.customProfiles)
@@ -148,21 +148,28 @@ export function PipelineProgress() {
   const hasRunningExperiment = !!task?.experiments.some((e) => e.status === 'running')
 
   const isChatMode = appMode === 'normal'
-  const selectedProfile: AgentProfile = isChatMode ? (activeChatProfile ?? 'auto') : agentProfile
-  // Older engines resolve unknown IDs to Research. Preserve the local preference on reconnect.
-  const currentProfile = !supportsAuto && (selectedProfile === 'auto' || selectedProfile === 'normal')
-    ? 'research' : selectedProfile
+  const selection = isChatMode ? (activeChat?.agentProfile ?? 'auto') : agentProfile
+  const automatic = supportsAuto && selection === 'auto'
+  const remembered = manualProfile(isChatMode
+    ? activeChat?.manualAgentProfile : selectedTaskId ? task?.manualAgentProfile : draftManualProfile)
   const threadId = isChatMode ? activeChatId : selectedTaskId
   const moduleSelected = useWorkflowStore((s) => (
     !isChatMode && !!selectedTaskId && !!s.selectedRunByProject[selectedTaskId]
   ))
   const effective = useAgentStore((s) => {
-    if (!threadId || currentProfile !== 'auto') return undefined
+    if (!threadId || !automatic) return undefined
     // Native modules resolve Auto to Research even when the project chat used Normal.
     if (moduleSelected) return 'research'
     const logs = s.logsByProject[threadId]
     return logs?.[logs.length - 1]?.metadata?.effective_agent_profile
   })
+  // Keep Auto checked when the engine changes the active prompt. Never infer a
+  // manual selection from prior messages or activate a deleted custom profile.
+  const activeAutoProfile = effective === 'research' ? 'research' : 'normal'
+  const currentProfile = !supportsAuto && (selection === 'auto' || selection === 'normal')
+    ? 'research' : automatic ? activeAutoProfile : selection
+  const restoreProfile = remembered && (!isCustomAgentProfile(remembered)
+    || customProfiles.some((p) => p.id === remembered)) ? remembered : activeAutoProfile
   const canSwitchProfile = isChatMode
     ? Boolean(activeChatId) && !isChatStreaming
     : !isStreaming && !hasRunningExperiment
@@ -195,7 +202,25 @@ export function PipelineProgress() {
   }
 
   const agentProfileBar = (
-    <div className="shrink-0 flex items-center gap-1" data-testid="agent-profile-switcher">
+    <div className="shrink-0 flex items-center gap-2" data-testid="agent-profile-switcher">
+      {supportsAuto && (
+        <label
+          className={cn(
+            'inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-medium text-[var(--color-text-secondary)]',
+            canSwitchProfile ? 'cursor-pointer' : 'cursor-not-allowed opacity-60',
+          )}
+          title={t('autoProfileHint', lang)}
+        >
+          <input
+            type="checkbox"
+            className="h-3.5 w-3.5 cursor-[inherit] accent-[var(--color-accent)]"
+            checked={automatic}
+            disabled={!canSwitchProfile}
+            onChange={(event) => selectProfile(event.target.checked ? 'auto' : restoreProfile)}
+          />
+          {t('autoProfile', lang)}
+        </label>
+      )}
       <div
         className={cn(
           'inline-flex items-center rounded-full border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] p-0.5 transition-opacity',
@@ -204,7 +229,7 @@ export function PipelineProgress() {
         title={!canSwitchProfile && !isChatMode ? t('profileSwitchManualOnly', lang) : undefined}
       >
         {BUILTIN_PROFILE_OPTIONS.map((profile) => {
-          if (!supportsAuto && (profile.key === 'auto' || profile.key === 'normal')) return null
+          if (!supportsAuto && profile.key === 'normal') return null
           const active = currentProfile === profile.key
           return (
             <button
@@ -214,8 +239,8 @@ export function PipelineProgress() {
               aria-pressed={active}
               onClick={() => selectProfile(profile.key)}
               disabled={!canSwitchProfile}
-              title={profile.key === 'auto' ? t('autoProfileHint', lang)
-                : profile.key === 'normal' ? t('normalProfileHint', lang)
+              title={profile.key === 'normal' ? t('normalProfileHint', lang)
+                : profile.key === 'engineer' ? t('engineerProfileHint', lang)
                 : profile.key === 'team' && isChatMode ? t('teamGroupChatHint', lang) : undefined}
               className={cn(
                 'relative z-10 px-2.5 py-1 text-xs font-medium rounded-full transition-colors whitespace-nowrap',
@@ -227,8 +252,6 @@ export function PipelineProgress() {
               )}
             >
               {t(profile.labelKey, lang)}
-              {active && profile.key === 'auto' && (effective === 'research' || effective === 'normal')
-                && <span className="opacity-75"> · {t(effective === 'research' ? 'researchMode' : 'normalMode', lang)}</span>}
             </button>
           )
         })}

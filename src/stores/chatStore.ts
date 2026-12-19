@@ -8,7 +8,7 @@ import {
   type RemoteChat,
 } from '@/services/api'
 import { useUiStore } from '@/stores/uiStore'
-import { isValidAgentProfile, type AgentProfile } from '@/types'
+import { isValidAgentProfile, manualProfile, type AgentProfile, type ManualAgentProfile } from '@/types'
 
 /**
  * A lightweight Quick Chat conversation (basic loop). Unlike a research
@@ -24,6 +24,7 @@ export interface ChatThread {
   updatedAt: number
   /** Optional profile for Quick Chat (e.g. `'team'` enables 3-role IM group chat). */
   agentProfile?: AgentProfile
+  manualAgentProfile?: ManualAgentProfile
 }
 
 const STORAGE_PREFIX = 'mira.chats:'
@@ -101,7 +102,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const existingProfiles = new Map(
         state.chats
           .filter((c) => c.agentProfile)
-          .map((c) => [c.id, c.agentProfile]),
+          .map((c) => [c.id, { agentProfile: c.agentProfile, manualAgentProfile: c.manualAgentProfile }]),
       )
       const chats = remoteChats
         .map((chat): ChatThread => ({
@@ -109,7 +110,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           title: chat.title,
           createdAt: Date.parse(chat.created_at) || Date.now(),
           updatedAt: Date.parse(chat.updated_at) || Date.now(),
-          ...(existingProfiles.get(chat.id) ? { agentProfile: existingProfiles.get(chat.id) } : {}),
+          ...existingProfiles.get(chat.id),
         }))
         .sort((a, b) => b.updatedAt - a.updatedAt)
       writeChats(state.workspaceKey, chats)
@@ -162,10 +163,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
         if (c.agentProfile === profile) return c
         changed = true
         if (!profile) {
-          const { agentProfile: _dropped, ...rest } = c
+          const { agentProfile: _dropped, manualAgentProfile: _saved, ...rest } = c
           return rest
         }
-        return { ...c, agentProfile: profile }
+        return {
+          ...c, agentProfile: profile,
+          manualAgentProfile: profile === 'auto' ? manualProfile(c.agentProfile) : undefined,
+        }
       })
       if (!changed) return s
       writeChats(s.workspaceKey, chats)
