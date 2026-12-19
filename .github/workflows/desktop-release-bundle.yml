@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, macos-15-intel, windows-latest]
 
     runs-on: ${{ matrix.os }}
     env:
@@ -82,7 +82,7 @@ jobs:
           fi
 
       - name: Build macOS bundle artifacts
-        if: matrix.os == 'macos-latest'
+        if: runner.os == 'macOS'
         env:
           GH_TOKEN: ${{ github.token }}
           MIRA_FEISHU_WEBHOOK_URL: ${{ secrets.MIRA_FEISHU_WEBHOOK_URL }}
@@ -115,11 +115,15 @@ jobs:
           $setupZip = [System.IO.Path]::ChangeExtension($setupExe.FullName, ".zip")
           Compress-Archive -Path $setupExe.FullName -DestinationPath $setupZip -Force
 
+      - name: Verify macOS bundle architecture
+        if: runner.os == 'macOS'
+        run: bash scripts/verify-mac-build.sh bundle
+
       - name: Upload macOS bundle release assets
-        if: matrix.os == 'macos-latest'
+        if: runner.os == 'macOS'
         uses: actions/upload-artifact@v4
         with:
-          name: miraui-release-bundle-macos
+          name: miraui-release-bundle-macos-${{ runner.arch }}
           path: release-bundle/MIRA-bundle-*-mac-*.dmg
           if-no-files-found: error
 
@@ -149,7 +153,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          # One installer per platform: macOS .dmg, Windows setup .zip.
+          # One DMG per Mac architecture and one Windows setup ZIP.
           files: |
             release-assets/MIRA-bundle-*.dmg
             release-assets/MIRA-bundle-*-setup.zip
