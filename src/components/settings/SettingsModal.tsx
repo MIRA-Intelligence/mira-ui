@@ -16,6 +16,7 @@ import { useAgentStore } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useUiStore } from '@/stores/uiStore'
 import { SettingsPanel, SettingsTabs, navigateTabs } from './SettingsTabs'
+import { LiteratureSources } from './LiteratureSources'
 import { EnginePrivacySettings } from './EnginePrivacySettings'
 import { EngineLifecycleControls } from './EngineLifecycleControls'
 import { LanMeshSection } from './LanMeshSection'
@@ -1003,6 +1004,10 @@ export function SettingsModal() {
             </div>
           </div>
         </SettingsPanel>
+        <SettingsPanel id="literature">
+          <LiteratureSources lang={curLang} />
+        </SettingsPanel>
+
         <SettingsPanel id="vault">
           <EnginePrivacySettings page="vault" lang={curLang} />
         </SettingsPanel>

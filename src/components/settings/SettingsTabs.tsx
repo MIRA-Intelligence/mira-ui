@@ -6,6 +6,7 @@ import { useSettingsStore, type Language, type SettingsTab } from '@/stores/sett
 const tabs = [
   ['connection', 'connection'],
   ['general', 'general'],
+  ['literature', 'literatureSources'],
   ['vault', 'vaultTitle'],
   ['privacy', 'settingsPrivacy'],
   ['mesh', 'settingsMesh'],

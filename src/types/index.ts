@@ -486,6 +486,7 @@ export type LiteratureSource =
   | 'semantic_scholar'
   | 'crossref'
   | 'europe_pmc'
+  | `custom_${string}`
 
 export interface LiteratureReviewOptions {
   enabled: boolean
