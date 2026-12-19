@@ -170,6 +170,31 @@ describe('ResearchView', () => {
     expect(screen.getByRole('heading', { name: 'Evidence synthesis' })).toBeInTheDocument()
     expect(screen.getByText(/Paper A supports/)).toBeInTheDocument()
   })
+  it('shows the saved source name and failed searches before a report is available', () => {
+    const snapshot = {
+      project_id: 'PRJ-1',
+      runs: [{
+        run_id: 'run-1', module_type: 'initiation', status: 'running',
+        module_data: {
+          literature_review: { enabled: true, sources: ['custom_1'], custom: { custom_1: { label: 'WoS Library' } } },
+          research_searches: [{
+            source: 'custom_1', status: 'failed', detail: 'HTTP 403', result_count: 0,
+            query: 'TS=(MRI)', evidence_urls: [], searched_at: '2026-07-23T00:30:00Z',
+          }],
+        },
+      }],
+    } as unknown as WorkflowSnapshot
+    useProjectStore.setState({ selectedTaskId: 'PRJ-1' })
+    useWorkflowStore.setState({
+      snapshots: { 'PRJ-1': snapshot }, selectedRunByProject: { 'PRJ-1': 'run-1' },
+    })
+    render(<ResearchView data={{ references: [], notes: [] }} />)
+    expect(screen.getAllByText(/WoS Library/)).toHaveLength(2)
+    expect(screen.getByText('TS=(MRI)')).toBeInTheDocument()
+    expect(screen.getByText('HTTP 403')).toBeInTheDocument()
+    expect(screen.queryByText(/custom_1/)).toBeNull()
+  })
+
   it('shows an imported legacy Run without inventing a literature configuration', () => {
     const run = {
       schema_version: 1, workflow_contract_version: 1, run_id: 'run-legacy', project_id: 'PRJ-1',

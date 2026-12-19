@@ -1,3 +1,5 @@
+import { BUILTIN_SOURCES, sourceName, useLiteratureCatalog } from '@/services/literature'
+import { SourceControls } from '@/components/settings/LiteratureSources'
 import { useEffect, useMemo, useState } from 'react'
 import { JournalTargetSelect } from './JournalTargetSelect'
 import { journalSelection, type JournalProfile } from '@/services/journals'
@@ -63,15 +65,7 @@ const MODULES: Array<{
 ]
 
 const GOAL_OPERATORS: AutomationGoalOperator[] = ['>', '>=', '<', '<=', '==']
-const LITERATURE_SOURCE_OPTIONS: Array<{ key: LiteratureSource; label: string }> = [
-  { key: 'pubmed', label: 'PubMed' },
-  { key: 'google_scholar', label: 'Google Scholar' },
-  { key: 'arxiv', label: 'arXiv' },
-  { key: 'semantic_scholar', label: 'Semantic Scholar' },
-  { key: 'crossref', label: 'Crossref' },
-  { key: 'europe_pmc', label: 'Europe PMC' },
-]
-const DEFAULT_LITERATURE_SOURCES = LITERATURE_SOURCE_OPTIONS.map((source) => source.key)
+const DEFAULT_LITERATURE_SOURCES = BUILTIN_SOURCES.map((source) => source.key)
 const DELIVERY_FORMAT_OPTIONS: Array<{
   format: ExportFormat
   icon: string
@@ -103,10 +97,11 @@ function buildModuleStartPrompt(
   const literature = moduleData.literature_review as {
     enabled?: boolean
     sources?: LiteratureSource[]
+    custom?: Record<string, { label: string }>
   } | undefined
   const enabled = literature?.enabled !== false
   const sources = (literature?.sources ?? []).map(
-    (key) => LITERATURE_SOURCE_OPTIONS.find((source) => source.key === key)?.label ?? key,
+    (key) => sourceName(key, literature?.custom),
   )
   const references = typeof moduleData.references === 'string' ? moduleData.references : ''
   if (lang === 'zh') {
@@ -313,6 +308,9 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
   } | null>(null)
   const [runIntent, setRunIntent] = useState('')
   const [literatureResearchEnabled, setLiteratureResearchEnabled] = useState(true)
+  const [editingSource, setEditingSource] = useState(false)
+  const literatureCatalog = useLiteratureCatalog(startingModule === 'initiation')
+  const sourceOptions = [...BUILTIN_SOURCES, ...literatureCatalog.sources]
   const [selectedLiteratureSources, setSelectedLiteratureSources] = useState<LiteratureSource[]>(
     DEFAULT_LITERATURE_SOURCES,
   )
@@ -454,7 +452,9 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
       }
     }
     if (startingModule === 'initiation') {
-      if (literatureResearchEnabled && selectedLiteratureSources.length === 0) {
+      const sources = selectedLiteratureSources.filter((key) => sourceOptions.some((s) => s.key === key))
+      const custom = literatureCatalog.sources.filter((s) => sources.includes(s.key))
+      if (literatureResearchEnabled && sources.length === 0) {
         setStartError(
           lang === 'zh'
             ? '启用外部文献调研时，请至少选择一个文献来源。'
@@ -464,7 +464,8 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
       }
       moduleData.literature_review = {
         enabled: literatureResearchEnabled,
-        sources: selectedLiteratureSources,
+        sources,
+        ...(custom.length ? { custom: Object.fromEntries(custom.map((s) => [s.key, { label: s.label }])) } : {}),
       }
       if (references.trim()) moduleData.references = references.trim()
     }
@@ -706,7 +707,7 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
                       'mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3',
                       !literatureResearchEnabled && 'opacity-50',
                     )}>
-                      {LITERATURE_SOURCE_OPTIONS.map((source) => (
+                      {sourceOptions.map((source) => (
                         <label
                           key={source.key}
                           className="flex items-center gap-2 rounded-lg border border-[var(--color-border)] px-2.5 py-2 text-xs text-[var(--color-text-secondary)]"
@@ -722,10 +723,15 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
                             ))}
                             className="accent-[var(--color-accent)]"
                           />
-                          {source.label}
+                          <span className="min-w-0 break-words">{source.label}</span>
                         </label>
                       ))}
                     </div>
+                    {literatureResearchEnabled && !creating && (
+                      <SourceControls key={literatureCatalog.base} catalog={literatureCatalog} lang={lang}
+                        onEditingChange={setEditingSource}
+                        added={(key) => setSelectedLiteratureSources((current) => [...new Set([...current, key])])} />
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-[var(--color-text-secondary)]" htmlFor="module-run-references">
@@ -929,6 +935,7 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
                   type="button"
                   disabled={
                     creating !== null
+                    || editingSource
                     || runIntent.trim().length === 0
                     || (startingModule === 'experiment' && !inputPathsValid)
                     || (startingModule === 'delivery' && !deliveryFormat)
