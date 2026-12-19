@@ -140,6 +140,7 @@ describe('PipelineProgress agent profile switch', () => {
     render(<PipelineProgress />)
     fireEvent.click(screen.getByTestId('add-custom-profile-btn'))
     fireEvent.change(screen.getByTestId('custom-profile-name-input'), { target: { value: profile.name } })
+    fireEvent.change(screen.getByTestId('custom-profile-description-input'), { target: { value: 'Review' } })
     fireEvent.click(screen.getByTestId('custom-profile-save-btn'))
     if (change === 'run') {
       act(() => useAgentStore.getState().markSessionPending('PRJ-0001:run:one', 'writer'))
@@ -201,6 +202,57 @@ describe('PipelineProgress agent profile switch', () => {
     expect(screen.getByRole('button', { name: 'Normal' })).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'Auto' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Auto' })).toBeNull()
+  })
+
+  it('shows a stable session decision through follow-ups, pins and workspace changes', () => {
+    useProjectStore.setState({ appMode: 'normal', mode: 'manual' })
+    useProfilesStore.setState({ sessionAuto: true, builtinDescriptions: { engineer: 'Build and test software' } })
+    const id = useChatStore.getState().createChat()
+    render(<PipelineProgress />)
+    const trigger = () => screen.getByTestId('profile-trigger')
+    expect(trigger()).toHaveTextContent('Pending')
+    act(() => useAgentStore.getState().handleWsMessage({
+      session_id: id, type: 'stream_delta', content: 'hello', metadata: { effective_agent_profile: 'engineer' },
+    }))
+    expect(trigger()).toHaveTextContent('Engineer')
+    expect(trigger()).toBeDisabled()
+    act(() => useAgentStore.getState().handleWsMessage({ session_id: id, type: 'stream_end', content: '' }))
+    act(() => useAgentStore.getState().handleWsMessage({ session_id: id, type: 'progress', content: 'next' }))
+    expect(trigger()).toHaveTextContent('Engineer')
+    act(() => useAgentStore.getState().handleWsMessage({ session_id: id, type: 'turn_finished', content: '' }))
+    expect(trigger()).toBeEnabled()
+    fireEvent.click(trigger())
+    expect(screen.getByTitle('Build and test software')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Normal' }))
+    expect(trigger()).toHaveTextContent('Pinned')
+    expect(trigger()).toHaveTextContent('Normal')
+    fireEvent.click(trigger())
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Auto' }))
+    expect(trigger()).toHaveTextContent('Engineer')
+    fireEvent.keyDown(trigger(), { key: 'ArrowDown' })
+    fireEvent.keyDown(screen.getByRole('checkbox'), { key: 'Escape' })
+    expect(trigger()).toHaveFocus()
+    expect(screen.queryByTestId('profile-menu')).toBeNull()
+    act(() => { useChatStore.getState().createChat() })
+    expect(trigger()).toHaveTextContent('Pending')
+    act(() => useAgentStore.getState().resetWorkspaceState())
+    expect(useAgentStore.getState().autoBySession).toEqual({})
+  })
+
+  it('restores only a valid custom Auto choice and keeps Team manual', () => {
+    useProjectStore.setState({ appMode: 'normal' })
+    useProfilesStore.setState({ sessionAuto: true, customProfiles: [{
+      id: 'custom:review', name: 'Reviewer', description: 'Review studies', slug: 'review',
+      path: '', content: 'instructions', created_at: '', updated_at: '',
+    }] })
+    const id = useChatStore.getState().createChat()
+    useAgentStore.getState().rememberAuto(id, 'custom:review')
+    render(<PipelineProgress />)
+    expect(screen.getByTestId('profile-trigger')).toHaveTextContent('Reviewer')
+    act(() => useAgentStore.getState().rememberAuto(id, 'team'))
+    expect(screen.getByTestId('profile-trigger')).toHaveTextContent('Reviewer')
+    act(() => useProfilesStore.setState({ customProfiles: [] }))
+    expect(screen.getByTestId('profile-trigger')).toHaveTextContent('Normal')
   })
 
   it('keeps Auto selected when a streamed answer uses Research and allows a manual override', () => {

@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { manualProfile, type ManualAgentProfile } from '@/types'
 import type { ActiveTurn, LogEntry, TeamSpeaker, TurnEnd, TurnStopReason, UserInteractionRequest, WsResponse } from '@/types'
 import { isChatSessionId, isProjectSessionId } from '@/lib/sessions'
 import { readDeliveries } from '@/services/deliveries'
@@ -32,6 +33,8 @@ export interface SubagentWait {
 }
 
 interface AgentState {
+  autoBySession: Record<string, ManualAgentProfile>
+  rememberAuto: (sessionId: string, profile: unknown) => void
   logsByProject: Record<string, LogEntry[]>
   // Per-session streaming flag. The engine multiplexes many sessions over one
   // socket, so a single global flag leaks one session's activity into every
@@ -368,6 +371,12 @@ function setSessionStreaming(
 }
 
 export const useAgentStore = create<AgentState>((set, get) => ({
+  autoBySession: {},
+  rememberAuto: (id, profile) => {
+    const choice = manualProfile(profile)
+    if (!choice || choice === 'team' || get().autoBySession[id] === choice) return
+    set(s => ({ autoBySession: { ...s.autoBySession, [id]: choice } }))
+  },
   logsByProject: {},
   streamingBySession: {},
   activeTurnIdBySession: {},
@@ -487,6 +496,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       return
     }
     const workflowRunId = readMetadataString(msg.metadata, 'workflow_run_id')
+    if (!workflowRunId && msg.session_id && msg.metadata?.effective_agent_profile && !msg.metadata._plan_event) {
+      get().rememberAuto(sessionId, msg.metadata.effective_agent_profile)
+    }
     let logSessionId = workflowRunId ? `${sessionId}:run:${workflowRunId}` : sessionId
     if (msg.type === 'stop_ack') {
       const turnId = readMetadataString(msg.metadata, 'turn_id')
@@ -1017,6 +1029,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         if (key.startsWith(prefix)) delete lastTurnEnd[key]
       }
       return {
+        autoBySession: withoutSession(state.autoBySession, projectId),
         logsByProject: updated,
         streamingBySession: streaming,
         activeTurnIdBySession: withoutSession(state.activeTurnIdBySession, projectId, true),
@@ -1041,6 +1054,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     }
     set({
       connectionEpoch: get().connectionEpoch + 1,
+      autoBySession: {},
       logsByProject: {},
       streamingBySession: {},
       activeTurnIdBySession: {},

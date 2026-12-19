@@ -8,6 +8,7 @@ import { useProfilesStore } from '@/stores/profilesStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useWorkflowStore } from '@/stores/workflowStore'
 import { useUiStore } from '@/stores/uiStore'
+import { SessionProfileMenu } from '@/components/profiles/SessionProfileMenu'
 import { CustomProfileModal } from '@/components/profiles/CustomProfileModal'
 import { useConnectedEngine } from '@/hooks/useConnectedEngine'
 import { cn } from '@/lib/utils'
@@ -113,6 +114,7 @@ export function PipelineProgress() {
   const setChatProfile = useChatStore((s) => s.setChatProfile)
   const isChatStreaming = useAgentStore((s) => (activeChatId ? (s.streamingBySession[activeChatId] ?? false) : false))
   const customProfiles = useProfilesStore((s) => s.customProfiles)
+  const sessionAuto = useProfilesStore(s => s.sessionAuto)
   const supportsAuto = useProfilesStore((s) => s.supportsAutoProfiles)
   const profilesLoaded = useProfilesStore((s) => s.loaded)
   const loadProfiles = useProfilesStore((s) => s.load)
@@ -160,12 +162,16 @@ export function PipelineProgress() {
     if (!threadId || !automatic) return undefined
     // Native modules resolve Auto to Research even when the project chat used Normal.
     if (moduleSelected) return 'research'
+    if (sessionAuto) return s.autoBySession[threadId]
     const logs = s.logsByProject[threadId]
     return logs?.[logs.length - 1]?.metadata?.effective_agent_profile
   })
   // Keep Auto checked when the engine changes the active prompt. Never infer a
   // manual selection from prior messages or activate a deleted custom profile.
-  const activeAutoProfile = effective === 'research' ? 'research' : 'normal'
+  const resolved = manualProfile(effective)
+  const activeAutoProfile = !resolved || resolved === 'team' ||
+    (isCustomAgentProfile(resolved) && !customProfiles.some(p => p.id === resolved && p.description))
+    ? 'normal' : resolved
   const currentProfile = !supportsAuto && (selection === 'auto' || selection === 'normal')
     ? 'research' : automatic ? activeAutoProfile : selection
   const restoreProfile = remembered && (!isCustomAgentProfile(remembered)
@@ -201,7 +207,17 @@ export function PipelineProgress() {
     }
   }
 
-  const agentProfileBar = (
+  const agentProfileBar = supportsAuto && sessionAuto ? (
+    <SessionProfileMenu
+      key={JSON.stringify([workspaceKey, appMode, threadId, moduleSelected])}
+      automatic={automatic}
+      active={automatic && !resolved ? undefined : manualProfile(currentProfile)}
+      restore={restoreProfile}
+      disabled={!canSwitchProfile}
+      moduleSelected={moduleSelected}
+      select={selectProfile}
+    />
+  ) : (
     <div className="shrink-0 flex items-center gap-2" data-testid="agent-profile-switcher">
       {supportsAuto && (
         <label

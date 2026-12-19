@@ -367,12 +367,14 @@ export async function fetchSessionHistory(
   sessionId: string,
   workflowRunId?: string,
   onChatProfile?: (profile: AgentProfile) => void,
+  onAutoProfile?: (profile: AgentProfile) => void,
 ): Promise<LogEntry[]> {
   try {
     const query = workflowRunId ? `?workflow_run_id=${encodeURIComponent(workflowRunId)}` : ''
     const resp = await fetch(`${getApiUrl()}/sessions/${encodeURIComponent(sessionId)}/history${query}`)
     if (!resp.ok) return []
     const data = await resp.json()
+    if (!workflowRunId && isValidAgentProfile(data?.auto_profile)) onAutoProfile?.(data.auto_profile)
     if (!workflowRunId && isValidAgentProfile(data?.agent_profile)) onChatProfile?.(data.agent_profile)
     return Array.isArray(data?.entries) ? (data.entries as LogEntry[]) : []
   } catch {
