@@ -441,6 +441,85 @@ describe('McpPage', () => {
       return screen.getByRole('dialog', { name: 'Install bundle' })
     }
 
+    async function submitBundle() {
+      vi.mocked(inspectMcpBundle).mockResolvedValue(plan())
+      const dialog = await openBundleDialog()
+      fireEvent.change(within(dialog).getByLabelText('Or a folder or .zip path on the engine machine'), { target: { value: 'paper.zip' } })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Read bundle' }))
+      fireEvent.click(await within(dialog).findByRole('button', { name: 'Install' }))
+      return dialog
+    }
+
+    it('guards pending and running installs, restores the log and completes in the background', async () => {
+      let accept!: (value: McpBundleJob) => void
+      vi.mocked(installMcpBundle).mockReturnValue(new Promise((resolve) => { accept = resolve }))
+      const installed = overview({ servers: [server({ name: 'paper', catalog_id: '', bundle: true })] })
+      vi.mocked(fetchMcpBundleJob).mockResolvedValue(job({ state: 'succeeded', overview: installed }))
+      const dialog = await submitBundle()
+      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+      fireEvent.click(dialog.firstElementChild!)
+      expect(dialog).toBeInTheDocument()
+      await act(async () => accept(job()))
+      fireEvent.click(dialog.firstElementChild!)
+      expect(dialog).toBeInTheDocument()
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Run in background' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      act(() => useUiStore.getState().closeMcp())
+      act(() => useUiStore.setState({ mcpOpen: true }))
+      fireEvent.click(screen.getByRole('button', { name: 'View installation' }))
+      expect(screen.getByText('$ uv venv .venv')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Run in background' }))
+      vi.mocked(fetchMcpOverview).mockResolvedValue(installed)
+      fireEvent.click(screen.getByRole('button', { name: 'arXiv' }))
+      await waitFor(() => expect(useUiStore.getState().systemMessages.at(-1)?.severity).toBe('success'), { timeout: 3000 })
+      expect(screen.getByRole('dialog', { name: 'arXiv' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'paper' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '+ Install bundle' })).toBeInTheDocument()
+      expect(fetchMcpBundleJob).toHaveBeenCalledWith('job1', expect.any(AbortSignal))
+      expect(installMcpBundle).toHaveBeenCalledOnce()
+    })
+
+    it('keeps a background failure and its log available after leaving the MCP page', async () => {
+      vi.mocked(installMcpBundle).mockResolvedValue(job())
+      vi.mocked(fetchMcpBundleJob).mockResolvedValue(job({ state: 'failed', error: 'bad wheel', log: ['install log'] }))
+      await submitBundle()
+      fireEvent.click(await screen.findByRole('button', { name: 'Run in background' }))
+      act(() => useUiStore.getState().closeMcp())
+      await waitFor(() => expect(useUiStore.getState().systemMessages.at(-1)?.severity).toBe('error'), { timeout: 3000 })
+      act(() => useUiStore.setState({ mcpOpen: true }))
+      fireEvent.click(screen.getByRole('button', { name: 'View installation' }))
+      expect(screen.getByText('bad wheel')).toBeInTheDocument()
+      expect(screen.getByText('install log')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+      expect(screen.getByRole('button', { name: 'Read bundle' })).toBeInTheDocument()
+      expect(installMcpBundle).toHaveBeenCalledOnce()
+    })
+
+    it('rechecks a lost background status without submitting the bundle again', async () => {
+      vi.mocked(installMcpBundle).mockResolvedValue(job())
+      vi.mocked(fetchMcpBundleJob).mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce(job({ state: 'failed', error: 'bad wheel' }))
+      await submitBundle()
+      fireEvent.click(await screen.findByRole('button', { name: 'Run in background' }))
+      await screen.findByText(/Could not check installation status/, {}, { timeout: 3000 })
+      fireEvent.click(screen.getByRole('button', { name: 'View installation' }))
+      expect(screen.getByText(/offline/)).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+      await screen.findByText('bad wheel', {}, { timeout: 3000 })
+      expect(fetchMcpBundleJob).toHaveBeenCalledTimes(2)
+      expect(installMcpBundle).toHaveBeenCalledOnce()
+    })
+
+    it('drops the background job when switching engines', async () => {
+      vi.mocked(installMcpBundle).mockResolvedValue(job())
+      await submitBundle()
+      fireEvent.click(await screen.findByRole('button', { name: 'Run in background' }))
+      act(() => useSettingsStore.setState({ apiUrl: 'http://127.0.0.1:5059/api' }))
+      expect(screen.queryByRole('button', { name: 'View installation' })).toBeNull()
+      expect(screen.getByRole('button', { name: '+ Install bundle' })).toBeInTheDocument()
+      expect(vi.mocked(installMcpBundle).mock.calls[0][2]?.aborted).toBe(true)
+    })
+
     it('uploads a ZIP, lets the user pick the entry, installs and opens the new server', async () => {
       vi.mocked(inspectMcpBundle).mockResolvedValue(plan())
       vi.mocked(installMcpBundle).mockResolvedValue(job())

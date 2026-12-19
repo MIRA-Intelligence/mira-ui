@@ -3,18 +3,18 @@ import type { ConnectedEngine } from '@/hooks/useConnectedEngine'
 import { t } from '@/i18n'
 import {
   discardMcpBundle,
-  fetchMcpBundleJob,
   inspectMcpBundle,
   installMcpBundle,
   type McpBundleAttachment,
-  type McpBundleJob,
   type McpBundlePlan,
 } from '@/services/mcp'
 import { useMcpStore } from '@/stores/mcpStore'
 import type { Language } from '@/stores/settingsStore'
 import { Field, inputClass, parsePairs, primaryButton, secondaryButton, textareaClass } from './McpFormFields'
+import { useBundleJob, type BundleJobTracker } from './useBundleJob'
 
 interface Props {
+  tracker?: BundleJobTracker
   lang: Language
   engine: ConnectedEngine
   attachment?: McpBundleAttachment
@@ -25,7 +25,7 @@ interface Props {
 
 /** The source picker differs, but inspection, consent and the install job are shared. */
 export function BundleInstallForm({
-  lang, engine: { signal }, attachment, resumeJobId, onInstalled, onInstallError,
+  lang, engine: { signal }, tracker, attachment, resumeJobId, onInstalled, onInstallError,
 }: Props) {
   const locked = useMcpStore((s) => s.locked)
   const adoptInstalled = useMcpStore((s) => s.adoptInstalled)
@@ -38,8 +38,9 @@ export function BundleInstallForm({
   const [entry, setEntry] = useState('')
   const [env, setEnv] = useState('')
   const [inputs, setInputs] = useState<Record<string, string>>({})
-  const [job, setJob] = useState<McpBundleJob | null>(null)
-  const [resume, setResume] = useState(resumeJobId)
+  const local = useBundleJob(tracker ? undefined : signal, resumeJobId)
+  const managedByPage = !!tracker
+  const { job, setJob, resume, setResume, pollError, setPollError, setSubmitting } = tracker ?? local
   const logRef = useRef<HTMLPreElement>(null)
   const stagedToken = useRef<string | null>(null)
   const mounted = useRef(false)
@@ -52,34 +53,14 @@ export function BundleInstallForm({
     }
   }, [signal])
 
-  // Only a confirmed install starts a job. Losing its status isn't an install failure.
-  useEffect(() => {
-    const id = job ? (job.state === 'running' ? job.id : undefined) : resume
-    if (!id || error) return
-    let cancelled = false
-    const timer = setTimeout(async () => {
-      if (signal.aborted) return
-      try {
-        const next = await fetchMcpBundleJob(id, signal)
-        if (!cancelled && !signal.aborted) setJob(next)
-      } catch (err) {
-        if (!cancelled && !signal.aborted) setError(err instanceof Error ? err.message : String(err))
-      }
-    }, job ? 1000 : 0)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-  }, [job, error, signal, resume])
-
   useEffect(() => {
     // Replayed job snapshots can predate unrelated MCP configuration changes.
-    if (job?.state === 'succeeded' && job.overview && !signal.aborted && !resume) {
+    if (!managedByPage && job?.state === 'succeeded' && job.overview && !signal.aborted && !resume) {
       adoptInstalled(job.overview, job.name, job.test)
       onInstalled?.(job.name)
     }
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
-  }, [job, adoptInstalled, onInstalled, signal, resume])
+  }, [job, adoptInstalled, onInstalled, signal, resume, managedByPage])
 
   const read = async () => {
     if (busy || locked || signal.aborted) return
@@ -111,6 +92,7 @@ export function BundleInstallForm({
     setPlan(null)
     setJob(null)
     setResume(undefined)
+    setPollError(null)
     setError(null)
   }
 
@@ -118,6 +100,7 @@ export function BundleInstallForm({
     if (!plan || !stagedToken.current || busy || locked || signal.aborted) return
     // Once submitted, closing the form must not discard a token being consumed.
     stagedToken.current = null
+    setSubmitting(true)
     setBusy(true)
     setError(null)
     try {
@@ -130,6 +113,7 @@ export function BundleInstallForm({
         await onInstallError?.()
       }
     } finally {
+      if (!signal.aborted) setSubmitting(false)
       setBusy(false)
     }
   }
@@ -142,10 +126,10 @@ export function BundleInstallForm({
     ) : null
     return (
       <>
-        {(!job || job.state === 'running') && (error ? (
+        {(!job || job.state === 'running') && (pollError ? (
           <div role="alert" className="text-xs text-[var(--color-error-text)]">
-            {t('mcpBundleStatusUnknown', lang)} {error}
-            <button type="button" className={secondaryButton} onClick={() => setError(null)}>{t('deliveryRecheck', lang)}</button>
+            {t('mcpBundleStatusUnknown', lang)} {pollError}
+            <button type="button" className={secondaryButton} onClick={() => setPollError(null)}>{t('deliveryRecheck', lang)}</button>
           </div>
         ) : <p role="status" className="text-xs text-[var(--color-text-muted)]">{t('mcpBundleInstallingHint', lang)}</p>)}
         {job?.state === 'succeeded' && (
