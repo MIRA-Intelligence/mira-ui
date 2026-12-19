@@ -1,9 +1,10 @@
 import { ServerEditorDialog, draftFromEntry, draftPayload } from './ServerEditorDialog'
 import { McpTestLog } from './McpTestLog'
 import { McpToolRunner } from './McpToolRunner'
+import { useBundleJob, type BundleJobTracker } from './useBundleJob'
 import { BundleInstallForm } from './BundleInstallForm'
 import { Field, inputClass, parsePairs, primaryButton, secondaryButton, textareaClass } from './McpFormFields'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useConnectedEngine } from '@/hooks/useConnectedEngine'
 import { useUiStore } from '@/stores/uiStore'
@@ -134,6 +135,41 @@ export function McpPage() {
     setSelected(next)
   }
 
+  const tracker = useBundleJob(binding?.engine.signal)
+  const { job, setJob, pollError } = tracker
+  const foreground = open && selected?.kind === 'bundle'
+  const [notice, setNotice] = useState<{ signal: AbortSignal; text: string } | null>(null)
+  const notified = useRef<typeof job>(null)
+
+  useEffect(() => {
+    if (!job || !binding || binding.engine.signal.aborted) return
+    const { signal } = binding.engine
+    if (job.state === 'running' && !pollError) return
+    if (job.state === 'succeeded') {
+      if (job.overview) useMcpStore.getState().adoptInstalled(job.overview, job.name, job.test)
+      setJob(null)
+      if (foreground) {
+        setFilter('all')
+        setQuery('')
+        setSelected({ kind: 'server', name: job.name })
+        return
+      }
+      // Other servers may have changed since this snapshot was taken.
+      void load()
+    }
+    if (foreground || notified.current === job) return
+    notified.current = job.state === 'succeeded' ? null : job
+    const probeFailed = job.test && !job.test.ok
+    const text = job.state === 'succeeded'
+      ? t('mcpBundleInstalled', lang, { name: job.name }) + (probeFailed ? ' ' + t('mcpBundleProbeFailed', lang) : '')
+      : job.name + ' · ' + t(pollError ? 'mcpBundleStatusUnknown' : 'mcpBundleFailed', lang)
+    setNotice({ signal, text })
+    useUiStore.getState().pushSystemMessage(text, {
+      severity: job.state === 'failed' ? 'error' : probeFailed || pollError ? 'warning' : 'success',
+      ttlMs: 8000,
+    })
+  }, [binding, foreground, job, lang, load, pollError, setJob])
+
   if (!open) return null
 
   const needle = query.trim().toLowerCase()
@@ -167,6 +203,12 @@ export function McpPage() {
 
       {/* An open dialog shows the error itself; behind its overlay it would be unreadable. */}
       {error && !selected && <ErrorBanner error={error} lang={lang} onClose={clearError} className="mx-6 mt-3" />}
+      {notice && notice.signal === binding?.engine.signal && (
+        <div role="status" className="mx-6 mt-3 flex justify-between gap-3 text-sm text-[var(--color-text-primary)]">
+          <span>{notice.text}</span>
+          <button type="button" aria-label={t('cancel', lang)} onClick={() => setNotice(null)}>✕</button>
+        </div>
+      )}
       {locked && (
         <div className="mx-6 mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-4 py-2 text-sm text-[var(--color-text-secondary)]">
           {t('mcpLocked', lang)}
@@ -202,8 +244,11 @@ export function McpPage() {
           className={cn(inputClass, 'max-w-xs')}
         />
         <div className="flex-1" />
-        <button type="button" onClick={() => openDialog({ kind: 'bundle' })} disabled={locked} className={secondaryButton}>
-          + {t('mcpAddBundle', lang)}
+        <button type="button" onClick={() => {
+          setNotice(null)
+          openDialog({ kind: 'bundle' })
+        }} disabled={locked && !job} className={secondaryButton}>
+          {job ? t('mcpBundleProgress', lang) : '+ ' + t('mcpAddBundle', lang)}
         </button>
         <button type="button" onClick={() => openDialog({ kind: 'custom' })} disabled={locked} className={secondaryButton}>
           + {t('mcpAddCustom', lang)}
@@ -232,7 +277,22 @@ export function McpPage() {
       </div>
 
       {selected && (
-        <McpDialog binding={binding} selection={selected} cards={cards} lang={lang} locked={locked} onClose={() => openDialog(null)} onSelect={setSelected} />
+        <McpDialog
+          binding={binding}
+          selection={selected}
+          tracker={tracker}
+          cards={cards}
+          lang={lang}
+          locked={locked}
+          onClose={() => {
+            if (selected.kind === 'bundle' && (job?.state === 'failed' || pollError)) {
+              setJob(null)
+              tracker.setPollError(null)
+            }
+            openDialog(null)
+          }}
+          onSelect={setSelected}
+        />
       )}
     </FullScreenPage>
   )
@@ -339,6 +399,7 @@ function McpCard({ card, lang, onOpen }: { card: Card; lang: Lang; onOpen: () =>
 
 function McpDialog({
   binding,
+  tracker,
   selection,
   cards,
   lang,
@@ -347,6 +408,7 @@ function McpDialog({
   onSelect,
 }: {
   binding: ReturnType<typeof useConnectedEngine>
+  tracker: BundleJobTracker
   selection: Selection
   cards: Card[]
   lang: Lang
@@ -366,7 +428,13 @@ function McpDialog({
   } else if (selection.kind === 'bundle') {
     title = t('mcpAddBundle', lang)
     body = binding
-      ? <BundleInstallForm key={binding.generation} engine={binding.engine} lang={lang} onInstalled={(name) => onSelect({ kind: 'server', name })} />
+      ? <BundleInstallForm
+          key={binding.generation}
+          engine={binding.engine}
+          tracker={tracker}
+          lang={lang}
+          onInstalled={(name) => onSelect({ kind: 'server', name })}
+        />
       : <p role="status">{t('settingsConnectEngine', lang)}</p>
   } else if (card?.server) {
     title = card.name
@@ -387,7 +455,7 @@ function McpDialog({
 
   return (
     <div className="fixed inset-0 z-[110] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="absolute inset-0 bg-[var(--color-overlay)]" onClick={onClose} />
+      <div className="absolute inset-0 bg-[var(--color-overlay)]" onClick={selection.kind === 'bundle' ? undefined : onClose} />
       <div className="relative w-full max-w-[560px] max-h-[86vh] rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-secondary)] shadow-2xl flex flex-col overflow-hidden">
         <div className="flex items-center gap-3 px-5 py-4 border-b border-[var(--color-border)]">
           {card && <McpIcon icon={card.icon} name={card.name} size="lg" />}
@@ -407,7 +475,11 @@ function McpDialog({
               </div>
             )}
           </div>
-          <button onClick={onClose} aria-label={t('cancel', lang)} className="self-start text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] text-lg leading-none">✕</button>
+          {selection.kind === 'bundle' && tracker.job?.state === 'running' && !tracker.pollError ? (
+            <button type="button" className={secondaryButton} onClick={onClose}>{t('mcpBundleBackground', lang)}</button>
+          ) : (
+            <button disabled={selection.kind === 'bundle' && tracker.submitting} onClick={onClose} aria-label={t('cancel', lang)} className="self-start text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] text-lg leading-none disabled:opacity-50">✕</button>
+          )}
         </div>
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
           {error && <ErrorBanner error={error} lang={lang} onClose={clearError} />}
