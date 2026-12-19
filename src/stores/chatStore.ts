@@ -130,7 +130,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       updatedAt: now,
       // Newly created chats start with the switcher's visible default. Only
       // restored legacy threads need to infer a missing profile from history.
-      agentProfile: options?.agentProfile ?? 'research',
+      agentProfile: options?.agentProfile ?? 'auto',
     }
     set((s) => {
       const chats = [chat, ...s.chats]

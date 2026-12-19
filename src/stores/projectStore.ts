@@ -97,7 +97,7 @@ function normalizeRunMode(value: unknown, fallback: 'manual' | 'auto' = 'auto'):
     : fallback
 }
 
-function normalizeAgentProfile(value: unknown, fallback: AgentProfile = 'research'): AgentProfile {
+function normalizeAgentProfile(value: unknown, fallback: AgentProfile = 'auto'): AgentProfile {
   return isValidAgentProfile(value) ? value : fallback
 }
 
@@ -392,7 +392,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   selectedTaskId: null,
   selectedExpId: null,
   activeStage: 'modules',
-  agentProfile: 'research',
+  agentProfile: 'auto',
   contractVersion: 1,
   mode: 'auto',
   stats: { experiments: 0, completed: 0, failed: 0, running: 0 },
@@ -598,7 +598,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     useWorkflowStore.getState().clear()
     set({
       tasks: [],
-      agentProfile: 'research',
+      agentProfile: 'auto',
       selectedTaskId: null,
       selectedExpId: null,
       activeStage: 'modules',
@@ -612,7 +612,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const current = get()
     const mode = normalizeRunMode(current.mode, 'auto')
     const agentProfile = normalizeAgentProfile(input.agentProfile ?? (
-      current.appMode === 'project' ? current.agentProfile : 'research'
+      current.appMode === 'project' && !current.selectedTaskId ? current.agentProfile : 'auto'
     ))
     const contractVersion = normalizeContractVersion(
       input.contractVersion ?? current.contractVersion,
@@ -715,7 +715,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         title: r.title || r.id,
         coreQuestion: r.core_question,
         runMode: normalizeRunMode(r.run_mode, 'auto'),
-        agentProfile: normalizeAgentProfile(r.agent_profile, 'research'),
+        agentProfile: normalizeAgentProfile(r.agent_profile),
         contractVersion: normalizeContractVersion(r.contract_version, 1),
         experiments: [],
         knowledge: [],

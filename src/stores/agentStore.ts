@@ -177,7 +177,7 @@ function readTeamSpeaker(meta: Record<string, unknown> | undefined): TeamSpeaker
 function extractStreamMeta(meta: Record<string, unknown> | undefined): Record<string, unknown> {
   if (!meta) return {}
   const picked: Record<string, unknown> = {}
-  for (const key of ['speaker', 'speaker_model', 'message_kind', 'stream_id', 'task_id', 'task_label', 'workflow_run_id', 'workflow_module_type'] as const) {
+  for (const key of ['effective_agent_profile', 'speaker', 'speaker_model', 'message_kind', 'stream_id', 'task_id', 'task_label', 'workflow_run_id', 'workflow_module_type'] as const) {
     if (meta[key] !== undefined && meta[key] !== null) picked[key] = meta[key]
   }
   return picked

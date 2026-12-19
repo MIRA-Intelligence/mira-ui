@@ -67,11 +67,11 @@ describe('projectStore runtime preferences', () => {
     selectTask('team')
     expect(useProjectStore.getState().agentProfile).toBe('team')
     selectTask('legacy')
-    expect(useProjectStore.getState().agentProfile).toBe('research')
+    expect(useProjectStore.getState().agentProfile).toBe('auto')
     selectTask('review')
     expect(useProjectStore.getState().agentProfile).toBe('custom:review_2')
     resetWorkspaceState()
-    expect(useProjectStore.getState().agentProfile).toBe('research')
+    expect(useProjectStore.getState().agentProfile).toBe('auto')
   })
 
   it('copies the source profile when duplicating a project from a different Team session', () => {
@@ -100,7 +100,7 @@ describe('projectStore runtime preferences', () => {
     store.resetWorkspaceState()
     await previousWorkspace
     expect(useProjectStore.getState().tasks).toEqual([])
-    expect(useProjectStore.getState().agentProfile).toBe('research')
+    expect(useProjectStore.getState().agentProfile).toBe('auto')
   })
 
   it('keeps one project entry when reusing an already registered directory', async () => {
@@ -155,6 +155,8 @@ describe('projectStore runtime preferences', () => {
     })
 
     expect(useProjectStore.getState().selectedTaskId).toBe('PRJ-0002')
+    expect(useProjectStore.getState().agentProfile).toBe('auto')
+    expect(useProjectStore.getState().tasks[0]?.agentProfile).toBe('auto')
     expect(useProjectStore.getState().tasks[0]?.projectDir).toBe('/tmp/projects/PRJ-0002')
     expect(useAgentStore.getState().logsByProject['PRJ-0002']).toBeUndefined()
   })

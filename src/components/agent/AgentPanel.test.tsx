@@ -698,7 +698,7 @@ describe('AgentPanel keyboard behavior', () => {
     expect(screen.queryByText('Mira is thinking...')).toBeNull()
   })
 
-  it('sends a fresh Quick Chat with the Research default and no previous Team run metadata', () => {
+  it('sends a fresh Quick Chat with the Auto default and no previous Team run metadata', () => {
     const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}))
     useProjectStore.setState({ agentProfile: 'team' })
@@ -711,7 +711,7 @@ describe('AgentPanel keyboard behavior', () => {
     fireEvent.change(screen.getByTestId('agent-composer-input'), { target: { value: 'New chat' } })
     fireEvent.click(screen.getByTestId('agent-send'))
     const message = send.mock.calls.at(-1)?.[0]
-    expect(message).toMatchObject({ session_id: id, loop_mode: 'normal', agent_profile: 'research' })
+    expect(message).toMatchObject({ session_id: id, loop_mode: 'normal', agent_profile: 'auto' })
     expect(message).not.toHaveProperty('workflow_run_id')
     expect(message).not.toHaveProperty('mode')
   })

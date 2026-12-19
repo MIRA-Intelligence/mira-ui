@@ -5,6 +5,7 @@ import { PipelineProgress } from './PipelineProgress'
 import { useAgentStore } from '@/stores/agentStore'
 import { useChatStore } from '@/stores/chatStore'
 import { useProfilesStore } from '@/stores/profilesStore'
+import { useWorkflowStore } from '@/stores/workflowStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUiStore } from '@/stores/uiStore'
@@ -191,6 +192,44 @@ describe('PipelineProgress agent profile switch', () => {
     expect(screen.getByRole('button', { name: 'Research' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Team' })).toBeInTheDocument()
     expect(screen.getByTestId('add-custom-profile-btn')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Normal' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Normal' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Auto' })).toBeInTheDocument()
+  })
+
+  it('keeps Auto selected when a streamed answer uses Research and allows a manual override', () => {
+    useProjectStore.setState({ appMode: 'normal', mode: 'manual' })
+    const id = useChatStore.getState().createChat()
+    render(<PipelineProgress />)
+    expect(screen.getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'true')
+    act(() => useAgentStore.getState().handleWsMessage({
+      session_id: id, type: 'stream_delta', content: 'Evidence', metadata: { effective_agent_profile: 'research' },
+    }))
+    expect(screen.getByRole('button', { name: /Auto\s*· Research/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(useChatStore.getState().chats[0].agentProfile).toBe('auto')
+    act(() => useAgentStore.getState().handleWsMessage({ session_id: id, type: 'stream_end', content: '' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Normal' }))
+    expect(useChatStore.getState().chats[0].agentProfile).toBe('normal')
+    expect(useProjectStore.getState().mode).toBe('manual')
+  })
+
+  it('displays the scientific profile inside a module without rewriting the project preference', () => {
+    useProjectStore.setState({
+      appMode: 'project', tasks: [makeTask(false)], selectedTaskId: 'PRJ-0001', agentProfile: 'auto',
+    })
+    useWorkflowStore.setState({ selectedRunByProject: { 'PRJ-0001': 'module' } })
+    render(<PipelineProgress />)
+    expect(screen.getByRole('button', { name: /Auto\s*· Research/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(useProjectStore.getState().agentProfile).toBe('auto')
+    act(() => useWorkflowStore.setState({ selectedRunByProject: {} }))
+  })
+
+  it('shows the research fallback on older engines without replacing the saved selection', () => {
+    useProfilesStore.setState({ supportsAutoProfiles: false })
+    useProjectStore.setState({ appMode: 'normal' })
+    const id = useChatStore.getState().createChat()
+    render(<PipelineProgress />)
+    expect(screen.queryByRole('button', { name: 'Auto' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Research' })).toHaveAttribute('aria-pressed', 'true')
+    expect(useChatStore.getState().chats.find(c => c.id === id)?.agentProfile).toBe('auto')
   })
 })

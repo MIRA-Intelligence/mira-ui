@@ -2,7 +2,7 @@
 
 export type PipelineStage = 'modules' | 'research' | 'plan' | 'experiment' | 'result'
 export type AppMode = 'normal' | 'project'
-export type BuiltinAgentProfile = 'engineer' | 'research' | 'team'
+export type BuiltinAgentProfile = 'auto' | 'normal' | 'engineer' | 'research' | 'team'
 export type CustomAgentProfile = `custom:${string}`
 export type AgentProfile = BuiltinAgentProfile | CustomAgentProfile
 
@@ -13,7 +13,7 @@ export function isCustomAgentProfile(value: unknown): value is CustomAgentProfil
 }
 
 export function isValidAgentProfile(value: unknown): value is AgentProfile {
-  return value === 'engineer' || value === 'research' || value === 'team' || isCustomAgentProfile(value)
+  return value === 'auto' || value === 'normal' || value === 'engineer' || value === 'research' || value === 'team' || isCustomAgentProfile(value)
 }
 export type TeamSpeaker = 'user' | 'supervisor' | 'critic' | 'student'
 export type TeamMessageKind = 'chat' | 'critique' | 'delegation' | 'task_report' | 'question' | 'answer'

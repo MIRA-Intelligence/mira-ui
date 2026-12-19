@@ -82,7 +82,7 @@ export function CreateProjectDialog({ onClose, promotion }: {
         projectId,
         projectParentDir: customDirAllowed ? parentDir.trim() : undefined,
         ...(promotion && {
-          agentProfile: useChatStore.getState().chats.find((chat) => chat.id === promotion.chatId)?.agentProfile ?? 'research',
+          agentProfile: useChatStore.getState().chats.find((chat) => chat.id === promotion.chatId)?.agentProfile ?? 'auto',
         }),
         ...(existingDir ? { allowExistingDir: true } : {}),
         ...(vaultFolder ? { vaultConsent: true } : {}),

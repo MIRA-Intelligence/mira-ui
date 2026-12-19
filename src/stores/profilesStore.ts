@@ -37,6 +37,7 @@ interface ProfilesState {
   templates: { zh: string; en: string }
   loaded: boolean
   supported: boolean
+  supportsAutoProfiles: boolean
   modalOpen: boolean
   editingSlug: string | null
 
@@ -57,6 +58,7 @@ const initialState = {
   templates: FALLBACK_TEMPLATES,
   loaded: false,
   supported: true,
+  supportsAutoProfiles: true,
   modalOpen: false,
   editingSlug: null,
 }
@@ -76,7 +78,7 @@ export const useProfilesStore = create<ProfilesState>((set, get) => ({
       // A reconnect, engine switch or completed edit supersedes an older list.
       if (signal?.aborted || revision !== listRevision) return
       if (payload === null) {
-        set({ customProfiles: [], templates: FALLBACK_TEMPLATES, loaded: true, supported: false })
+        set({ customProfiles: [], templates: FALLBACK_TEMPLATES, loaded: true, supported: false, supportsAutoProfiles: false })
         return
       }
       if (!Array.isArray(payload.custom)) return
@@ -85,6 +87,8 @@ export const useProfilesStore = create<ProfilesState>((set, get) => ({
         templates: payload.templates?.zh && payload.templates?.en ? payload.templates : FALLBACK_TEMPLATES,
         loaded: true,
         supported: true,
+        supportsAutoProfiles: Array.isArray(payload.builtin)
+          && payload.builtin.includes('auto') && payload.builtin.includes('normal'),
       })
     } catch {
       // Keep existing profiles on transient network errors.
