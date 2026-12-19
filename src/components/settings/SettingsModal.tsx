@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { engineTokenOrigin, useSettingsStore, type DeploymentMode, type Theme, type Language, type SendShortcut } from '@/stores/settingsStore'
+import { bootstrapLocalEngine, hasDesktopEngineManager } from '@/services/desktop'
+import { refreshDesktopEngineToken } from '@/services/engineAuth'
 import { probeEngineCompatibility } from '@/services/engine'
 import {
   fetchRuntimeConfig,
@@ -232,6 +234,8 @@ export function SettingsModal() {
 
   const [draft, setDraft] = useState<SettingsDraft>(() => createDraft(store))
   const [busy, setBusy] = useState(false)
+  // Previewing Local must not read or replace the active remote profile.
+  const [localPreview, setLocalPreview] = useState<RuntimeConfigPayload | null>(null)
   const [runtimeLoading, setRuntimeLoading] = useState(false)
   const [feedback, setFeedback] = useState<string | null>(null)
   const [feedbackError, setFeedbackError] = useState(false)
@@ -249,7 +253,8 @@ export function SettingsModal() {
   const loadTokenRef = useRef(0)
 
   const curLang = draft.language
-  const projectLocation = store.runtimeConfig?.project_location
+  const activeLocal = store.deploymentMode === 'localBundle'
+  const projectLocation = (draft.deploymentMode === 'localBundle' ? localPreview : store.runtimeConfig)?.project_location
   const customProjectDirsAllowed = projectLocation?.custom_dir_allowed ?? true
 
   const loadRuntimeConfig = async (
@@ -259,6 +264,7 @@ export function SettingsModal() {
     preserveEdits = false,
   ) => {
     const token = ++loadTokenRef.current
+    if (mode === 'localBundle') setLocalPreview(null)
     setRuntimeLoading(true)
     setFeedback(null)
     setFeedbackError(false)
@@ -270,6 +276,7 @@ export function SettingsModal() {
 
       const payload = await fetchRuntimeConfig(targetApiUrl)
       if (loadTokenRef.current !== token) return
+      if (mode === 'localBundle') setLocalPreview(payload)
       if (commitToStore) {
         store.setRuntimeConfig(payload)
         store.setRuntimeConfigLoaded(true)
@@ -307,6 +314,7 @@ export function SettingsModal() {
 
   useEffect(() => {
     if (!settingsOpen) return
+    setLocalPreview(null)
     const nextDraft = createDraft(store)
     seedRef.current = nextDraft
     setDraft(nextDraft)
@@ -336,6 +344,11 @@ export function SettingsModal() {
 
   const handleSwitchMode = (mode: DeploymentMode) => {
     if (busy) return
+    // SSH and Team previews don't fetch here. Invalidate earlier responses too.
+    ++loadTokenRef.current
+    setRuntimeLoading(false)
+    setLocalPreview(null)
+    setFeedback(null)
     if (mode === 'teamServer') {
       const storedServer = latestStoredProfile(store.engineProfiles, 'teamServer')
       setDraft((current) => ({
@@ -378,7 +391,9 @@ export function SettingsModal() {
         wsUrl: mode === 'localBundle'
           ? LOCAL_WS_URL
           : storedRemote?.wsUrl ?? (current.wsUrl === LOCAL_WS_URL || current.deploymentMode === 'teamServer' ? remoteWsFallback() : current.wsUrl),
-        workspacePath: storedRemote?.workspacePath ?? base.workspacePath,
+        workspacePath: mode === 'localBundle'
+          ? store.engineProfiles.localBundle?.workspacePath ?? ''
+          : storedRemote?.workspacePath ?? base.workspacePath,
         engineToken: mode === 'localBundle'
           ? current.engineToken
           : storedEngineToken(store, storedRemote?.apiUrl ?? current.apiUrl),
@@ -428,6 +443,17 @@ export function SettingsModal() {
     const switchedEngine = store.deploymentMode !== draft.deploymentMode
       || endpointChanged(previousApiUrl, previousWsUrl, targetApiUrl, targetWsUrl)
 
+    // An explicit switch to Local may need to install or update the bundle
+    // before /api/config is reachable. Never start on open, preview or a
+    // preferences-only save after the user stopped an active local engine.
+    if (local && !activeLocal && hasDesktopEngineManager()) {
+      const state = await bootstrapLocalEngine()
+      if (!state || state.phase !== 'ready') {
+        throw new Error(state?.message || t('localBundleDesktopBridgeUnavailable', curLang))
+      }
+      await refreshDesktopEngineToken()
+    }
+
     // Provider credentials, model lists, and runtime knobs all live on the
     // dedicated Providers page now and persist to whichever engine is active,
     // so local and remote behave identically. Settings only reads the config
@@ -447,6 +473,7 @@ export function SettingsModal() {
     if (workspaceChanged) {
       resetWorkspaceScopedState()
     }
+    if (local) setLocalPreview(payload)
     store.setDeploymentMode(draft.deploymentMode)
     store.setConnectionEndpoints(targetApiUrl, targetWsUrl)
     store.setRuntimeConfig(payload)
@@ -676,26 +703,32 @@ export function SettingsModal() {
                     <p className="text-sm text-[var(--color-text-primary)]">
                       Phase: <span className="font-medium">{store.localEnginePhase}</span>
                     </p>
-                    <p className="text-xs text-[var(--color-text-muted)]">
-                      {store.engineVersion ? `Version ${store.engineVersion}` : 'Version unknown'}
-                    </p>
-                    {store.localEngineExecutablePath && (
-                      <p className="text-[11px] text-[var(--color-text-muted)] break-all">
-                        Executable: {store.localEngineExecutablePath}
+                    {activeLocal && <>
+                      <p className="text-xs text-[var(--color-text-muted)]">
+                        {store.engineVersion ? `Version ${store.engineVersion}` : 'Version unknown'}
                       </p>
-                    )}
-                    {showEngineWarning && (
-                      <p className="text-[11px] text-[var(--color-notice-text)] leading-relaxed">
-                        {store.engineMessage || 'Local engine needs provider setup or an engine update.'}
-                      </p>
-                    )}
-                    {store.runtimeConfig?.config_path && (
+                      {store.localEngineExecutablePath && (
+                        <p className="text-[11px] text-[var(--color-text-muted)] break-all">
+                          Executable: {store.localEngineExecutablePath}
+                        </p>
+                      )}
+                      {showEngineWarning && (
+                        <p className="text-[11px] text-[var(--color-notice-text)] leading-relaxed">
+                          {store.engineMessage || 'Local engine needs provider setup or an engine update.'}
+                        </p>
+                      )}
+                    </>}
+                    {localPreview?.config_path && (
                       <p className="text-[11px] text-[var(--color-text-muted)] break-all">
-                        Runtime config path: {store.runtimeConfig.config_path}
+                        Runtime config path: {localPreview.config_path}
                       </p>
                     )}
                   </div>
-                  <EngineLifecycleControls busy={busy || runtimeLoading} onBusyChange={setBusy} />
+                  <EngineLifecycleControls busy={busy || runtimeLoading} onBusyChange={setBusy}
+                    onStatusChange={(running) => {
+                      if (!running) setLocalPreview(null)
+                      else void loadRuntimeConfig('localBundle', LOCAL_API_URL, activeLocal, workspaceEdited)
+                    }} />
                 </div>
               )}
 
