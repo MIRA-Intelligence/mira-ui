@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { DEFAULT_VOICE_SHORTCUT, normalizeVoiceShortcut, type VoiceMode, type VoiceShortcut } from '@/lib/voiceShortcut'
 import type { LocalEngineOperation, LocalEnginePhase } from '@/services/desktop'
 import type { RuntimeConfigPayload, RuntimeSetupCode } from '@/services/runtimeConfig'
 import { serverOrigin, teamServerEndpoints } from '@/lib/teamServerUrl'
@@ -109,6 +110,8 @@ interface SettingsState {
   // Stream assistant replies token-by-token. Default on for responsiveness.
   streamResponses: boolean
   sendShortcut: SendShortcut
+  voiceMode: VoiceMode
+  voiceShortcut: VoiceShortcut
   // Opt-in: when true, the auto-update check considers prereleases (rcN /
   // betaN) alongside stable releases. Defaults to false so casual users only
   // see ".0" upgrades.
@@ -152,6 +155,8 @@ interface SettingsState {
   setShowToolCallHistory: (v: boolean) => void
   setAutoProfileEnabled: (v: boolean) => void
   setStreamResponses: (v: boolean) => void
+  setVoiceMode: (v: VoiceMode) => void
+  setVoiceShortcut: (v: VoiceShortcut) => void
   setSendShortcut: (v: SendShortcut) => void
   setReceivePrereleases: (v: boolean) => void
   setEngineBootstrap: (payload: {
@@ -461,6 +466,8 @@ function loadPersisted(): Partial<SettingsState> {
     if (parsed.sendShortcut === 'enter' || parsed.sendShortcut === 'shift_enter') {
       sanitized.sendShortcut = parsed.sendShortcut
     }
+    if (parsed.voiceMode === 'hold' || parsed.voiceMode === 'toggle') sanitized.voiceMode = parsed.voiceMode
+    if (parsed.voiceShortcut) sanitized.voiceShortcut = normalizeVoiceShortcut(parsed.voiceShortcut)
     if (typeof parsed.receivePrereleases === 'boolean') {
       sanitized.receivePrereleases = parsed.receivePrereleases
     }
@@ -492,6 +499,8 @@ function persist(state: SettingsState) {
     autoProfileEnabled,
     streamResponses,
     sendShortcut,
+    voiceMode,
+    voiceShortcut,
     receivePrereleases,
   } = state
   const profiles = profilesWithCurrent(state)
@@ -515,6 +524,8 @@ function persist(state: SettingsState) {
       autoProfileEnabled,
       streamResponses,
       sendShortcut,
+      voiceMode,
+      voiceShortcut,
       receivePrereleases,
     }))
   } catch {
@@ -571,6 +582,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   autoProfileEnabled: saved.autoProfileEnabled ?? true,
   streamResponses: saved.streamResponses ?? true,
   sendShortcut: saved.sendShortcut ?? 'enter',
+  voiceMode: saved.voiceMode ?? 'toggle',
+  voiceShortcut: saved.voiceShortcut ?? DEFAULT_VOICE_SHORTCUT,
   receivePrereleases: saved.receivePrereleases ?? false,
   settingsOpen: false,
   settingsTab: 'connection',
@@ -835,6 +848,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setShowToolCallHistory: (v) => { set({ showToolCallHistory: v }); persist(get()) },
   setAutoProfileEnabled: (v) => { set({ autoProfileEnabled: v }); persist(get()) },
   setStreamResponses: (v) => { set({ streamResponses: v }); persist(get()) },
+  setVoiceMode: (v) => { set({ voiceMode: v }); persist(get()) },
+  setVoiceShortcut: (v) => { set({ voiceShortcut: normalizeVoiceShortcut(v) }); persist(get()) },
   setSendShortcut: (v) => { set({ sendShortcut: v }); persist(get()) },
   setReceivePrereleases: (v) => { set({ receivePrereleases: v }); persist(get()) },
   setEngineBootstrap: ({ status, message, version, uptimeSeconds, setupCode }) => {

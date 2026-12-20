@@ -1,7 +1,36 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SpeechCapture, speechInputUnavailableReason } from './speech'
+import { SpeechCapture, speechInputUnavailableReason, waitForSpeechSettlement } from './speech'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+
+it('waits for the server ledger to close after a dropped speech connection', async () => {
+  vi.useFakeTimers()
+  const fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ closed: false }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ closed: true }) })
+  vi.stubGlobal('fetch', fetch)
+  const result = waitForSpeechSettlement('http://localhost/api/account/speech?scope=chat', 'session', new AbortController().signal)
+  await vi.advanceTimersByTimeAsync(6000)
+  expect(await result).toBe(true)
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch.mock.calls[0][0]).toBe('http://localhost/api/account/speech/sessions/session?scope=chat')
+})
+
+it('bounds settlement retries and cancels them when the view leaves', async () => {
+  vi.useFakeTimers()
+  const fetch = vi.fn(async () => { throw new Error('offline') })
+  vi.stubGlobal('fetch', fetch)
+  const result = waitForSpeechSettlement('http://localhost/speech', 'session', new AbortController().signal)
+  await vi.advanceTimersByTimeAsync(18000)
+  expect(await result).toBe(false)
+  expect(fetch).toHaveBeenCalledTimes(6)
+  fetch.mockClear()
+  const ac = new AbortController()
+  const cancelled = waitForSpeechSettlement('http://localhost/speech', 'session', ac.signal)
+  ac.abort()
+  expect(await cancelled).toBe(false)
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(fetch).not.toHaveBeenCalled()
+})
 
 describe('microphone browser requirements', () => {
   it('rejects insecure origins before asking for microphone access or opening a socket', async () => {

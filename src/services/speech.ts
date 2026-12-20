@@ -40,6 +40,23 @@ export async function speechCapabilities(
   if (!r.ok) throw new Error('unavailable')
   return r.json()
 }
+// A dropped socket can close before the server commits its usage ledger.
+// Poll only that speech session, with a bounded lifetime and view cancellation.
+export async function waitForSpeechSettlement(root: string, session: string, signal: AbortSignal): Promise<boolean> {
+  for (let attempt = 0; attempt < 6 && !signal.aborted; attempt++) {
+    await new Promise<void>(resolve => {
+      const finish = () => { clearTimeout(timer); signal.removeEventListener('abort', finish); resolve() }
+      const timer = setTimeout(finish, 3000)
+      signal.addEventListener('abort', finish, { once: true })
+    })
+    if (signal.aborted) return false
+    try {
+      const response = await fetch(speechEndpoint(root, `/sessions/${encodeURIComponent(session)}`), { signal })
+      if (response.ok && (await response.json()).closed) return true
+    } catch { /* Settlement and network recovery may take another attempt. */ }
+  }
+  return false
+}
 export function speechInputUnavailableReason():
   | 'insecure_context'
   | 'microphone_unsupported'
@@ -137,7 +154,10 @@ export class SpeechCapture {
           for (const sample of samples) sum += sample * sample
           this.onLevel(Math.min(1, Math.sqrt(sum / samples.length) / 8000))
           this.onEvent({ type: 'captured', audio_ms: this.sentMs })
-          if (this.sentMs >= 300000) this.stop()
+          if (this.sentMs >= 300000) {
+            this.onEvent({ type: 'limit', reason: 'duration_limit' })
+            this.stop()
+          }
         }
         ctx.createMediaStreamSource(stream).connect(this.node)
         this.node.connect(ctx.destination)

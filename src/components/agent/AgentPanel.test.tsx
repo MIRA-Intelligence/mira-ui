@@ -1,7 +1,7 @@
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AgentPanel } from './AgentPanel'
+import { clearComposerDrafts, AgentPanel } from './AgentPanel'
 import type { RuntimeConfigPayload } from '@/services/runtimeConfig'
 import * as runtimeConfig from '@/services/runtimeConfig'
 import { IDLE_REMOTE_SSH_STATUS, tunnelEndpoints } from '@/services/remoteSsh'
@@ -27,6 +27,7 @@ const initialWorkflowState = useWorkflowStore.getState()
 
 describe('AgentPanel keyboard behavior', () => {
   beforeEach(() => {
+    clearComposerDrafts()
     vi.restoreAllMocks()
     useAgentStore.setState(initialAgentState, true)
     useProjectStore.setState(initialProjectState, true)
@@ -151,9 +152,11 @@ describe('AgentPanel keyboard behavior', () => {
       remote.setStatus({ ...first, host: 'second' })
     })
     expect(signal.aborted).toBe(true)
-    expect(picker).toBeEnabled()
+    // Engine changes now remount the composer to isolate its draft and capture.
+    const newPicker = screen.getByRole('combobox', { name: 'Reasoning effort' })
+    expect(newPicker).toBeEnabled()
     await act(async () => resolveSave({ ...config, runtime: { ...config.runtime, reasoning_effort: 'high' } }))
-    expect(picker).toHaveValue('')
+    expect(newPicker).toHaveValue('')
     act(() => remote.setStatus(IDLE_REMOTE_SSH_STATUS))
   })
 
@@ -242,12 +245,12 @@ describe('AgentPanel keyboard behavior', () => {
     expect(screen.getByText('Waiting for a reply')).toBeInTheDocument()
   })
 
-  it('starts at button height and exposes an upward resize handle', () => {
+  it('starts with three lines and exposes an upward resize handle', () => {
     render(<AgentPanel />)
 
     const textarea = screen.getByRole('textbox')
-    expect(textarea).toHaveClass('h-10', 'min-h-10')
-    expect(textarea).toHaveAttribute('rows', '1')
+    expect(textarea).toHaveClass('h-[88px]', 'min-h-[88px]')
+    expect(textarea).toHaveAttribute('rows', '3')
     expect(screen.getByRole('button', { name: 'Drag upward to expand the input' })).toHaveClass('cursor-ns-resize')
   })
 
@@ -258,7 +261,7 @@ describe('AgentPanel keyboard behavior', () => {
     fireEvent.change(textarea, { target: { value: 'one long line that wraps across the composer' } })
     expect(textarea.style.height).toBe('240px')
     fireEvent.change(textarea, { target: { value: 'short' } })
-    expect(textarea.style.height).toBe('40px')
+    expect(textarea.style.height).toBe('88px')
   })
 
   it('fills the Quick Chat composer from a home prompt without sending it', () => {
@@ -343,19 +346,20 @@ describe('AgentPanel keyboard behavior', () => {
     expect(stream.scrollTop).toBe(1450)
   })
 
-  it('shows only icons while keeping localized names and hints on both composer buttons', () => {
+  it('switches one localized primary button between Send and Stop', () => {
     useSettingsStore.setState({ language: 'zh', sendShortcut: 'enter' })
     render(<AgentPanel />)
     const send = screen.getByRole('button', { name: '发送' })
-    const stop = screen.getByRole('button', { name: '停止' })
-    for (const button of [send, stop]) {
-      expect(button.textContent).toBe('')
-      expect(button.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
-    }
+    expect(send.textContent).toBe('')
+    expect(send.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
     expect(send).toHaveAttribute('title', 'Enter 发送')
-    expect(stop).toHaveAttribute('title', '取消自动继续或停止当前任务')
+    expect(send).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '停止' })).toBeNull()
     act(() => useAgentStore.getState().markSessionPending('PRJ-0001', 'writer'))
-    expect(stop).toHaveAttribute('title', '停止当前任务')
+    expect(screen.getByRole('button', { name: '停止' })).toHaveAttribute('title', '停止当前任务')
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'keep this draft' } })
+    expect(screen.getByRole('button', { name: '发送' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '停止当前任务' })).toBeEnabled()
   })
 
   it('supports the legacy Shift+Enter send shortcut', () => {
@@ -377,6 +381,7 @@ describe('AgentPanel keyboard behavior', () => {
 
   it('sends an explicit stop control message and waits for acknowledgement', () => {
     const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    useAgentStore.getState().markSessionPending('PRJ-0001', 'writer')
     render(<AgentPanel />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
@@ -396,7 +401,7 @@ describe('AgentPanel keyboard behavior', () => {
         content: 'Stopped 1 task(s).',
       })
     })
-    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
   })
 
   it.each(['project', 'normal'] as const)('sends selected Skills as structured message metadata in busy %s mode', (appMode) => {
@@ -427,11 +432,11 @@ describe('AgentPanel keyboard behavior', () => {
     })
     render(<AgentPanel />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Skill' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select a skill for this task' }))
     fireEvent.click(screen.getByRole('button', { name: '$mrstation' }))
     if (appMode === 'normal') {
-      expect(screen.getByRole('button', { name: 'Steer' })).toBeDisabled()
-      expect(screen.getByRole('button', { name: 'Queue' })).toHaveAttribute('aria-pressed', 'true')
+      expect(within(screen.getByTestId('busy-actions')).getByRole('combobox')).toBeDisabled()
+      expect(within(screen.getByTestId('busy-actions')).getByRole('combobox')).toHaveValue('queue')
     } else {
       expect(screen.queryByTestId('busy-actions')).toBeNull()
     }
@@ -472,7 +477,7 @@ describe('AgentPanel keyboard behavior', () => {
     render(<AgentPanel />)
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Skill' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Select a skill for this task' }))
     })
 
     expect(refresh).toHaveBeenCalledWith('__global__')
@@ -887,16 +892,16 @@ describe('AgentPanel keyboard behavior', () => {
       } },
     })
     render(<AgentPanel />)
-    const steer = screen.getByRole('button', { name: 'Steer' })
-    expect(steer).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByTestId('busy-actions')).toHaveTextContent('Update the current task')
+    expect(screen.queryByTestId('busy-actions')).toBeNull()
     const question = '为什么‘Select source-backed tools’失败了？'
     const ids = new Set(['writer'])
     for (const [action, label] of [
       ['steer', 'Steer'], ['queue', 'Queue'],
     ] as const) {
-      if (action !== 'steer') fireEvent.click(screen.getByRole('button', { name: label }))
       fireEvent.change(screen.getByRole('textbox'), { target: { value: question } })
+      const choice = within(screen.getByTestId('busy-actions')).getByRole('combobox')
+      expect(choice).toHaveValue('steer')
+      fireEvent.change(choice, { target: { value: action } })
       fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
       const msg = send.mock.calls[send.mock.calls.length - 1][0]
       expect(msg).toMatchObject({ type: 'message', session_id, loop_mode: 'normal', content: question, busy_action: action })
@@ -905,7 +910,7 @@ describe('AgentPanel keyboard behavior', () => {
       ids.add(msg.turn_id!)
       if (action === 'queue') expect(msg).not.toHaveProperty('target_turn_id')
       else expect(msg.target_turn_id).toBe('writer')
-      expect(steer).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.queryByTestId('busy-actions')).toBeNull()
       act(() => receive({
         type: 'response', session_id, content: `reply: ${action}`,
         metadata: { _side_reply: true, turn_id: msg.turn_id, busy_action: action, parent_turn_id: 'writer' },
@@ -929,10 +934,10 @@ describe('AgentPanel keyboard behavior', () => {
     receive({ type: 'turn_started', session_id, content: '', metadata: { turn_id: 'original' } })
     render(<AgentPanel />)
     send.mockClear() // Ignore the initial session bind.
-    fireEvent.click(screen.getByRole('button', { name: '打断' }))
-    expect(screen.getByTestId('busy-actions')).toHaveTextContent('发送时停止当前任务')
-    expect(send).not.toHaveBeenCalled()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '改问一个新问题' } })
+    fireEvent.change(within(screen.getByTestId('busy-actions')).getByRole('combobox'), { target: { value: 'interrupt' } })
+    expect(screen.getByText(/发送时停止当前任务/)).toBeVisible()
+    expect(send).not.toHaveBeenCalled()
     fireEvent.click(screen.getByTestId('agent-send'))
     expect(send).toHaveBeenCalledTimes(1)
     const message = send.mock.calls[0][0]
@@ -940,13 +945,14 @@ describe('AgentPanel keyboard behavior', () => {
       type: 'message', busy_action: 'interrupt', target_turn_id: 'original', content: '改问一个新问题',
     })
     expect(message.turn_id).not.toBe('original')
-    expect(screen.getByTestId('agent-send')).toBeDisabled()
+    expect(screen.getByTestId('agent-stop')).toBeDisabled()
     act(() => {
       receive({ type: 'turn_finished', session_id, content: '', metadata: { turn_id: 'original', stop_reason: 'stopped' } })
       receive({ type: 'turn_started', session_id, content: '', metadata: { turn_id: message.turn_id } })
     })
-    expect(screen.getByTestId('agent-send')).toBeEnabled()
-    expect(screen.getByRole('button', { name: '调整' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('agent-stop')).toBeEnabled()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'next instruction' } })
+    expect(within(screen.getByTestId('busy-actions')).getByRole('combobox')).toHaveValue('steer')
     expect(useAgentStore.getState().activeTurnIdBySession[session_id]).toBe(message.turn_id)
   })
 
@@ -971,11 +977,12 @@ describe('AgentPanel keyboard behavior', () => {
       fireEvent.click(screen.getByTestId('agent-send'))
       return send.mock.calls[send.mock.calls.length - 1][0]
     }
-    expect(screen.getByRole('button', { name: '调整' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByTestId('busy-actions')).toBeNull()
     expect(submit('@Critic rewrite the results')).toMatchObject({
       busy_action: 'steer', agent_profile: 'team', target_turn_id: 'restored',
     })
-    fireEvent.click(screen.getByRole('button', { name: '排队' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Next' } })
+    fireEvent.change(within(screen.getByTestId('busy-actions')).getByRole('combobox'), { target: { value: 'queue' } })
     const queued = submit('Next')
     expect(queued.busy_action).toBe('queue')
     expect(queued).not.toHaveProperty('target_turn_id')
@@ -995,7 +1002,8 @@ describe('AgentPanel keyboard behavior', () => {
       store.handleWsMessage({ type: 'turn_finished', session_id, content: '', metadata: { turn_id: 'restored' } })
       store.handleWsMessage({ type: 'turn_started', session_id, content: '', metadata: { turn_id: queued.turn_id } })
     })
-    fireEvent.click(screen.getByRole('button', { name: '调整' }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Add a note' } })
+    expect(within(screen.getByTestId('busy-actions')).getByRole('combobox')).toHaveValue('steer')
     expect(submit('Add a note')).toMatchObject({ busy_action: 'steer', target_turn_id: queued.turn_id })
     fireEvent.click(screen.getByTestId('agent-stop'))
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'stop', turn_id: queued.turn_id }))
@@ -1014,12 +1022,12 @@ describe('AgentPanel keyboard behavior', () => {
     render(<AgentPanel />)
     const input = screen.getByRole('textbox')
     fireEvent.change(input, { target: { value: '/help' } })
-    expect(screen.getByRole('button', { name: 'Steer' })).toBeDisabled()
-    expect(screen.getByTestId('busy-actions')).toHaveTextContent('Commands, skills and attachments run as queued tasks')
+    expect(within(screen.getByTestId('busy-actions')).getByRole('combobox')).toBeDisabled()
+    expect(screen.getByText('Commands, skills and attachments run as queued tasks')).toBeVisible()
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ busy_action: 'queue', content: '/help' }))
     fireEvent.change(input, { target: { value: '/tmp/example.md is missing' } })
-    expect(screen.getByRole('button', { name: 'Interrupt' })).toBeDisabled()
+    expect(screen.getByRole('option', { name: 'Interrupt' })).toBeDisabled()
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ busy_action: 'steer' }))
     expect(send.mock.calls.every(([msg]) => msg.target_turn_id === undefined)).toBe(true)

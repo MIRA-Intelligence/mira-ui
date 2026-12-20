@@ -1,3 +1,4 @@
+import { registerVoiceShortcut } from './voiceShortcut'
 import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell } from 'electron'
 import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
 import { LocalEngineManager } from './engine/manager'
@@ -381,6 +382,7 @@ function initializeApp() {
     if (result.canceled) return null
     return result.filePaths[0] ?? null
   })
+  registerVoiceShortcut(() => mainWindow?.webContents)
   registerUpdateCheck(() => mainWindow)
   // Pre-warm the bundled local engine only when the user's last session used
   // local mode (or on first run, where the hint is absent and the bundle

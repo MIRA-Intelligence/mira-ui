@@ -9,6 +9,7 @@ module.exports = {
     output: 'release-bundle',
   },
   asar: true,
+  asarUnpack: ['dist-electron/native/*.node'],
   files: [
     'dist/**',
     'dist-electron/**',

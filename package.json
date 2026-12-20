@@ -31,13 +31,16 @@
       "output": "release"
     },
     "asar": true,
+    "asarUnpack": ["dist-electron/native/*.node"],
     "files": [
       "dist/**",
       "dist-electron/**",
       "package.json"
     ],
     "mac": {
-      "extendInfo": {"NSMicrophoneUsageDescription": "MIRA uses your microphone for voice input."},
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "MIRA uses your microphone for voice input."
+      },
       "icon": "build/icon.icns",
       "identity": null,
       "target": [
@@ -107,6 +110,7 @@
     "electron-builder": "^26.0.0",
     "electron-vite": "^3.1.0",
     "jsdom": "^29.0.2",
+    "node-api-headers": "^1.9.0",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.8.0",
     "vite": "^6.3.0",

@@ -146,6 +146,26 @@ describe('SettingsModal remote runtime config', () => {
     expect(probeEngineCompatibility).not.toHaveBeenCalled()
   })
 
+  it('saves voice mode and shortcut together, and cancels unsaved voice changes', async () => {
+    useSettingsStore.setState({ voiceMode: 'toggle', voiceShortcut: { kind: 'right_option' } })
+    vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+    render(<SettingsModal />)
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    fireEvent.click(screen.getByRole('radio', { name: /Hold to talk/ }))
+    fireEvent.change(screen.getByLabelText('Hold-to-talk shortcut'), { target: { value: 'disabled' } })
+    expect(useSettingsStore.getState().voiceMode).toBe('toggle')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(useSettingsStore.getState().voiceShortcut).toEqual({ kind: 'right_option' })
+    act(() => useSettingsStore.getState().openSettings())
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    fireEvent.click(screen.getByRole('radio', { name: /Hold to talk/ }))
+    fireEvent.change(screen.getByLabelText('Hold-to-talk shortcut'), { target: { value: 'disabled' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(useSettingsStore.getState().voiceMode).toBe('hold')
+    expect(useSettingsStore.getState().voiceShortcut).toEqual({ kind: 'disabled' })
+  })
+
   it('preserves Vault input and an in-flight write while other tabs are open', async () => {
     vi.mocked(fetchRuntimeConfig).mockResolvedValue(runtimePayload('/old/workspace'))
     const vault = { paths: [], roots: [], allowed_roots: [], platform: 'linux' }

@@ -2,6 +2,14 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  voiceFnAvailable: () => ipcRenderer.invoke('voice:fn-available'),
+  onVoiceFn: (listener: (event: 'down' | 'up' | 'chord' | 'blur') => void) => {
+    const wrapped = (_event: IpcRendererEvent, value: unknown) => {
+      if (value === 'down' || value === 'up' || value === 'chord' || value === 'blur') listener(value)
+    }
+    ipcRenderer.on('voice:fn', wrapped)
+    return () => ipcRenderer.removeListener('voice:fn', wrapped)
+  },
   platform: process.platform,
   recordDiagnostic: (record: unknown) => ipcRenderer.send('diagnostics:record',record),
   exportDiagnostics: (options?: { includeLocalEngine?: boolean }) => ipcRenderer.invoke('diagnostics:export',options),

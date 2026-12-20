@@ -36,6 +36,8 @@ import {
 import { requestTeamServerLogin, useTeamServerStore } from '@/stores/teamServerStore'
 import { useAccountStore } from '@/stores/accountStore'
 import { AccountPanel } from '@/components/account/AccountPanel'
+import { VoiceSettings } from './VoiceSettings'
+import { DEFAULT_VOICE_SHORTCUT, type VoiceMode, type VoiceShortcut } from '@/lib/voiceShortcut'
 
 const LOCAL_API_URL = 'http://127.0.0.1:18790/api'
 const LOCAL_WS_URL = 'ws://127.0.0.1:18790/ws'
@@ -56,6 +58,8 @@ type SettingsDraft = {
   autoProfileEnabled: boolean
   streamResponses: boolean
   sendShortcut: SendShortcut
+  voiceMode: VoiceMode
+  voiceShortcut: VoiceShortcut
   receivePrereleases: boolean
 }
 
@@ -89,6 +93,8 @@ type SettingsDraftSource = Pick<
   | 'autoProfileEnabled'
   | 'streamResponses'
   | 'sendShortcut'
+  | 'voiceMode'
+  | 'voiceShortcut'
   | 'receivePrereleases'
 >
 
@@ -114,6 +120,8 @@ function createDraft(store: SettingsDraftSource): SettingsDraft {
     autoProfileEnabled: store.autoProfileEnabled,
     streamResponses: store.streamResponses ?? true,
     sendShortcut: store.sendShortcut ?? 'enter',
+    voiceMode: store.voiceMode ?? 'toggle',
+    voiceShortcut: store.voiceShortcut ?? DEFAULT_VOICE_SHORTCUT,
     receivePrereleases: store.receivePrereleases ?? false,
   }
 }
@@ -206,6 +214,8 @@ export function SettingsModal() {
       autoProfileEnabled: s.autoProfileEnabled,
       streamResponses: s.streamResponses,
       sendShortcut: s.sendShortcut,
+      voiceMode: s.voiceMode,
+      voiceShortcut: s.voiceShortcut,
       receivePrereleases: s.receivePrereleases,
       setTheme: s.setTheme,
       setLanguage: s.setLanguage,
@@ -214,6 +224,8 @@ export function SettingsModal() {
       setAutoProfileEnabled: s.setAutoProfileEnabled,
       setStreamResponses: s.setStreamResponses,
       setSendShortcut: s.setSendShortcut,
+      setVoiceMode: s.setVoiceMode,
+      setVoiceShortcut: s.setVoiceShortcut,
       setReceivePrereleases: s.setReceivePrereleases,
       setEngineToken: s.setEngineToken,
       setDeploymentMode: s.setDeploymentMode,
@@ -519,6 +531,8 @@ export function SettingsModal() {
       store.setAutoProfileEnabled(draft.autoProfileEnabled)
       store.setStreamResponses(draft.streamResponses)
       store.setSendShortcut(draft.sendShortcut)
+      store.setVoiceMode(draft.voiceMode)
+      store.setVoiceShortcut(draft.voiceShortcut)
       store.setReceivePrereleases(draft.receivePrereleases)
       closeSettings()
     } catch (error) {
@@ -1018,6 +1032,9 @@ export function SettingsModal() {
                 </button>
               ))}
             </div>
+            <VoiceSettings mode={draft.voiceMode} shortcut={draft.voiceShortcut} zh={curLang === 'zh'}
+              onMode={voiceMode => setDraft(current => ({ ...current, voiceMode }))}
+              onShortcut={voiceShortcut => setDraft(current => ({ ...current, voiceShortcut }))} />
           </div>
         </SettingsPanel>
         <SettingsPanel id="literature">
