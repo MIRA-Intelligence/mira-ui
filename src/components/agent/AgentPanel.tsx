@@ -13,6 +13,7 @@ import { isAdmin } from '@/lib/teamServerProtocol'
 import { useTeamServerStore } from '@/stores/teamServerStore'
 import { saveProvidersConfig } from '@/services/runtimeConfig'
 import { LogEntry } from './LogEntry'
+import { toolLabel, TurnActivityLine } from './TurnActivity'
 import {
   extractSpeaker,
   isTeamAgentRole,
@@ -56,10 +57,9 @@ function condenseActivity(text: string, max: number): string {
   return clean.length > max ? `${clean.slice(0, max)}…` : clean
 }
 
-// Derive the operation Mira is running right now from the most recent trailing
-// activity entry. Keep the actual tool-call summary (including useful args)
-// instead of reducing it to just the tool name.
-function deriveActivityLabel(logs: AgentLogEntry[]): string | null {
+// Older engines send a tool hint instead of a structured activity phase.
+// Never copy command arguments or raw paths to the live status line.
+function deriveActivityLabel(logs: AgentLogEntry[], lang: Language): string | null {
   for (let i = writerTailIndex(logs); i >= 0; i = writerTailIndex(logs, i - 1)) {
     const entry = logs[i]
     if (entry.type !== 'tool_call' && entry.type !== 'progress') {
@@ -67,7 +67,11 @@ function deriveActivityLabel(logs: AgentLogEntry[]): string | null {
       break
     }
     const raw = (entry.content ?? '').trim()
-    if (!raw) continue
+    if (!raw || /^mira is working(?:\.\.\.)?$/i.test(raw)) continue
+    if (WAIT_TOOL.test(raw)) return null
+    if (entry.type === 'tool_call' || entry.metadata?._tool_hint) {
+      return toolLabel(raw.match(/^\w+/)?.[0], lang)
+    }
     return condenseActivity(raw, 80)
   }
   return null
@@ -997,20 +1001,22 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     }
     wasStreaming.current = isStreaming
   }, [isChat, isStreaming, selectedTaskId, selectedWorkflowRunId])
-  // Once tokens are actively streaming into the writer's last entry, the growing bubble
-  // is the activity indicator — drop the separate "thinking" dots so they don't
-  // sit redundantly beneath the live reply.
   const lastEntry = logs[writerTailIndex(logs)]
   const isStreamingEntryLive = lastEntry?.type === 'response' && lastEntry.metadata?._streaming === true
-  const showThinking = isStreaming && !isStreamingEntryLive && !subagentWait
-  // Surface the current task (e.g. latest tool call) so the indicator proves
-  // Mira is actively working rather than a static "thinking" spinner.
+  const activity = useAgentStore(s => conversationId ? s.activityBySession[conversationId] : undefined)
+  const writerId = useAgentStore(s => conversationId ? s.activeTurnIdBySession[conversationId] : undefined)
+  const showThinking = isStreaming && !subagentWait && !isStopping && !userInteractions.length
   const activityLabel = useMemo(() => {
-    const label = deriveActivityLabel(logs) ?? (!isChat ? deriveWorkflowActivityLabel(workflowActivity) : null)
-    // The raw call can still be the last log or workflow summary after a timeout.
-    // Only live snapshots establish a wait; older engines get the thinking dots.
-    return label && WAIT_TOOL.test(label) ? null : label
-  }, [isChat, logs, workflowActivity])
+    if (isTeamProfile && isTeamAgentRole(activeSpeaker)) {
+      return t(activeSpeaker === 'student' ? 'teamStudentWorking'
+        : activeSpeaker === 'critic' ? 'teamCriticReviewing' : 'teamSpeakerWorking',
+      lang, { role: t(TEAM_ROLE_VISUALS[activeSpeaker].labelKey, lang) })
+    }
+    const current = deriveActivityLabel(logs, lang)
+    if (current) return current
+    const summary = !isChat ? deriveWorkflowActivityLabel(workflowActivity) : null
+    return summary && !WAIT_TOOL.test(summary) ? summary : t('miraThinking', lang)
+  }, [activeSpeaker, isChat, isTeamProfile, lang, logs, workflowActivity])
 
   const [collapsedProgressGroups, setCollapsedProgressGroups] = useState<Record<string, boolean>>({})
   const [quotedSelection, setQuotedSelection] = useState<string | null>(null)
@@ -1341,7 +1347,8 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       >
         {renderItems.map((item) => {
           if (item.kind === 'activity_group') {
-            const collapsed = collapsedProgressGroups[item.id] ?? !showProgressMessages
+            const live = isStreaming && item === renderItems.at(-1)
+            const collapsed = collapsedProgressGroups[item.id] ?? (live || !showProgressMessages)
             const last = item.entries[item.entries.length - 1]
             const lastLine = last?.content.split('\n')[0] ?? t('progressUpdate', lang)
             const firstTs = item.entries[0]?.timestamp
@@ -1355,7 +1362,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
                   onClick={() => {
                     setCollapsedProgressGroups((prev) => ({
                       ...prev,
-                      [item.id]: !(prev[item.id] ?? !showProgressMessages),
+                      [item.id]: !collapsed,
                     }))
                   }}
                   className="w-full text-left flex items-center gap-2 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] transition-colors"
@@ -1371,7 +1378,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
                   {firstTs && (
                     <span className="font-mono">{formatTime(firstTs)}{lastTs && lastTs !== firstTs ? `-${formatTime(lastTs)}` : ''}</span>
                   )}
-                  {collapsed && (
+                  {collapsed && !live && (
                     <span className="truncate">- {last?.type === 'tool_call' ? `🔧 ${lastLine}` : lastLine}</span>
                   )}
                 </button>
@@ -1552,29 +1559,15 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
 
         {subagentWait && <SubagentWaitProgress wait={subagentWait} lang={lang} />}
 
-        {showThinking && (
-          <div className="px-4 py-2" role="status" aria-live="polite">
-            <div className="inline-flex max-w-full min-w-0 items-center gap-2 overflow-hidden rounded-lg bg-[var(--color-bg-tertiary)] px-3 py-2 text-sm text-[var(--color-text-secondary)]">
-              <span className="flex shrink-0 items-center gap-1" aria-hidden="true">
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)] animate-bounce" />
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)] animate-bounce [animation-delay:120ms]" />
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)] animate-bounce [animation-delay:240ms]" />
-              </span>
-              <span className="min-w-0 truncate whitespace-nowrap">
-                {isTeamProfile && isTeamAgentRole(activeSpeaker)
-                  ? t(
-                      activeSpeaker === 'student'
-                        ? 'teamStudentWorking'
-                        : activeSpeaker === 'critic'
-                          ? 'teamCriticReviewing'
-                          : 'teamSpeakerWorking',
-                      lang,
-                      { role: t(TEAM_ROLE_VISUALS[activeSpeaker].labelKey, lang) },
-                    )
-                  : (activityLabel ? t('miraRunningStep', lang, { step: activityLabel }) : t('miraThinking', lang))}
-              </span>
-            </div>
-          </div>
+        {showThinking && !pendingInteractionId && (
+          <TurnActivityLine
+            key={JSON.stringify([conversationId, writerId])}
+            lang={lang}
+            activity={activity}
+            label={activityLabel}
+            streamingText={isStreamingEntryLive}
+            updatedAt={lastEntry?.updatedAt ?? (lastEntry && Date.parse(lastEntry.timestamp))}
+          />
         )}
 
         {logs.length === 0 && !showThinking && !subagentWait && !pendingInteractionId && (

@@ -100,10 +100,10 @@ export function SessionProfileMenu({ automatic, active, restore, disabled, modul
 
       {expanded && createPortal(
         <div id={id} ref={popup} role="dialog" aria-labelledby={id + '-auto'} data-testid="profile-menu"
-          className="fixed z-50 w-[286px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-primary)] p-1.5 text-xs text-[var(--color-text-primary)] shadow-xl"
+          className="fixed z-50 w-[192px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-primary)] p-1.5 text-xs text-[var(--color-text-primary)] shadow-xl"
           onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close() } }}>
           <label className={cn(row, 'cursor-pointer justify-between')}>
-            <span><span id={id + '-auto'} className="font-semibold">{t('autoProfile', lang)}</span>
+            <span className="min-w-0"><span id={id + '-auto'} className="font-semibold">{t('autoProfile', lang)}</span>
               <span className="mt-1 block leading-relaxed text-[var(--color-text-secondary)]" id={id + '-hint'}>{hint}</span>
             </span>
             <input className="peer sr-only" type="checkbox" aria-labelledby={id + '-auto'} aria-describedby={id + '-hint'}
@@ -131,7 +131,7 @@ export function SessionProfileMenu({ automatic, active, restore, disabled, modul
           ))}
           <button type="button" data-testid="add-custom-profile-btn" className={cn(row, 'mt-1 border-t border-[var(--color-border)]')}
             onClick={() => { close(); useProfilesStore.getState().openCreateModal() }}>
-            <span aria-hidden="true">＋</span>{t('customProfileAdd', lang)}
+            <span aria-hidden="true">＋</span>{t('profileCreate', lang)}
           </button>
         </div>, document.body,
       )}

@@ -239,7 +239,7 @@ describe('AgentPanel keyboard behavior', () => {
       ]),
     )
     expect((textarea as HTMLTextAreaElement).value).toBe('')
-    expect(screen.getByText('Mira is thinking...')).toBeInTheDocument()
+    expect(screen.getByText('Waiting for a reply')).toBeInTheDocument()
   })
 
   it('starts at button height and exposes an upward resize handle', () => {
@@ -462,6 +462,72 @@ describe('AgentPanel keyboard behavior', () => {
     expect(screen.getByRole('button', { name: '$pdf' })).toBeInTheDocument()
   })
 
+  it('shows real phases in one line and ages output independently of heartbeats', () => {
+    vi.useFakeTimers()
+    try {
+      const session_id = 'chat-activity'
+      useProjectStore.setState({ appMode: 'normal' })
+      useSettingsStore.setState({ language: 'zh' })
+      useChatStore.setState({ activeChatId: session_id })
+      const send = useAgentStore.getState().handleWsMessage
+      const ping = (phase?: string, id = 'active') => act(() => send({
+        session_id, type: 'progress', content: 'not for display',
+        metadata: { turn_id: id, _activity_ping: true, _activity_phase: phase,
+          _activity_step: 2, _activity_tool: 'read_file', _activity_fragments: 8 },
+      }))
+      send({ session_id, type: 'turn_started', content: '', metadata: { turn_id: 'active' } })
+      render(<AgentPanel />)
+      ping('selecting')
+      const status = screen.getByTestId('turn-activity')
+      expect(status).toHaveTextContent('正在选择模式')
+      ping('model')
+      expect(status).toHaveTextContent('等待模型响应')
+      expect(status).toHaveTextContent('第 2 步')
+      ping('receiving')
+      expect(status).toHaveTextContent('已收到 8 个片段')
+      act(() => vi.advanceTimersByTime(10_000))
+      ping()
+      ping('tool', 'stale')
+      act(() => vi.advanceTimersByTime(5_000))
+      expect(status).toHaveTextContent('已 15 秒无新输出')
+      expect(status).not.toHaveTextContent('正在读取文件')
+      expect(status).not.toHaveTextContent('not for display')
+      expect(useAgentStore.getState().logsByProject[session_id] ?? []).toHaveLength(0)
+      ping('tool')
+      expect(status).toHaveTextContent('正在读取文件')
+      expect(status).not.toHaveTextContent('无新输出')
+      ping('retry')
+      expect(status).toHaveTextContent('等待重试')
+      act(() => send({ session_id, type: 'stream_delta', content: 'Hello' }))
+      expect(screen.queryByTestId('turn-activity')).toBeNull()
+      act(() => vi.advanceTimersByTime(16_000))
+      expect(screen.getByTestId('turn-activity')).toHaveTextContent('无新输出')
+      act(() => {
+        send({ session_id, type: 'stream_delta', content: '!' })
+        useAgentStore.getState().flushStreamDeltas()
+      })
+      expect(screen.queryByTestId('turn-activity')).toBeNull()
+      act(() => send({ session_id, type: 'turn_finished', content: '', metadata: { turn_id: 'active' } }))
+      ping('model')
+      expect(screen.queryByTestId('turn-activity')).toBeNull()
+      expect(useAgentStore.getState().activityBySession).toEqual({})
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps live progress folded until opened, even with expanded history enabled', () => {
+    useSettingsStore.setState({ showProgressMessages: true })
+    const session_id = 'PRJ-0001'
+    const send = useAgentStore.getState().handleWsMessage
+    send({ session_id, type: 'turn_started', content: '', metadata: { turn_id: 'current' } })
+    send({ session_id, type: 'progress', content: 'Inspecting files' })
+    render(<AgentPanel />)
+    expect(screen.getAllByText('Inspecting files')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: /Progress/i }))
+    expect(screen.getAllByText('Inspecting files')).toHaveLength(2)
+  })
+
   it('shows the current tool call in the working indicator while streaming', () => {
     useAgentStore.setState({
       streamingBySession: { 'PRJ-0001': true },
@@ -487,10 +553,11 @@ describe('AgentPanel keyboard behavior', () => {
 
     render(<AgentPanel />)
 
-    const currentStep = screen.getByText('Mira is running: bg({"cmd": "python train.py"})')
+    const currentStep = screen.getByText('Running a command')
     expect(currentStep).toBeInTheDocument()
+    expect(screen.getByRole('status')).not.toHaveTextContent('train.py')
     expect(currentStep).toHaveClass('truncate', 'whitespace-nowrap')
-    expect(screen.queryByText('Mira is thinking...')).toBeNull()
+    expect(screen.queryByText('Waiting for a reply')).toBeNull()
   })
 
   it('updates the live wait without tool history and does not revive a timed-out call', () => {
@@ -508,7 +575,7 @@ describe('AgentPanel keyboard behavior', () => {
     send({ type: 'turn_started', session_id, content: '', metadata: { turn_id: 't' } })
     send({ type: 'tool_call', session_id, content: 'wait_subagents({"timeout":60})' })
     render(<AgentPanel />)
-    expect(screen.getByRole('status')).toHaveTextContent('Mira is thinking...')
+    expect(screen.getByRole('status')).toHaveTextContent('Waiting for a reply')
 
     ping({ elapsed_s: 0, timeout_s: 60, tasks: [first, second] })
     const status = screen.getByRole('status')
@@ -529,10 +596,10 @@ describe('AgentPanel keyboard behavior', () => {
     act(() => useChatStore.setState({ activeChatId: 'chat-a' }))
     expect(screen.getByText('Review')).toBeInTheDocument()
     ping(null)
-    expect(screen.getByRole('status')).toHaveTextContent('Mira is thinking...')
+    expect(screen.getByRole('status')).toHaveTextContent('Waiting for a reply')
     expect(screen.queryByText(/wait_subagents|Review/)).toBeNull()
     act(() => send({ type: 'tool_call', session_id, content: 'save()' }))
-    expect(screen.getByRole('status')).toHaveTextContent('Mira is running: save()')
+    expect(screen.getByRole('status')).toHaveTextContent('Running a tool')
   })
 
   it('localizes running and terminal task states and clears a stale workflow wait summary', () => {
@@ -561,7 +628,7 @@ describe('AgentPanel keyboard behavior', () => {
     expect(status).toHaveTextContent(/失败.*已取消.*已停止.*状态未知/)
     expect(status).not.toHaveTextContent(/private|wait_subagents/)
     ping(null)
-    expect(screen.getByRole('status')).toHaveTextContent('Mira 正在努力思考...')
+    expect(screen.getByRole('status')).toHaveTextContent('等待回复')
   })
 
   it('condenses and truncates a long current step to one line', () => {
@@ -576,7 +643,7 @@ describe('AgentPanel keyboard behavior', () => {
             timestamp: new Date().toISOString(),
             content: rawStep,
             type: 'progress',
-            metadata: { _tool_hint: true },
+            metadata: {},
           },
         ],
       },
@@ -584,7 +651,7 @@ describe('AgentPanel keyboard behavior', () => {
 
     render(<AgentPanel />)
 
-    const currentStep = screen.getByText(`Mira is running: ${condensedStep.slice(0, 80)}…`)
+    const currentStep = screen.getByText(`${condensedStep.slice(0, 80)}…`)
     expect(currentStep).toHaveClass('truncate', 'whitespace-nowrap')
   })
 
@@ -631,8 +698,8 @@ describe('AgentPanel keyboard behavior', () => {
 
     render(<AgentPanel />)
 
-    expect(screen.getByText('Mira is running: exec("python inspect.py")')).toBeInTheDocument()
-    expect(screen.queryByText('Mira is thinking...')).toBeNull()
+    expect(screen.getByText('Running a command')).toBeInTheDocument()
+    expect(screen.queryByText('Waiting for a reply')).toBeNull()
   })
 
   it('shows the current ModuleRun activity in the project conversation bubble', () => {
@@ -694,8 +761,8 @@ describe('AgentPanel keyboard behavior', () => {
 
     render(<AgentPanel />)
 
-    expect(screen.getByText('Mira is running: write result/exports/presentation.pdf')).toBeInTheDocument()
-    expect(screen.queryByText('Mira is thinking...')).toBeNull()
+    expect(screen.getByText('write result/exports/presentation.pdf')).toBeInTheDocument()
+    expect(screen.queryByText('Waiting for a reply')).toBeNull()
   })
 
   it('sends a fresh Quick Chat with the Auto default and no previous Team run metadata', () => {
@@ -896,7 +963,7 @@ describe('AgentPanel keyboard behavior', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ busy_action: 'ask' }))
     expect(send.mock.calls.every(([msg]) => msg.target_turn_id === undefined)).toBe(true)
-    expect(screen.getByRole('status')).toHaveTextContent('Mira is running: source_check()')
+    expect(screen.getByRole('status')).toHaveTextContent('Running a tool')
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'stop', turn_id: undefined }))
   })

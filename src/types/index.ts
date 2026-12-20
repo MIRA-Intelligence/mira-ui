@@ -346,6 +346,8 @@ export type WorkflowSocketMessage = WorkflowEvent | {
 /* ── Agent log entry ───────────────────────────── */
 
 export interface LogEntry {
+  /** Local arrival time of the most recent live text fragment. */
+  updatedAt?: number
   id: string
   timestamp: string
   content: string

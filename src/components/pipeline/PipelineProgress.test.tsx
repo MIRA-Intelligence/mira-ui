@@ -222,6 +222,7 @@ describe('PipelineProgress agent profile switch', () => {
     act(() => useAgentStore.getState().handleWsMessage({ session_id: id, type: 'turn_finished', content: '' }))
     expect(trigger()).toBeEnabled()
     fireEvent.click(trigger())
+    expect(screen.getByTestId('profile-menu')).toHaveClass('w-[192px]')
     expect(screen.getByTitle('Build and test software')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Normal' }))
     expect(trigger()).toHaveTextContent('Pinned')
