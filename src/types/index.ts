@@ -549,7 +549,7 @@ export interface NewProjectInput {
 
 /* ── WebSocket protocol ─────────────────────────── */
 
-export type BusyAction = 'ask' | 'steer' | 'queue'
+export type BusyAction = 'steer' | 'queue' | 'interrupt'
 
 export interface WsMessage {
   include_privacy?: boolean

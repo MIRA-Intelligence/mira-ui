@@ -219,9 +219,9 @@ function activeMentionRange(text: string, cursor: number): { start: number; quer
 
 type ComposerMessage = Pick<WsMessage, 'content' | 'selected_skill_ids' | 'media'>
 const BUSY_ACTIONS = {
-  ask: { label: 'busyAsk', hint: 'busyAskHint' },
   steer: { label: 'busySteer', hint: 'busySteerHint' },
   queue: { label: 'busyQueue', hint: 'busyQueueHint' },
+  interrupt: { label: 'busyInterrupt', hint: 'busyInterruptHint' },
 } as const
 
 // Only explicit slash-command syntax and structured payloads require a task.
@@ -255,11 +255,11 @@ function ChatComposer({
   quotedText?: string | null
   onClearQuote?: () => void
   teamMentionsEnabled?: boolean
-  onSend: (message: ComposerMessage, action: BusyAction) => void
+  onSend: (message: ComposerMessage, action: BusyAction, target?: string) => boolean | void
   onStop: () => void
 }) {
   const [input, setInput] = useState('')
-  const [busyAction, setBusyAction] = useState<BusyAction>('ask')
+  const [busyAction, setBusyAction] = useState<BusyAction>('steer')
   const busyChat = knowledgeScope === 'chat' && isStreaming && !!sessionId
   const writerId = useAgentStore((s) => busyChat ? s.activeTurnIdBySession[sessionId] : undefined)
   const [selectedSkills, setSelectedSkills] = useState<string[]>([])
@@ -327,7 +327,7 @@ function ChatComposer({
   }, [sessionId])
 
   useEffect(() => {
-    setBusyAction('ask')
+    setBusyAction('steer')
   }, [sessionId, busyChat, writerId])
 
   useEffect(() => {
@@ -446,8 +446,8 @@ function ChatComposer({
 
   const sendCurrent = () => {
     if (!draft.content || !sessionId || isStopping || savingEffort) return
-    onSend(draft, effectiveAction)
-    setBusyAction('ask')
+    if (onSend(draft, effectiveAction, writerId) === false) return
+    setBusyAction('steer')
     manualHeight.current = 40
     setInput('')
     setSelectedSkills([])
@@ -492,13 +492,13 @@ function ChatComposer({
       {busyChat && (
         <div role="group" aria-label={t('busyAction', lang)} data-testid="busy-actions" className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
           <div className="flex flex-wrap gap-0.5 rounded-lg bg-[var(--color-bg-tertiary)] p-0.5">
-            {(['ask', 'steer', 'queue'] as const).map((action) => (
+            {(['steer', 'queue', 'interrupt'] as const).map((action) => (
               <button
                 key={action}
                 type="button"
                 data-busy-action={action}
                 aria-pressed={effectiveAction === action}
-                disabled={isStopping || (queueRequired && action !== 'queue')}
+                disabled={isStopping || (queueRequired && action !== 'queue') || (action === 'interrupt' && !writerId)}
                 onClick={() => setBusyAction(action)}
                 className={cn(
                   'rounded-md px-2 py-1 font-medium disabled:opacity-50',
@@ -743,21 +743,32 @@ function ChatComposer({
           </div>
         </div>
         <button
+          type="button"
           data-testid="agent-send"
+          aria-label={t('send', lang)}
+          title={t(sendShortcut === 'enter' ? 'enterToSend' : 'shiftEnterToSend', lang)}
           onClick={sendCurrent}
           disabled={!sessionId || isStopping || savingEffort}
-          className="h-10 px-3 py-2 rounded-lg bg-[var(--color-accent)] text-white text-sm font-medium hover:bg-[var(--color-accent)]/80 transition-colors shrink-0 disabled:opacity-50"
+          className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--color-accent)] text-white transition-colors enabled:hover:bg-[var(--color-accent)]/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] disabled:opacity-50"
         >
-          {t('send', lang)}
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 19V5m-7 7 7-7 7 7" />
+          </svg>
         </button>
         <button
+          type="button"
           data-testid="agent-stop"
+          aria-label={t(isStopping ? 'stopping' : 'stop', lang)}
+          aria-busy={isStopping}
+          title={t(isStopping ? 'stopping' : isStreaming ? 'stopCurrentTask' : 'cancelAutoOrStop', lang)}
           onClick={onStop}
           disabled={!sessionId || isStopping}
-          title={isStreaming ? t('stopCurrentTask', lang) : t('cancelAutoOrStop', lang)}
-          className="h-10 px-3 py-2 rounded-lg bg-red-500/15 text-red-400 text-sm font-medium hover:bg-red-500/25 transition-colors shrink-0 disabled:opacity-50"
+          className="grid size-10 shrink-0 place-items-center rounded-full bg-red-500/10 text-red-500 transition-colors enabled:hover:bg-red-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 disabled:opacity-50"
         >
-          {isStopping ? t('stopping', lang) : t('stop', lang)}
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="currentColor">
+            <rect x="5" y="5" width="14" height="14" rx="2" />
+            {isStopping && <circle cx="12" cy="12" r="11" fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="48 22" className="origin-center motion-safe:animate-spin" />}
+          </svg>
         </button>
       </div>
       {effortError && <p role="alert" className="mt-1 text-xs text-red-400">{effortError}</p>}
@@ -1186,8 +1197,8 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     })
   }, [connected, sessionId, workspaceKey])
 
-  const handleSend = (message: ComposerMessage, action: BusyAction = 'ask') => {
-    if (!composerSessionId || !sessionId || !conversationId) return
+  const handleSend = (message: ComposerMessage, action: BusyAction = 'steer', target?: string) => {
+    if (!composerSessionId || !sessionId || !conversationId) return false
     const { content: text, selected_skill_ids: selectedSkills = [] } = message
     const agent = useAgentStore.getState()
     const turnId = createClientId('turn')
@@ -1195,6 +1206,8 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       ? requiresQueue(message) ? 'queue' : action
       : undefined
     const writerId = agent.activeTurnIdBySession[conversationId]
+    // Never retarget a destructive send to a successor that just took over.
+    if (action === 'interrupt' && (!target || target !== writerId || busyAction !== 'interrupt')) return false
     if (isChat) touchChat(sessionId, text)
     agent.addLog(conversationId, {
       id: `user-${turnId}`,
@@ -1213,6 +1226,8 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     // later, through turn_started (or /turns after reconnect).
     if (!busyAction) {
       agent.markSessionPending(conversationId, turnId)
+    } else if (busyAction === 'interrupt') {
+      agent.markSessionStopping(conversationId)
     }
 
     const { mode: currentMode } = useProjectStore.getState()

@@ -535,8 +535,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     if (msg.type === 'response' && msg.metadata?._side_reply === true) {
       // A side response is transcript-only, even on a reconnected socket
       // where we have not yet seen lifecycle events. It can also arrive late.
-      if (msg.metadata.busy_action === 'stop' && get().stoppingBySession[logSessionId]) {
-        // A delayed stop targeted a different request. Keep the new writer live.
+      const rejectedInterrupt = msg.metadata.busy_action === 'interrupt'
+        && msg.metadata.parent_turn_id === get().activeTurnIdBySession[logSessionId]
+      if ((msg.metadata.busy_action === 'stop' || rejectedInterrupt) && get().stoppingBySession[logSessionId]) {
+        // A delayed or rejected stop must leave the current writer live.
         set((state) => ({ stoppingBySession: withoutSession(state.stoppingBySession, logSessionId) }))
       }
       get().addLog(logSessionId, {

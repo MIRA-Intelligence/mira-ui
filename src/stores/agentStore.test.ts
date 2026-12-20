@@ -597,7 +597,7 @@ describe('agentStore live subagent waits', () => {
     expect(waits()).toEqual({})
   })
 
-  it.each(['ask', 'steer', 'queue'])('logs a %s side reply without touching writer status before lifecycle events resume', (busy_action) => {
+  it.each(['ask', 'steer', 'queue', 'interrupt'])('logs a %s side reply without touching writer status before lifecycle events resume', (busy_action) => {
     vi.useFakeTimers()
     const store = useAgentStore.getState()
     const session_id = 'chat-a'
@@ -654,6 +654,22 @@ describe('agentStore live subagent waits', () => {
     expect(useAgentStore.getState().lastTurnEndBySession[session_id]).toEqual({ turnId: 'queued', stopReason: 'max_tokens' })
     store.handleWsMessage({ type: 'stop_ack', session_id: 'chat-b', content: '' })
     expect(writers()).toEqual({})
+  })
+
+  it('clears a rejected interrupt only for its own target', () => {
+    const store = useAgentStore.getState()
+    const session_id = 'chat-a'
+    store.markSessionPending(session_id, 'current')
+    store.markSessionStopping(session_id)
+    const reject = (parent_turn_id: string) => store.handleWsMessage({
+      type: 'response', session_id, content: 'Already stopping.',
+      metadata: { _side_reply: true, busy_action: 'interrupt', turn_id: 'replacement', parent_turn_id },
+    })
+    reject('old')
+    expect(useAgentStore.getState().stoppingBySession[session_id]).toBe(true)
+    reject('current')
+    expect(useAgentStore.getState().stoppingBySession[session_id]).toBeUndefined()
+    expect(useAgentStore.getState().activeTurnIdBySession[session_id]).toBe('current')
   })
 
   it('does not freeze a successor when a stale stop targets the previous writer', () => {
