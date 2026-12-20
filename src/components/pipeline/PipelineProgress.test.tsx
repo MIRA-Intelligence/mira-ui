@@ -218,7 +218,11 @@ describe('PipelineProgress agent profile switch', () => {
     try {
       act(stream)
       expect(burst()).toHaveAttribute('aria-hidden', 'true')
-      act(() => vi.advanceTimersByTime(750))
+      expect(burst()?.parentElement?.style.getPropertyValue('--profile-duration')).toBe('800ms')
+      act(() => vi.advanceTimersByTime(799))
+      expect(burst()).not.toBeNull()
+      act(() => vi.advanceTimersByTime(60))
+      expect(burst()).toBeNull()
     } finally {
       vi.useRealTimers()
     }

@@ -7,6 +7,8 @@ import { useProfilesStore } from '@/stores/profilesStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { AgentProfile, BuiltinAgentProfile, ManualAgentProfile } from '@/types'
 
+const burstDurationMs = 800
+const burstStyle = { '--profile-duration': burstDurationMs + 'ms' } as CSSProperties
 const names: Record<BuiltinAgentProfile, I18nKey> = {
   normal: 'normalMode', engineer: 'engineerMode', research: 'researchMode', team: 'teamMode',
 }
@@ -41,7 +43,8 @@ export function SessionProfileMenu({ threadId, automatic, offerAuto, active, res
   useLayoutEffect(() => {
     if (!burstFor) return
     if (!burst) { setBurstFor(undefined); return }
-    const cleanup = window.setTimeout(() => setBurstFor(undefined), 700)
+    // Allow the final frame to paint before removing the decorative nodes.
+    const cleanup = window.setTimeout(() => setBurstFor(undefined), burstDurationMs + 50)
     return () => window.clearTimeout(cleanup)
   }, [burstFor, burst])
   const trigger = useRef<HTMLButtonElement>(null)
@@ -113,7 +116,7 @@ export function SessionProfileMenu({ threadId, automatic, offerAuto, active, res
           active ? 'border-[var(--color-border)] bg-[var(--color-bg-tertiary)]'
             : 'border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10 text-[var(--profile-auto-text)]',
         )}>
-        <span className="relative min-w-0">
+        <span className="relative min-w-0" style={burst ? burstStyle : undefined}>
           <span className={cn('block truncate', burst && 'profile-pop')}>{label}</span>
           {burst && <span aria-hidden="true" className="profile-burst" data-testid="profile-burst">
             {Array.from({ length: 10 }, (_, i) => <i key={i} style={{ '--angle': (18 + 36 * i) + 'deg' } as CSSProperties} />)}
