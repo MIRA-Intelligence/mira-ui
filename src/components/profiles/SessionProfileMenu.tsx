@@ -12,9 +12,10 @@ const names: Record<BuiltinAgentProfile, I18nKey> = {
 }
 const row = 'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--color-bg-hover)] focus-visible:outline-[var(--color-accent)]'
 
-export function SessionProfileMenu({ threadId, automatic, active, restore, disabled, moduleSelected, select }: {
+export function SessionProfileMenu({ threadId, automatic, offerAuto, active, restore, disabled, moduleSelected, select }: {
   threadId: string | null
   automatic: boolean
+  offerAuto: boolean
   active?: ManualAgentProfile
   restore: ManualAgentProfile
   disabled: boolean
@@ -53,8 +54,8 @@ export function SessionProfileMenu({ threadId, automatic, active, restore, disab
     })),
     ...custom,
   ]
-  const label = options.find(p => p.id === active)?.name ?? t('profilePending', lang)
-  const hint = t(moduleSelected ? 'profileModule' : 'profileFirstTurn', lang)
+  const label = active ? (options.find(p => p.id === active)?.name ?? active) : t('autoProfile', lang)
+  const hint = t('profileFirstTurn', lang)
   function close() {
     setOpen(false)
     trigger.current?.focus({ preventScroll: true })
@@ -77,7 +78,10 @@ export function SessionProfileMenu({ threadId, automatic, active, restore, disab
       if (!panel.contains(e.target as Node) && !button.contains(e.target as Node)) setOpen(false)
     }
     position()
-    panel.querySelector('input')?.focus({ preventScroll: true })
+    const focus = panel.querySelector<HTMLElement>('button[aria-pressed="true"]')
+      ?? panel.querySelector('input')
+      ?? panel.querySelector('button')
+    focus?.focus({ preventScroll: true })
     document.addEventListener('pointerdown', dismiss)
     document.addEventListener('focusin', dismiss)
     window.addEventListener('resize', position)
@@ -88,14 +92,14 @@ export function SessionProfileMenu({ threadId, automatic, active, restore, disab
       window.removeEventListener('resize', position)
       window.removeEventListener('scroll', position, true)
     }
-  }, [expanded, disabled])
+  }, [expanded, disabled, offerAuto])
 
   return (
     <div className="shrink-0" data-testid="agent-profile-switcher">
       <button ref={trigger} type="button" data-testid="profile-trigger"
         data-profile-id={active ?? 'pending'} data-auto={automatic}
         disabled={disabled} aria-expanded={expanded} aria-haspopup="dialog" aria-controls={expanded ? id : undefined}
-        title={automatic ? label + ' · ' + hint : label}
+        title={active ? label : hint}
         onClick={() => setOpen(!expanded)}
         onKeyDown={e => {
           if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true) }
@@ -104,17 +108,11 @@ export function SessionProfileMenu({ threadId, automatic, active, restore, disab
         className={cn(
           'inline-flex h-[30px] items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-medium hover:border-[var(--color-accent)] disabled:cursor-not-allowed',
           !burst && 'disabled:opacity-60',
-          lang === 'zh' ? 'w-[127px]' : 'w-[178px]',
-          automatic ? 'border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10'
-            : 'border-[var(--color-border)] bg-[var(--color-bg-tertiary)]',
+          'max-w-[192px]',
+          lang === 'zh' ? 'min-w-[76px]' : 'min-w-[104px]',
+          active ? 'border-[var(--color-border)] bg-[var(--color-bg-tertiary)]'
+            : 'border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10 text-[var(--profile-auto-text)]',
         )}>
-        <span className={cn('inline-flex shrink-0 items-center gap-1', automatic ? 'text-[var(--profile-auto-text)]' : 'text-[var(--color-text-secondary)]')}>
-          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <path d={automatic ? 'M3 8h17l-4-4M21 16H4l4 4' : 'm15 3 6 6-4 1-5 5-1 5-7-7 5-1 5-5zM8 16l-5 5'} />
-          </svg>
-          {t(automatic ? 'autoProfile' : 'profilePinned', lang)}
-        </span>
-        <span aria-hidden="true">·</span>
         <span className="relative min-w-0">
           <span className={cn('block truncate', burst && 'profile-pop')}>{label}</span>
           {burst && <span aria-hidden="true" className="profile-burst" data-testid="profile-burst">
@@ -125,10 +123,10 @@ export function SessionProfileMenu({ threadId, automatic, active, restore, disab
       </button>
 
       {expanded && createPortal(
-        <div id={id} ref={popup} role="dialog" aria-labelledby={id + '-auto'} data-testid="profile-menu"
+        <div id={id} ref={popup} role="dialog" aria-label={t('chooseProfile', lang)} data-testid="profile-menu"
           className="fixed z-50 w-[192px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-primary)] p-1.5 text-xs text-[var(--color-text-primary)] shadow-xl"
           onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close() } }}>
-          <label className={cn(row, 'cursor-pointer justify-between')}>
+          {offerAuto && <label className={cn(row, 'cursor-pointer justify-between')}>
             <span className="min-w-0"><span id={id + '-auto'} className="font-semibold">{t('autoProfile', lang)}</span>
               <span className="mt-1 block leading-relaxed text-[var(--color-text-secondary)]" id={id + '-hint'}>{hint}</span>
             </span>
@@ -138,17 +136,17 @@ export function SessionProfileMenu({ threadId, automatic, active, restore, disab
               'flex h-[18px] w-[30px] shrink-0 items-center rounded-full p-0.5 peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--color-accent)] peer-focus-visible:ring-offset-2',
               automatic ? 'justify-end bg-[var(--color-accent)]' : 'bg-slate-500',
             )}><span className="h-3.5 w-3.5 rounded-full bg-white" /></span>
-          </label>
-          <div className="mt-1 border-t border-[var(--color-border)] px-2.5 pt-2 pb-1 text-[var(--color-text-secondary)]">{t('profilePin', lang)}</div>
+          </label>}
+          {offerAuto && <div className="my-1 border-t border-[var(--color-border)]" />}
           {options.map(p => (
             <div key={p.id} className="flex items-center">
-              <button type="button" data-profile-id={p.id} aria-pressed={!automatic && active === p.id}
+              <button type="button" data-profile-id={p.id} aria-pressed={active === p.id}
                 className={cn(row, 'min-w-0 aria-pressed:bg-[var(--color-accent)]/10')}
-                title={p.description || p.name}
+                title={p.slug && p.description ? p.name + ' · ' + p.description : p.description || p.name}
                 onClick={() => { select(p.id); close() }}>
                 <span className="truncate">{p.name}</span>
-                {(p.id === 'team' || (p.slug && !p.description)) && <span className="shrink-0 text-[11px] text-[var(--color-text-secondary)]">{t('profileManualOnly', lang)}</span>}
-                {!automatic && active === p.id && <span className="ml-auto" aria-hidden="true">✓</span>}
+                {offerAuto && (p.id === 'team' || (p.slug && !p.description)) && <span className="shrink-0 text-[11px] text-[var(--color-text-secondary)]">{t('profileManualOnly', lang)}</span>}
+                {active === p.id && <span className="ml-auto shrink-0" aria-hidden="true">✓</span>}
               </button>
               {p.slug && <button type="button" className="shrink-0 rounded p-2 hover:bg-[var(--color-bg-hover)]"
                 aria-label={t('customProfileEditHint', lang) + ': ' + p.name}

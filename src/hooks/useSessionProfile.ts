@@ -25,5 +25,5 @@ export function useSessionProfile(threadId: string | null, selected: AgentProfil
     ? 'research' : manualProfile(selected) ?? activeAutoProfile
   // Legacy chats can have no preference. While Auto is enabled let the engine
   // restore their profile, rather than overriding it with an explicit default.
-  return { enabled, automatic, resolved, currentProfile, activeAutoProfile, requestProfile: enabled ? selected : currentProfile }
+  return { enabled, automatic, currentProfile, activeAutoProfile, requestProfile: enabled ? selected : currentProfile }
 }

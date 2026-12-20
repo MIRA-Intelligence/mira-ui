@@ -158,7 +158,7 @@ export function PipelineProgress() {
   const moduleSelected = useWorkflowStore((s) => (
     !isChatMode && !!selectedTaskId && !!s.selectedRunByProject[selectedTaskId]
   ))
-  const { enabled: autoEnabled, automatic, resolved, activeAutoProfile, currentProfile } =
+  const { enabled: autoEnabled, automatic, activeAutoProfile, currentProfile } =
     useSessionProfile(threadId, selection, moduleSelected)
   const restoreProfile = remembered && (!isCustomAgentProfile(remembered)
     || customProfiles.some((p) => p.id === remembered)) ? remembered : activeAutoProfile
@@ -193,12 +193,23 @@ export function PipelineProgress() {
     }
   }
 
+  // Auto is a first-message option. A manual first turn also closes it.
+  // The optimistic user entry can arrive before the Engine's decision.
+  const offerAuto = useAgentStore(s => {
+    if (moduleSelected) return false
+    if (!threadId) return true
+    if (s.autoBySession[threadId]) return false
+    return !s.logsByProject[threadId]?.some(entry =>
+      entry.type === 'response' && !(entry.metadata?._user && s.streamingBySession[threadId]),
+    )
+  })
   const agentProfileBar = autoEnabled && supportsAuto && sessionAuto ? (
     <SessionProfileMenu
       key={JSON.stringify([workspaceKey, appMode, threadId, moduleSelected])}
       threadId={threadId}
       automatic={automatic}
-      active={automatic && !resolved ? undefined : manualProfile(currentProfile)}
+      offerAuto={offerAuto}
+      active={automatic && offerAuto ? undefined : manualProfile(currentProfile)}
       restore={restoreProfile}
       disabled={!canSwitchProfile}
       moduleSelected={moduleSelected}
