@@ -320,6 +320,70 @@ describe('LocalEngineManager', () => {
       expect(raw).not.toHaveBeenCalled()
     })
 
+    it('announces an update while waiting for an older engine to check ownership', async () => {
+      await register({ engine_sha256: 'old' })
+      const manager = new LocalEngineManager()
+      const status = vi.spyOn(manager, 'status').mockImplementation(async () => {
+        expect(manager.getState()).toMatchObject({ operation: 'update', phase: 'checking' })
+        return { result: { ...result, ok: false }, payload: null }
+      })
+      const install = vi.spyOn(manager, 'installService')
+      expect(await manager.bootstrapLocalEngine()).toMatchObject({ operation: 'update', phase: 'error' })
+      expect(status).toHaveBeenCalledOnce()
+      expect(install).not.toHaveBeenCalled()
+    })
+
+    async function enableCheckedUpdate() {
+      await writeFile(path.join(tempDir, 'mira-engine.manifest.json'), JSON.stringify({
+        sha256: 'bundle', checkedLaunchdUpdate: true,
+      }))
+    }
+
+    it('shares one checked install between simultaneous requests and verifies the new boot', async () => {
+      await enableCheckedUpdate()
+      await register({ engine_sha256: 'old' })
+      const manager = new LocalEngineManager()
+      const cli = vi.spyOn(manager, 'runCommand').mockImplementation(async () => {
+        expect(manager.getState()).toMatchObject({ operation: 'update', phase: 'updating' })
+        await register({})
+        return result
+      })
+      const states = await Promise.all([manager.bootstrapLocalEngine(), manager.bootstrapLocalEngine()])
+      expect(states.map(s => s.phase)).toEqual(['ready', 'ready'])
+      expect(cli).toHaveBeenCalledOnce()
+      expect(cli.mock.calls[0][0]).toEqual(expect.arrayContaining(['install-service', '--checked-update']))
+    })
+
+    it.each(['old process', 'missing state', 'stale state'])('rejects a healthy endpoint with %s', async (scenario) => {
+      await enableCheckedUpdate()
+      await register({ engine_sha256: 'old' })
+      const manager = new LocalEngineManager()
+      vi.spyOn(manager, 'runCommand').mockImplementation(async () => {
+        if (scenario === 'old process') {
+          await register({})
+          vi.mocked(globalThis.fetch).mockImplementation(async () => Response.json({
+            engine_sha256: 'bundle', engine_sha256_at_boot: 'old',
+          }))
+        } else if (scenario === 'missing state') {
+          await rm(path.join(tempDir, '.mira/runtime/agent-service-state.json'))
+        }
+        return result
+      })
+      expect(await manager.bootstrapLocalEngine()).toMatchObject({ operation: 'update', phase: 'error' })
+    })
+
+    it('never retries a rejected checked update as an unchecked install', async () => {
+      await enableCheckedUpdate()
+      await register({ engine_sha256: 'old' })
+      const manager = new LocalEngineManager()
+      const cli = vi.spyOn(manager, 'runCommand').mockResolvedValue({
+        ...result, ok: false, code: 1, stderr: 'another installation',
+      })
+      expect(await manager.bootstrapLocalEngine()).toMatchObject({ operation: 'update', phase: 'error' })
+      expect(cli).toHaveBeenCalledOnce()
+      expect(cli.mock.calls[0][0]).toContain('--checked-update')
+    })
+
     it('rejects a healthy response from an old executable after updating registration', async () => {
       const manager = new LocalEngineManager()
       const stale = await register({ engine_executable: '/dev-build/mira-engine' })

@@ -23,5 +23,21 @@ if [[ "$kind" == bundle ]]; then
   engine="${apps[0]}/Resources/bundled-engine/darwin/mira-engine"
   lipo "$engine" -verify_arch "$(uname -m)"
   shasum -a 256 "$engine"
+  if [[ -d "$(dirname "$engine")/_internal" || -n "${MIRA_ENGINE_LOCAL_DIR:-}" ]]; then
+    node --input-type=module - "$(dirname "$engine")" <<'JS'
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { sha256Directory } from './scripts/engine-payload-hash.mjs'
+
+const dir = process.argv[2]
+const exclude = ['mira-engine.manifest.json', 'mira-engine.feedback.json'].map(file => path.join(dir, file))
+const manifest = JSON.parse(await readFile(exclude[0], 'utf8'))
+assert.equal(manifest.checkedLaunchdUpdate, true)
+const actual = await sha256Directory(dir, { exclude, includeLinks: true })
+assert.equal(actual.sha256, manifest.sha256, 'Packaged Engine directory changed during bundling')
+assert.equal(actual.size, manifest.size)
+JS
+  fi
 fi
 echo "Verified MIRA $kind $DESKTOP_VERSION for macOS $arch"

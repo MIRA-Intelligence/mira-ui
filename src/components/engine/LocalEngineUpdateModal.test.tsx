@@ -31,6 +31,18 @@ describe('LocalEngineUpdateModal', () => {
     expect(screen.getByText(/usr\/local\/bin\/mira/)).toBeInTheDocument()
   })
 
+  it.each([
+    ['checking', '正在核对本机服务的配置和归属'],
+    ['updating', '正在更新本机服务'],
+    ['starting', '正在启动并验证新版本'],
+  ])('shows the current update step in Chinese during %s', (phase, text) => {
+    useSettingsStore.setState({
+      language: 'zh', deploymentMode: 'localBundle', localEngineOperation: 'update', localEnginePhase: phase,
+    } as never)
+    render(<LocalEngineUpdateModal />)
+    expect(screen.getByText(text)).toBeInTheDocument()
+  })
+
   it('shows the failed state and opens settings', () => {
     const openSettings = vi.fn()
     useSettingsStore.setState({
