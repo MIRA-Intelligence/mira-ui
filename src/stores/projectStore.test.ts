@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useSettingsStore } from './settingsStore'
 import { useAgentStore } from './agentStore'
 import { useProjectStore } from './projectStore'
 
@@ -116,6 +117,19 @@ describe('projectStore runtime preferences', () => {
     await previousWorkspace
     expect(useProjectStore.getState().tasks).toEqual([])
     expect(useProjectStore.getState().agentProfile).toBe('auto')
+  })
+
+  it('creates a manual Normal project when Auto Profile is off without changing automatic execution', async () => {
+    const create = vi.fn().mockResolvedValue(Response.json({ id: 'PRJ-0002', display_name: 'New' }))
+    vi.stubGlobal('fetch', create)
+    useSettingsStore.setState({ autoProfileEnabled: false })
+    try {
+      await useProjectStore.getState().createProjectShell('New')
+      expect(JSON.parse(create.mock.calls[0][1].body)).toMatchObject({ agent_profile: 'normal', run_mode: 'auto' })
+      expect(useProjectStore.getState().agentProfile).toBe('normal')
+    } finally {
+      useSettingsStore.setState({ autoProfileEnabled: true })
+    }
   })
 
   it('keeps one project entry when reusing an already registered directory', async () => {

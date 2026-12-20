@@ -204,6 +204,59 @@ describe('PipelineProgress agent profile switch', () => {
     expect(screen.queryByRole('button', { name: 'Auto' })).toBeNull()
   })
 
+  it('only bursts on live decisions, never on history restore, pins or repeated deltas', () => {
+    useProfilesStore.setState({ sessionAuto: true })
+    const id = useChatStore.getState().createChat()
+    const { unmount } = render(<PipelineProgress />)
+    const burst = () => screen.queryByTestId('profile-burst')
+    const stream = () => useAgentStore.getState().handleWsMessage({
+      type: 'stream_delta', session_id: id, content: 'ok', metadata: { effective_agent_profile: 'engineer' },
+    })
+    act(() => useAgentStore.getState().rememberAuto(id, 'normal'))
+    expect(burst()).toBeNull()
+    vi.useFakeTimers()
+    try {
+      act(stream)
+      expect(burst()).toHaveAttribute('aria-hidden', 'true')
+      act(() => vi.advanceTimersByTime(750))
+    } finally {
+      vi.useRealTimers()
+    }
+    act(stream)
+    expect(burst()).toBeNull()
+    act(() => useChatStore.getState().setChatProfile(id, 'research'))
+    act(() => useChatStore.getState().setChatProfile(id, 'auto'))
+    expect(burst()).toBeNull()
+    unmount()
+    useProfilesStore.setState({ sessionAuto: true })
+    render(<PipelineProgress />)
+    expect(burst()).toBeNull()
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    act(() => useAgentStore.getState().rememberAuto(id, 'research', true))
+    expect(screen.getByTestId('profile-trigger')).toHaveTextContent('Research')
+    expect(burst()).toBeNull()
+  })
+
+  it('restores the manual toolbar and keeps resolved and manual profiles independent of run mode', () => {
+    useProfilesStore.setState({ sessionAuto: true })
+    const id = useChatStore.getState().createChat()
+    useAgentStore.getState().rememberAuto(id, 'engineer')
+    useProjectStore.setState({ mode: 'auto' })
+    render(<PipelineProgress />)
+    act(() => useSettingsStore.getState().setAutoProfileEnabled(false))
+    expect(screen.queryByTestId('profile-trigger')).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: 'Auto' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Engineer' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Team' }))
+    act(() => useSettingsStore.getState().setAutoProfileEnabled(true))
+    expect(screen.getByTestId('profile-trigger')).toHaveTextContent('Team')
+    expect(screen.getByTestId('profile-trigger')).toHaveAttribute('data-auto', 'false')
+    act(() => useSettingsStore.getState().setAutoProfileEnabled(false))
+    act(() => { useChatStore.getState().createChat() })
+    expect(screen.getByRole('button', { name: 'Normal' })).toHaveAttribute('aria-pressed', 'true')
+    expect(useProjectStore.getState().mode).toBe('auto')
+  })
+
   it('shows a stable session decision through follow-ups, pins and workspace changes', () => {
     useProjectStore.setState({ appMode: 'normal', mode: 'manual' })
     useProfilesStore.setState({ sessionAuto: true, builtinDescriptions: { engineer: 'Build and test software' } })

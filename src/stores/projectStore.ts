@@ -1,3 +1,4 @@
+import { profileForRequest } from '@/lib/profileChoice'
 import { create } from 'zustand'
 import { isValidAgentProfile, manualProfile, type ManualAgentProfile } from '@/types'
 import type {
@@ -616,9 +617,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   createProject: async (input) => {
     const current = get()
     const mode = normalizeRunMode(current.mode, 'auto')
-    const agentProfile = normalizeAgentProfile(input.agentProfile ?? (
-      current.appMode === 'project' && !current.selectedTaskId ? current.agentProfile : 'auto'
-    ))
+    const draft = current.appMode === 'project' && !current.selectedTaskId ? current.agentProfile : 'auto'
+    const agentProfile = profileForRequest(normalizeAgentProfile(input.agentProfile ?? draft))
     const contractVersion = normalizeContractVersion(
       input.contractVersion ?? current.contractVersion,
       current.contractVersion,
@@ -827,7 +827,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       user_id: 'ui_user',
       loop_mode: 'project',
       mode,
-      agent_profile: agentProfile,
+      agent_profile: profileForRequest(agentProfile, 'research'),
       answers,
     })
     void markSessionPendingSafe(selectedTaskId)
@@ -843,7 +843,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       user_id: 'ui_user',
       loop_mode: 'project',
       mode,
-      agent_profile: agentProfile,
+      agent_profile: profileForRequest(agentProfile, 'research'),
       decision,
       feedback,
     })

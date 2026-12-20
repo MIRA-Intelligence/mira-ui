@@ -1,3 +1,4 @@
+import { profileForRequest } from '@/lib/profileChoice'
 import { create } from 'zustand'
 import { newChatSessionId } from '@/lib/sessions'
 import { useProjectStore } from '@/stores/projectStore'
@@ -131,7 +132,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       updatedAt: now,
       // Newly created chats start with the switcher's visible default. Only
       // restored legacy threads need to infer a missing profile from history.
-      agentProfile: options?.agentProfile ?? 'auto',
+      agentProfile: profileForRequest(options?.agentProfile ?? 'auto'),
     }
     set((s) => {
       const chats = [chat, ...s.chats]

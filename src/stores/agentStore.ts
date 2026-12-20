@@ -45,7 +45,8 @@ export interface TurnActivity {
 interface AgentState {
   activityBySession: Record<string, TurnActivity>
   autoBySession: Record<string, ManualAgentProfile>
-  rememberAuto: (sessionId: string, profile: unknown) => void
+  lastAutoDecision?: { sessionId: string; profile: ManualAgentProfile }
+  rememberAuto: (sessionId: string, profile: unknown, live?: boolean) => void
   logsByProject: Record<string, LogEntry[]>
   // Per-session streaming flag. The engine multiplexes many sessions over one
   // socket, so a single global flag leaks one session's activity into every
@@ -383,10 +384,15 @@ function setSessionStreaming(
 
 export const useAgentStore = create<AgentState>((set, get) => ({
   autoBySession: {},
-  rememberAuto: (id, profile) => {
+  rememberAuto: (id, profile, live = false) => {
     const choice = manualProfile(profile)
     if (!choice || choice === 'team' || get().autoBySession[id] === choice) return
-    set(s => ({ autoBySession: { ...s.autoBySession, [id]: choice } }))
+    set(s => ({
+      autoBySession: { ...s.autoBySession, [id]: choice },
+      // History restores the same badge silently. Repeated stream frames
+      // never produce a new decision, even for a multi-step turn.
+      lastAutoDecision: live ? { sessionId: id, profile: choice } : s.lastAutoDecision,
+    }))
   },
   logsByProject: {},
   streamingBySession: {},
@@ -509,7 +515,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     }
     const workflowRunId = readMetadataString(msg.metadata, 'workflow_run_id')
     if (!workflowRunId && msg.session_id && msg.metadata?.effective_agent_profile && !msg.metadata._plan_event) {
-      get().rememberAuto(sessionId, msg.metadata.effective_agent_profile)
+      get().rememberAuto(sessionId, msg.metadata.effective_agent_profile, true)
     }
     let logSessionId = workflowRunId ? `${sessionId}:run:${workflowRunId}` : sessionId
     if (msg.type === 'stop_ack') {
@@ -1070,6 +1076,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         if (key.startsWith(prefix)) delete lastTurnEnd[key]
       }
       return {
+        lastAutoDecision: state.lastAutoDecision?.sessionId === projectId ? undefined : state.lastAutoDecision,
         autoBySession: withoutSession(state.autoBySession, projectId),
         logsByProject: updated,
         streamingBySession: streaming,
@@ -1097,6 +1104,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set({
       connectionEpoch: get().connectionEpoch + 1,
       autoBySession: {},
+      lastAutoDecision: undefined,
       logsByProject: {},
       streamingBySession: {},
       activeTurnIdBySession: {},

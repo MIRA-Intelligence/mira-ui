@@ -765,6 +765,17 @@ describe('AgentPanel keyboard behavior', () => {
     expect(screen.queryByText('Waiting for a reply')).toBeNull()
   })
 
+  it('sends a concrete profile if Auto is disabled after a session was created', () => {
+    const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}))
+    const id = useChatStore.getState().createChat()
+    useSettingsStore.setState({ autoProfileEnabled: false })
+    render(<AgentPanel />)
+    fireEvent.change(screen.getByTestId('agent-composer-input'), { target: { value: 'First turn' } })
+    fireEvent.click(screen.getByTestId('agent-send'))
+    expect(send.mock.calls.at(-1)?.[0]).toMatchObject({ session_id: id, agent_profile: 'normal' })
+  })
+
   it('sends a fresh Quick Chat with the Auto default and no previous Team run metadata', () => {
     const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}))

@@ -8,6 +8,7 @@ import { useSettingsStore, type Language } from '@/stores/settingsStore'
 import { wsClient } from '@/services/websocket'
 import { fetchSessionHistory } from '@/services/api'
 import { readDeliveries, type DeliveryAttachment } from '@/services/deliveries'
+import { useSessionProfile } from '@/hooks/useSessionProfile'
 import { useConnectedEngine } from '@/hooks/useConnectedEngine'
 import { isAdmin } from '@/lib/teamServerProtocol'
 import { useTeamServerStore } from '@/stores/teamServerStore'
@@ -933,10 +934,12 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   const touchChat = useChatStore((s) => s.touchChat)
   const isChat = appMode === 'normal'
   // Historical role labels belong to individual entries, not to the next turn.
-  const profile = isChat ? activeChatProfile : activeProjectProfile
-  const isTeamProfile = profile === 'team'
   // The active surface is either a research project or a Quick Chat thread.
   const sessionId = isChat ? activeChatId : selectedTaskId
+  const { requestProfile: profile } = useSessionProfile(
+    sessionId, isChat ? activeChatProfile : activeProjectProfile, !!selectedWorkflowRunId,
+  )
+  const isTeamProfile = profile === 'team'
   const conversationId = sessionId && !isChat && selectedWorkflowRunId
     ? `${sessionId}:run:${selectedWorkflowRunId}`
     : sessionId

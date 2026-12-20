@@ -51,6 +51,14 @@ describe('settingsStore', () => {
     vi.unstubAllGlobals()
   })
 
+  it('restores the global Auto Profile preference after restart', async () => {
+    expect(useSettingsStore.getState().autoProfileEnabled).toBe(true)
+    useSettingsStore.getState().setAutoProfileEnabled(false)
+    vi.resetModules()
+    const { useSettingsStore: restored } = await import('./settingsStore')
+    expect(restored.getState().autoProfileEnabled).toBe(false)
+  })
+
   it('defaults to light theme with quiet optional history and prerelease updates off', () => {
     const state = useSettingsStore.getState()
 

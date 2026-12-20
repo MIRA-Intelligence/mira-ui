@@ -98,6 +98,25 @@ describe('SettingsModal remote runtime config', () => {
     })
   })
 
+  it('saves Auto Profile only on Save and keeps it enabled by default', () => {
+    vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+    render(<SettingsModal />)
+    const general = () => fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    const toggle = () => screen.getByRole('switch', { name: 'Auto Profile' })
+    general()
+    expect(toggle()).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(toggle())
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(useSettingsStore.getState().autoProfileEnabled).toBe(true)
+    act(() => useSettingsStore.getState().openSettings())
+    general()
+    fireEvent.click(toggle())
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(useSettingsStore.getState().autoProfileEnabled).toBe(false)
+    expect(probeEngineCompatibility).not.toHaveBeenCalled()
+  })
+
   it('keeps edits while navigating and applies Save or Cancel across tabs', async () => {
     useSettingsStore.setState({ sendShortcut: 'enter' })
     vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))

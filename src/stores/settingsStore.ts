@@ -105,6 +105,7 @@ interface SettingsState {
   serverUsername: string
   showProgressMessages: boolean
   showToolCallHistory: boolean
+  autoProfileEnabled: boolean
   // Stream assistant replies token-by-token. Default on for responsiveness.
   streamResponses: boolean
   sendShortcut: SendShortcut
@@ -149,6 +150,7 @@ interface SettingsState {
   setEngineAuthRejected: (rejected: boolean) => void
   setShowProgressMessages: (v: boolean) => void
   setShowToolCallHistory: (v: boolean) => void
+  setAutoProfileEnabled: (v: boolean) => void
   setStreamResponses: (v: boolean) => void
   setSendShortcut: (v: SendShortcut) => void
   setReceivePrereleases: (v: boolean) => void
@@ -450,6 +452,9 @@ function loadPersisted(): Partial<SettingsState> {
     if (typeof parsed.showToolCallHistory === 'boolean') {
       sanitized.showToolCallHistory = parsed.showToolCallHistory
     }
+    if (typeof parsed.autoProfileEnabled === 'boolean') {
+      sanitized.autoProfileEnabled = parsed.autoProfileEnabled
+    }
     if (typeof parsed.streamResponses === 'boolean') {
       sanitized.streamResponses = parsed.streamResponses
     }
@@ -484,6 +489,7 @@ function persist(state: SettingsState) {
     serverUsername,
     showProgressMessages,
     showToolCallHistory,
+    autoProfileEnabled,
     streamResponses,
     sendShortcut,
     receivePrereleases,
@@ -506,6 +512,7 @@ function persist(state: SettingsState) {
       serverUsername,
       showProgressMessages,
       showToolCallHistory,
+      autoProfileEnabled,
       streamResponses,
       sendShortcut,
       receivePrereleases,
@@ -561,6 +568,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   serverUsername: saved.serverUsername ?? '',
   showProgressMessages: saved.showProgressMessages ?? true,
   showToolCallHistory: saved.showToolCallHistory ?? DEFAULT_SHOW_TOOL_CALL_HISTORY,
+  autoProfileEnabled: saved.autoProfileEnabled ?? true,
   streamResponses: saved.streamResponses ?? true,
   sendShortcut: saved.sendShortcut ?? 'enter',
   receivePrereleases: saved.receivePrereleases ?? false,
@@ -825,6 +833,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   )),
   setShowProgressMessages: (v) => { set({ showProgressMessages: v }); persist(get()) },
   setShowToolCallHistory: (v) => { set({ showToolCallHistory: v }); persist(get()) },
+  setAutoProfileEnabled: (v) => { set({ autoProfileEnabled: v }); persist(get()) },
   setStreamResponses: (v) => { set({ streamResponses: v }); persist(get()) },
   setSendShortcut: (v) => { set({ sendShortcut: v }); persist(get()) },
   setReceivePrereleases: (v) => { set({ receivePrereleases: v }); persist(get()) },

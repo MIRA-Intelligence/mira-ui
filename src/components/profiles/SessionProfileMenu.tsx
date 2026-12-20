@@ -1,7 +1,8 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { t, type I18nKey } from '@/i18n'
 import { cn } from '@/lib/utils'
+import { useAgentStore } from '@/stores/agentStore'
 import { useProfilesStore } from '@/stores/profilesStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { AgentProfile, BuiltinAgentProfile, ManualAgentProfile } from '@/types'
@@ -11,7 +12,8 @@ const names: Record<BuiltinAgentProfile, I18nKey> = {
 }
 const row = 'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--color-bg-hover)] focus-visible:outline-[var(--color-accent)]'
 
-export function SessionProfileMenu({ automatic, active, restore, disabled, moduleSelected, select }: {
+export function SessionProfileMenu({ threadId, automatic, active, restore, disabled, moduleSelected, select }: {
+  threadId: string | null
   automatic: boolean
   active?: ManualAgentProfile
   restore: ManualAgentProfile
@@ -23,6 +25,24 @@ export function SessionProfileMenu({ automatic, active, restore, disabled, modul
   const custom = useProfilesStore(s => s.customProfiles)
   const descriptions = useProfilesStore(s => s.builtinDescriptions)
   const [open, setOpen] = useState(false)
+  const decision = useAgentStore(s => s.lastAutoDecision)
+  const previous = useRef(decision)
+  const [burstFor, setBurstFor] = useState<ManualAgentProfile>()
+  const burst = automatic && !!burstFor && burstFor === active
+  useLayoutEffect(() => {
+    // Mounting a different session or restoring a pin is not a new decision.
+    if (decision === previous.current) return
+    previous.current = decision
+    if (!automatic || moduleSelected || !decision || decision.sessionId !== threadId ||
+      decision.profile !== active || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    setBurstFor(decision.profile)
+  }, [decision, active, automatic, moduleSelected, threadId])
+  useLayoutEffect(() => {
+    if (!burstFor) return
+    if (!burst) { setBurstFor(undefined); return }
+    const cleanup = window.setTimeout(() => setBurstFor(undefined), 700)
+    return () => window.clearTimeout(cleanup)
+  }, [burstFor, burst])
   const trigger = useRef<HTMLButtonElement>(null)
   const popup = useRef<HTMLDivElement>(null)
   const id = useId()
@@ -82,7 +102,8 @@ export function SessionProfileMenu({ automatic, active, restore, disabled, modul
           if (e.key === 'Escape') close()
         }}
         className={cn(
-          'inline-flex h-[30px] items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-medium hover:border-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-60',
+          'inline-flex h-[30px] items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-medium hover:border-[var(--color-accent)] disabled:cursor-not-allowed',
+          !burst && 'disabled:opacity-60',
           lang === 'zh' ? 'w-[127px]' : 'w-[178px]',
           automatic ? 'border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10'
             : 'border-[var(--color-border)] bg-[var(--color-bg-tertiary)]',
@@ -94,7 +115,12 @@ export function SessionProfileMenu({ automatic, active, restore, disabled, modul
           {t(automatic ? 'autoProfile' : 'profilePinned', lang)}
         </span>
         <span aria-hidden="true">·</span>
-        <span className="truncate">{label}</span>
+        <span className="relative min-w-0">
+          <span className={cn('block truncate', burst && 'profile-pop')}>{label}</span>
+          {burst && <span aria-hidden="true" className="profile-burst" data-testid="profile-burst">
+            {Array.from({ length: 10 }, (_, i) => <i key={i} style={{ '--angle': (18 + 36 * i) + 'deg' } as CSSProperties} />)}
+          </span>}
+        </span>
         <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={cn('shrink-0', expanded && 'rotate-180')}><path d="m6 9 6 6 6-6" /></svg>
       </button>
 

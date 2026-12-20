@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useShallow } from 'zustand/react/shallow'
+import { useSessionProfile } from '@/hooks/useSessionProfile'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSettingsStore, type Language } from '@/stores/settingsStore'
 import { useUiStore, type PromotionRequest } from '@/stores/uiStore'
@@ -43,6 +44,8 @@ export function CreateProjectDialog({ onClose, promotion }: {
   // The folder is in the vault: creating the project needs the user's consent.
   const [vaultFolder, setVaultFolder] = useState<{ projectDir: string; vault: string } | null>(null)
   const submitting = useRef(false)
+  const sourceProfile = useChatStore(s => promotion && s.chats.find(chat => chat.id === promotion.chatId)?.agentProfile)
+  const { requestProfile } = useSessionProfile(promotion?.chatId ?? null, sourceProfile ?? 'auto', false)
   const promotionStage = promotion && PIPELINE_STAGES.find((stage) => stage.moduleType === promotion.moduleType)
   const formRef = useRef<HTMLFormElement>(null)
   const parentDir = customDirAllowed ? (parent ?? defaultParent) : defaultParent
@@ -82,7 +85,7 @@ export function CreateProjectDialog({ onClose, promotion }: {
         projectId,
         projectParentDir: customDirAllowed ? parentDir.trim() : undefined,
         ...(promotion && {
-          agentProfile: useChatStore.getState().chats.find((chat) => chat.id === promotion.chatId)?.agentProfile ?? 'auto',
+          agentProfile: requestProfile,
         }),
         ...(existingDir ? { allowExistingDir: true } : {}),
         ...(vaultFolder ? { vaultConsent: true } : {}),

@@ -53,6 +53,7 @@ type SettingsDraft = {
   serverUrl: string
   showProgressMessages: boolean
   showToolCallHistory: boolean
+  autoProfileEnabled: boolean
   streamResponses: boolean
   sendShortcut: SendShortcut
   receivePrereleases: boolean
@@ -85,6 +86,7 @@ type SettingsDraftSource = Pick<
   | 'serverUrl'
   | 'showProgressMessages'
   | 'showToolCallHistory'
+  | 'autoProfileEnabled'
   | 'streamResponses'
   | 'sendShortcut'
   | 'receivePrereleases'
@@ -109,6 +111,7 @@ function createDraft(store: SettingsDraftSource): SettingsDraft {
     serverUrl: store.serverUrl ?? '',
     showProgressMessages: store.showProgressMessages,
     showToolCallHistory: store.showToolCallHistory ?? false,
+    autoProfileEnabled: store.autoProfileEnabled,
     streamResponses: store.streamResponses ?? true,
     sendShortcut: store.sendShortcut ?? 'enter',
     receivePrereleases: store.receivePrereleases ?? false,
@@ -200,6 +203,7 @@ export function SettingsModal() {
       serverUrl: s.serverUrl,
       showProgressMessages: s.showProgressMessages,
       showToolCallHistory: s.showToolCallHistory,
+      autoProfileEnabled: s.autoProfileEnabled,
       streamResponses: s.streamResponses,
       sendShortcut: s.sendShortcut,
       receivePrereleases: s.receivePrereleases,
@@ -207,6 +211,7 @@ export function SettingsModal() {
       setLanguage: s.setLanguage,
       setShowProgressMessages: s.setShowProgressMessages,
       setShowToolCallHistory: s.setShowToolCallHistory,
+      setAutoProfileEnabled: s.setAutoProfileEnabled,
       setStreamResponses: s.setStreamResponses,
       setSendShortcut: s.setSendShortcut,
       setReceivePrereleases: s.setReceivePrereleases,
@@ -511,6 +516,7 @@ export function SettingsModal() {
       store.setLanguage(draft.language)
       store.setShowProgressMessages(draft.showProgressMessages)
       store.setShowToolCallHistory(draft.showToolCallHistory)
+      store.setAutoProfileEnabled(draft.autoProfileEnabled)
       store.setStreamResponses(draft.streamResponses)
       store.setSendShortcut(draft.sendShortcut)
       store.setReceivePrereleases(draft.receivePrereleases)
@@ -952,6 +958,16 @@ export function SettingsModal() {
 
             <ToggleRow
               className="mt-4"
+              label={t('autoProfileSetting', curLang)}
+              checked={draft.autoProfileEnabled}
+              onToggle={() => setDraft(current => ({ ...current, autoProfileEnabled: !current.autoProfileEnabled }))}
+            />
+            <p className="text-xs text-[var(--color-text-secondary)] mt-1">
+              {t('autoProfileSettingHint', curLang)}
+            </p>
+
+            <ToggleRow
+              className="mt-4"
               label={t('progressMessages', curLang)}
               checked={draft.showProgressMessages}
               onToggle={() => setDraft((current) => ({ ...current, showProgressMessages: !current.showProgressMessages }))}
@@ -1238,6 +1254,7 @@ function ToggleRow(
       <button
         type="button"
         role="switch"
+        aria-label={label}
         aria-checked={checked}
         onClick={onToggle}
         className={cn(

@@ -174,3 +174,57 @@ html, body, #root {
   margin: 0.2em 0;
   text-align: left;
 }
+
+/* Keep the profile text ellipsized, but let the small confirmation ring
+   and sparks travel outside its bounds without moving the toolbar. */
+.profile-burst {
+  position: absolute;
+  inset: -7px -5px;
+  pointer-events: none;
+  animation: profile-burst 650ms ease-out both;
+}
+.profile-burst::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  border-radius: 100%;
+  border: 1.5px solid var(--color-accent);
+  animation: profile-ring 380ms ease-out both;
+}
+.profile-burst i {
+  position: absolute;
+  left: calc(50% + 50% * cos(var(--angle)));
+  top: calc(50% + 50% * sin(var(--angle)));
+  width: 4px;
+  height: 4px;
+  border-radius: 100%;
+  translate: -50% -50%;
+  background: var(--color-accent);
+  animation: profile-spark 520ms 65ms ease-out both;
+}
+.profile-burst i:nth-child(even) { background: #14b8a6; animation-delay: 115ms; }
+.profile-burst i:nth-child(3n) { background: #a78bfa; }
+.profile-pop { animation: profile-pop 480ms ease-out; }
+@keyframes profile-pop {
+  0% { transform: scale(.85); }
+  40% { transform: scale(1.13); color: var(--profile-auto-text); }
+  70% { transform: scale(.97); }
+  100% { transform: scale(1); }
+}
+@keyframes profile-burst {
+  0% { transform: scale(.58); }
+  45% { transform: scale(1); }
+  100% { transform: scale(1.26); }
+}
+@keyframes profile-ring {
+  from { opacity: .85; transform: scale(.75); }
+  to { opacity: 0; transform: scale(1.05); }
+}
+@keyframes profile-spark {
+  0%, 100% { opacity: 0; transform: scale(0); }
+  33% { opacity: 1; transform: scale(1.2); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .profile-pop { animation: none; }
+  .profile-burst { display: none; }
+}
