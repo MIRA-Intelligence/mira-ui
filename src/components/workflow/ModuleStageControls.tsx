@@ -1,3 +1,4 @@
+import { profileForRequest } from '@/lib/profileChoice'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { JournalTargetSelect } from './JournalTargetSelect'
 import { journalSelection, type JournalProfile } from '@/services/journals'
@@ -228,7 +229,7 @@ export function ModuleStageControls() {
     }
 
     const moduleData: Record<string, unknown> = {
-      agent_profile: agentProfile,
+      agent_profile: profileForRequest(agentProfile, 'research'),
       confirmation_policy: { mode: 'required' },
     }
     if (targetModule === 'experiment') {

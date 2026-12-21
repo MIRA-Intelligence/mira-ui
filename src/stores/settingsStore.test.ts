@@ -51,6 +51,14 @@ describe('settingsStore', () => {
     vi.unstubAllGlobals()
   })
 
+  it('restores the global Auto Profile preference after restart', async () => {
+    expect(useSettingsStore.getState().autoProfileEnabled).toBe(true)
+    useSettingsStore.getState().setAutoProfileEnabled(false)
+    vi.resetModules()
+    const { useSettingsStore: restored } = await import('./settingsStore')
+    expect(restored.getState().autoProfileEnabled).toBe(false)
+  })
+
   it('defaults to light theme with quiet optional history and prerelease updates off', () => {
     const state = useSettingsStore.getState()
 
@@ -58,6 +66,8 @@ describe('settingsStore', () => {
     expect(state.showToolCallHistory).toBe(false)
     expect(state.receivePrereleases).toBe(false)
     expect(state.sendShortcut).toBe('enter')
+    expect(state.voiceMode).toBe('toggle')
+    expect(state.voiceShortcut).toEqual({ kind: 'right_option' })
   })
 
   it('persists user setting changes to local storage', () => {
@@ -67,12 +77,16 @@ describe('settingsStore', () => {
     store.setShowToolCallHistory(true)
     store.setReceivePrereleases(true)
     store.setSendShortcut('shift_enter')
+    store.setVoiceMode('hold')
+    store.setVoiceShortcut({ kind: 'custom', codes: ['ControlRight', 'Space'] })
 
     const persisted = JSON.parse(localStorage.getItem('mira-ui-settings') ?? '{}')
     expect(persisted.theme).toBe('dark')
     expect(persisted.showToolCallHistory).toBe(true)
     expect(persisted.receivePrereleases).toBe(true)
     expect(persisted.sendShortcut).toBe('shift_enter')
+    expect(persisted.voiceMode).toBe('hold')
+    expect(persisted.voiceShortcut).toEqual({ kind: 'custom', codes: ['ControlRight', 'Space'] })
   })
 
   it('switches to local bundle mode with fixed localhost endpoints', () => {

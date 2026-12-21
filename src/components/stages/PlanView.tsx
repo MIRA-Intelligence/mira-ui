@@ -1,3 +1,4 @@
+import { profileForRequest } from '@/lib/profileChoice'
 import { useEffect, useMemo, useState } from 'react'
 import type { ProjectTask, PlanQuestion } from '@/types'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -206,7 +207,7 @@ export function PlanView({ task }: { task: ProjectTask }) {
       user_id: 'ui_user',
       loop_mode: 'project',
       mode: task.runMode ?? mode,
-      agent_profile: task.agentProfile ?? agentProfile,
+      agent_profile: profileForRequest(task.agentProfile ?? agentProfile, 'research'),
     })
   }
 

@@ -1,3 +1,5 @@
+import { VoiceInput, type VoiceInputControls } from './VoiceInput'
+import { voiceShortcutLabel, type VoiceMode } from '@/lib/voiceShortcut'
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react'
 import { useAgentStore, writerTailIndex, type SubagentWait } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
@@ -8,11 +10,13 @@ import { useSettingsStore, type Language } from '@/stores/settingsStore'
 import { wsClient } from '@/services/websocket'
 import { fetchSessionHistory } from '@/services/api'
 import { readDeliveries, type DeliveryAttachment } from '@/services/deliveries'
+import { useSessionProfile } from '@/hooks/useSessionProfile'
 import { useConnectedEngine } from '@/hooks/useConnectedEngine'
 import { isAdmin } from '@/lib/teamServerProtocol'
 import { useTeamServerStore } from '@/stores/teamServerStore'
 import { saveProvidersConfig } from '@/services/runtimeConfig'
 import { LogEntry } from './LogEntry'
+import { toolLabel, TurnActivityLine } from './TurnActivity'
 import {
   extractSpeaker,
   isTeamAgentRole,
@@ -56,10 +60,9 @@ function condenseActivity(text: string, max: number): string {
   return clean.length > max ? `${clean.slice(0, max)}…` : clean
 }
 
-// Derive the operation Mira is running right now from the most recent trailing
-// activity entry. Keep the actual tool-call summary (including useful args)
-// instead of reducing it to just the tool name.
-function deriveActivityLabel(logs: AgentLogEntry[]): string | null {
+// Older engines send a tool hint instead of a structured activity phase.
+// Never copy command arguments or raw paths to the live status line.
+function deriveActivityLabel(logs: AgentLogEntry[], lang: Language): string | null {
   for (let i = writerTailIndex(logs); i >= 0; i = writerTailIndex(logs, i - 1)) {
     const entry = logs[i]
     if (entry.type !== 'tool_call' && entry.type !== 'progress') {
@@ -67,7 +70,11 @@ function deriveActivityLabel(logs: AgentLogEntry[]): string | null {
       break
     }
     const raw = (entry.content ?? '').trim()
-    if (!raw) continue
+    if (!raw || /^mira is working(?:\.\.\.)?$/i.test(raw)) continue
+    if (WAIT_TOOL.test(raw)) return null
+    if (entry.type === 'tool_call' || entry.metadata?._tool_hint) {
+      return toolLabel(raw.match(/^\w+/)?.[0], lang)
+    }
     return condenseActivity(raw, 80)
   }
   return null
@@ -214,9 +221,9 @@ function activeMentionRange(text: string, cursor: number): { start: number; quer
 
 type ComposerMessage = Pick<WsMessage, 'content' | 'selected_skill_ids' | 'media'>
 const BUSY_ACTIONS = {
-  ask: { label: 'busyAsk', hint: 'busyAskHint' },
   steer: { label: 'busySteer', hint: 'busySteerHint' },
   queue: { label: 'busyQueue', hint: 'busyQueueHint' },
+  interrupt: { label: 'busyInterrupt', hint: 'busyInterruptHint' },
 } as const
 
 // Only explicit slash-command syntax and structured payloads require a task.
@@ -226,8 +233,15 @@ function requiresQueue(message: ComposerMessage): boolean {
     || /^\/[a-z][\w-]*(?:\s|$)/i.test(message.content))
 }
 
+// Device-local, in-memory drafts survive a view switch, including interrupted speech.
+const composerDrafts = new Map<string, string>()
+export function clearComposerDrafts() { composerDrafts.clear() }
+
 function ChatComposer({
   sessionId,
+  draftKey,
+  turnSessionId,
+  autoRunning = false,
   isStreaming,
   isStopping,
   lang,
@@ -241,6 +255,9 @@ function ChatComposer({
   onStop,
 }: {
   sessionId: string | null
+  draftKey: string
+  turnSessionId: string | null
+  autoRunning?: boolean
   placeholder?: string
   knowledgeScope: 'project' | 'chat'
   isStreaming: boolean
@@ -250,11 +267,30 @@ function ChatComposer({
   quotedText?: string | null
   onClearQuote?: () => void
   teamMentionsEnabled?: boolean
-  onSend: (message: ComposerMessage, action: BusyAction) => void
+  onSend: (message: ComposerMessage, action: BusyAction, target?: string) => boolean | void
   onStop: () => void
 }) {
-  const [input, setInput] = useState('')
-  const [busyAction, setBusyAction] = useState<BusyAction>('ask')
+  const [input, setInputState] = useState(() => composerDrafts.get(draftKey) ?? '')
+  const setInput = (value: string) => {
+    composerDrafts.delete(draftKey)
+    if (value) composerDrafts.set(draftKey, value)
+    if (composerDrafts.size > 64) composerDrafts.delete(composerDrafts.keys().next().value!)
+    setInputState(value)
+  }
+  const voiceControls = useRef<VoiceInputControls | null>(null)
+  const [voiceStatusTarget, setVoiceStatusTarget] = useState<HTMLDivElement | null>(null)
+  const [moreTools, setMoreTools] = useState(false)
+  const toolsRef = useRef<HTMLDivElement>(null)
+  const voiceMode = useSettingsStore(s => s.voiceMode)
+  const voiceShortcut = useSettingsStore(s => s.voiceShortcut)
+  const zh = lang === 'zh'
+  const taskActive = isStreaming || autoRunning
+  const targetTurn = useAgentStore(s => turnSessionId ? s.activeTurnIdBySession[turnSessionId] : undefined)
+  const primaryIntent = useRef<{ action: string; turn?: string } | null>(null)
+  const [voiceBusy, setVoiceBusy] = useState(false)
+  const primary = isStopping ? 'stopping' : taskActive && (!input.trim() || voiceBusy) ? 'stop' : 'send'
+  const voiceDraft = useRef({ text: '', start: 0, end: 0, mode: 'toggle' as VoiceMode, turn: undefined as string | undefined, streaming: false, action: 'steer' as BusyAction })
+  const [busyAction, setBusyAction] = useState<BusyAction>('steer')
   const busyChat = knowledgeScope === 'chat' && isStreaming && !!sessionId
   const writerId = useAgentStore((s) => busyChat ? s.activeTurnIdBySession[sessionId] : undefined)
   const [selectedSkills, setSelectedSkills] = useState<string[]>([])
@@ -263,7 +299,7 @@ function ChatComposer({
   const [mentionState, setMentionState] = useState<{ start: number; query: string } | null>(null)
   const [mentionIndex, setMentionIndex] = useState(0)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const manualHeight = useRef(40)
+  const manualHeight = useRef(88)
   const resizeDragRef = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null)
   const sendShortcut = useSettingsStore((s) => s.sendShortcut ?? 'enter')
   const engine = useConnectedEngine()?.engine
@@ -314,15 +350,15 @@ function ChatComposer({
   }, [effortInfoOpen])
 
   useEffect(() => {
-    manualHeight.current = 40
-    if (textareaRef.current) textareaRef.current.style.height = '40px'
-    setInput('')
+    manualHeight.current = 88
+    if (textareaRef.current) textareaRef.current.style.height = '88px'
+    setInputState(composerDrafts.get(draftKey) ?? '')
     setSelectedSkills([])
     setSkillPickerOpen(false)
-  }, [sessionId])
+  }, [sessionId, draftKey])
 
   useEffect(() => {
-    setBusyAction('ask')
+    setBusyAction('steer')
   }, [sessionId, busyChat, writerId])
 
   useEffect(() => {
@@ -374,7 +410,7 @@ function ChatComposer({
     resizeDragRef.current = {
       pointerId: event.pointerId,
       startY: event.clientY,
-      startHeight: textarea.getBoundingClientRect().height || 40,
+      startHeight: textarea.getBoundingClientRect().height || 88,
     }
   }
 
@@ -382,7 +418,7 @@ function ChatComposer({
     const drag = resizeDragRef.current
     const textarea = textareaRef.current
     if (!drag || !textarea || drag.pointerId !== event.pointerId) return
-    const nextHeight = Math.min(Math.max(drag.startHeight + drag.startY - event.clientY, 40), 240)
+    const nextHeight = Math.min(Math.max(drag.startHeight + drag.startY - event.clientY, 88), 240)
     manualHeight.current = nextHeight
     textarea.style.height = `${nextHeight}px`
   }
@@ -394,6 +430,14 @@ function ChatComposer({
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
   }
+
+  useEffect(() => {
+    if (!moreTools) return
+    const pointer = (event: PointerEvent) => { if (!toolsRef.current?.contains(event.target as Node)) setMoreTools(false) }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setMoreTools(false) }
+    document.addEventListener('pointerdown', pointer); document.addEventListener('keydown', escape)
+    return () => { document.removeEventListener('pointerdown', pointer); document.removeEventListener('keydown', escape) }
+  }, [moreTools])
 
   const mentionedSkills = useMemo(() => {
     const available = new Set(availableSkills)
@@ -438,12 +482,17 @@ function ChatComposer({
   }, [input, quotedText, selectedSkills, mentionedSkills])
   const queueRequired = busyChat && requiresQueue(draft)
   const effectiveAction = queueRequired ? 'queue' : busyAction
+  const sendState = useRef({ onSend, isStopping, savingEffort, sessionId })
+  sendState.current = { onSend, isStopping, savingEffort, sessionId }
+  const stopTask = () => { voiceControls.current?.interrupt(); onStop() }
+
 
   const sendCurrent = () => {
+    if (voiceBusy) return
     if (!draft.content || !sessionId || isStopping || savingEffort) return
-    onSend(draft, effectiveAction)
-    setBusyAction('ask')
-    manualHeight.current = 40
+    if (onSend(draft, effectiveAction, writerId) === false) return
+    setBusyAction('steer')
+    manualHeight.current = 88
     setInput('')
     setSelectedSkills([])
     onClearQuote?.()
@@ -483,36 +532,25 @@ function ChatComposer({
     .slice(0, 12)
 
   return (
-    <div className="p-3 border-t border-[var(--color-border)] shrink-0">
-      {busyChat && (
-        <div role="group" aria-label={t('busyAction', lang)} data-testid="busy-actions" className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-          <div className="flex flex-wrap gap-0.5 rounded-lg bg-[var(--color-bg-tertiary)] p-0.5">
-            {(['ask', 'steer', 'queue'] as const).map((action) => (
-              <button
-                key={action}
-                type="button"
-                data-busy-action={action}
-                aria-pressed={effectiveAction === action}
-                disabled={isStopping || (queueRequired && action !== 'queue')}
-                onClick={() => setBusyAction(action)}
-                className={cn(
-                  'rounded-md px-2 py-1 font-medium disabled:opacity-50',
-                  effectiveAction === action
-                    ? 'bg-[var(--color-bg-primary)] text-[var(--color-accent)] shadow-sm'
-                    : 'text-[var(--color-text-secondary)] enabled:hover:bg-[var(--color-bg-hover)]',
-                )}
-              >
-                {t(BUSY_ACTIONS[action].label, lang)}
-              </button>
-            ))}
-          </div>
-          <span aria-live="polite" className="text-[var(--color-text-muted)]">
-            {t(queueRequired ? 'busyQueueRequired' : BUSY_ACTIONS[effectiveAction].hint, lang)}
-          </span>
-        </div>
-      )}
+    <div className="shrink-0 border-t border-[var(--color-border)] p-3">
+      {(taskActive || isStopping) && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-secondary)]">
+        <span className="mr-auto flex items-center gap-1.5"><span className="text-[var(--color-accent)]">●</span>{isStopping ? t('stopping', lang) : autoRunning && !isStreaming ? zh ? '自动运行中' : 'Automatic run active' : zh ? '正在执行任务…' : 'Working…'}</span>
+        {busyChat && (!!input.trim() || selectedSkills.length > 0 || voiceBusy) && <div role="group" aria-label={t('busyAction', lang)} data-testid="busy-actions" className="flex items-center gap-1">
+          <select aria-label={t('busyAction', lang)} value={voiceBusy && voiceMode === 'hold' ? busyAction : effectiveAction}
+            disabled={isStopping || voiceBusy || queueRequired}
+            title={t(queueRequired ? 'busyQueueRequired' : BUSY_ACTIONS[effectiveAction].hint, lang)}
+            onChange={e => setBusyAction(e.target.value as BusyAction)}
+            className="max-w-36 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-2 py-1 text-[var(--color-accent)]">
+            {(['steer', 'queue', 'interrupt'] as const).map(action => <option key={action} value={action} disabled={action === 'interrupt' && !writerId}>{t(BUSY_ACTIONS[action].label, lang)}</option>)}
+          </select>
+        </div>}
+        {taskActive && primary === 'send' && <button type="button" data-testid="agent-stop" onClick={stopTask} className="min-h-7 rounded px-1.5 hover:bg-red-500/10 hover:text-red-500">{t('stopCurrentTask', lang)}</button>}
+      </div>}
+      {busyChat && !!input.trim() && <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">{t(queueRequired ? 'busyQueueRequired' : BUSY_ACTIONS[effectiveAction].hint, lang)}</p>}
+      <div className="@container/composer relative rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-primary)] focus-within:border-[var(--color-accent)]">
+        {(quotedText || selectedSkills.length > 0) && <div className="border-b border-[var(--color-border)] px-3 pt-2">
       {quotedText && onClearQuote && (
-        <QuotedSelectionBar text={quotedText} lang={lang} onClear={onClearQuote} />
+        <QuotedSelectionBar text={quotedText} lang={lang} onClear={voiceBusy ? () => {} : onClearQuote} />
       )}
       {selectedSkills.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-1.5">
@@ -520,6 +558,7 @@ function ChatComposer({
             <button
               key={skill}
               type="button"
+              disabled={voiceBusy || isStopping}
               onClick={() => setSelectedSkills((current) => current.filter((item) => item !== skill))}
               className="rounded-full border border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10 px-2 py-0.5 text-[11px] text-[var(--color-accent)]"
               title={t('removeSkill', lang)}
@@ -529,50 +568,9 @@ function ChatComposer({
           ))}
         </div>
       )}
-      <div className="flex items-end gap-2">
-        <div className="relative self-end">
-          <button
-            type="button"
-            disabled={!sessionId || isStopping}
-            onClick={() => setSkillPickerOpen((open) => !open)}
-            className="h-10 rounded-lg border border-[var(--color-border)] px-2 text-sm text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
-            title={t('selectSkill', lang)}
-          >
-            Skill
-          </button>
-          {skillPickerOpen && (
-            <div className="absolute bottom-12 left-0 z-30 w-64 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-2 shadow-xl">
-              <input
-                autoFocus
-                value={skillQuery}
-                onChange={(event) => setSkillQuery(event.target.value)}
-                placeholder={t('searchSkills', lang)}
-                className="mb-2 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-2 py-1.5 text-xs outline-none focus:border-[var(--color-accent)]"
-              />
-              <div className="max-h-48 overflow-y-auto">
-                {filteredSkills.length === 0 ? (
-                  <p className="px-2 py-2 text-xs text-[var(--color-text-muted)]">{t('noSkillsFound', lang)}</p>
-                ) : filteredSkills.map((skill) => (
-                  <button
-                    key={skill}
-                    type="button"
-                    onClick={() => {
-                      setSelectedSkills((current) => [...current, skill])
-                      setSkillQuery('')
-                      setSkillPickerOpen(false)
-                    }}
-                    className="block w-full truncate rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--color-bg-hover)]"
-                  >
-                    ${skill}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-        <KnowledgePicker sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping} />
-        <PrivacyToggle sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping} />
-        <div className="@container/composer relative flex min-w-0 flex-1 items-end rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] focus-within:border-[var(--color-accent)]">
+        </div>}
+        <div ref={setVoiceStatusTarget} />
+        <div className="relative">
           {mentionCandidates.length > 0 && (
             <div
               role="listbox"
@@ -671,40 +669,87 @@ function ChatComposer({
                 : placeholder ?? t(sendShortcut === 'enter' ? 'typeMessage' : 'typeMessageShiftEnter', lang)
               : t('selectProjectFirst', lang)}
             disabled={!sessionId || isStopping}
-            rows={1}
-            className="block h-10 min-h-10 max-h-[240px] min-w-0 flex-1 resize-none overflow-y-auto rounded-lg bg-transparent py-2.5 pl-3 pr-1 text-sm leading-5 text-[var(--color-text-primary)] outline-none placeholder:truncate placeholder:text-[var(--color-text-muted)] disabled:opacity-50"
+            readOnly={voiceBusy}
+            rows={3}
+            className="block h-[88px] min-h-[88px] max-h-[240px] w-full min-w-0 resize-none overflow-y-auto rounded-lg bg-transparent py-3 pl-3 pr-7 text-sm leading-[22px] text-[var(--color-text-primary)] outline-none placeholder:truncate placeholder:text-[var(--color-text-muted)] disabled:opacity-50"
           />
           <button
             type="button"
             aria-label={t('resizeMessageInput', lang)}
             title={t('resizeMessageInput', lang)}
-            disabled={!sessionId || isStopping}
+            disabled={!sessionId || isStopping || voiceBusy}
             onPointerDown={beginResize}
             onPointerMove={continueResize}
             onPointerUp={endResize}
             onPointerCancel={endResize}
-            className="absolute -right-1 -top-3 size-6 cursor-ns-resize touch-none select-none rounded text-[var(--color-text-muted)] hover:text-[var(--color-accent)] focus-visible:text-[var(--color-accent)] focus-visible:outline-[var(--color-accent)] active:text-[var(--color-accent)] disabled:pointer-events-none disabled:opacity-50"
+            className="absolute right-0 top-0 size-6 cursor-ns-resize touch-none select-none rounded text-[var(--color-text-muted)] hover:text-[var(--color-accent)] focus-visible:text-[var(--color-accent)] focus-visible:outline-[var(--color-accent)] active:text-[var(--color-accent)] disabled:pointer-events-none disabled:opacity-50"
           >
-            <svg aria-hidden="true" viewBox="0 0 14 14" className="pointer-events-none absolute right-1 top-3 size-3.5 overflow-visible" fill="none">
+            <svg aria-hidden="true" viewBox="0 0 14 14" className="pointer-events-none absolute right-1 top-1 size-3.5 overflow-visible" fill="none">
               <path d="M1 0h5a8 8 0 0 1 8 8v3" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
             </svg>
           </button>
-          <div ref={effortWrapRef} className="relative mb-1 mr-1.5 shrink-0">
+        </div>
+        <div className="flex min-h-[60px] items-center gap-2 px-2 pb-2 pt-1">
+          <div ref={toolsRef} className="flex min-w-0 flex-1 items-center gap-0.5">
+        <div className="relative self-end">
+          <button
+            type="button"
+            disabled={!sessionId || isStopping || voiceBusy}
+            onClick={() => setSkillPickerOpen((open) => !open)}
+            aria-label={t('selectSkill', lang)}
+            className="flex h-9 items-center gap-1 rounded-md px-2 text-xs text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
+            title={t('selectSkill', lang)}
+          >
+            <span aria-hidden="true">✦</span><span className="hidden @min-[520px]/composer:inline">Skill</span>
+          </button>
+          {skillPickerOpen && (
+            <div className="absolute bottom-12 left-0 z-30 w-64 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-2 shadow-xl">
+              <input
+                autoFocus
+                value={skillQuery}
+                onChange={(event) => setSkillQuery(event.target.value)}
+                placeholder={t('searchSkills', lang)}
+                className="mb-2 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-2 py-1.5 text-xs outline-none focus:border-[var(--color-accent)]"
+              />
+              <div className="max-h-48 overflow-y-auto">
+                {filteredSkills.length === 0 ? (
+                  <p className="px-2 py-2 text-xs text-[var(--color-text-muted)]">{t('noSkillsFound', lang)}</p>
+                ) : filteredSkills.map((skill) => (
+                  <button
+                    key={skill}
+                    type="button"
+                    onClick={() => {
+                      setSelectedSkills((current) => [...current, skill])
+                      setSkillQuery('')
+                      setSkillPickerOpen(false)
+                    }}
+                    className="block w-full truncate rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--color-bg-hover)]"
+                  >
+                    ${skill}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+            <div className={cn('order-2 @min-[520px]/composer:contents', moreTools ? 'absolute bottom-16 left-2 z-40 flex items-center gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-3 shadow-xl' : 'hidden')}>
+              <KnowledgePicker sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping || voiceBusy} compact />
+          <div ref={effortWrapRef} className="relative order-4 shrink-0">
             <label
               title={effortTitle}
-              className="relative inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1 text-[11px] leading-none text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] focus-within:ring-1 focus-within:ring-[var(--color-accent)] has-[:disabled]:opacity-50"
+              className="relative inline-flex h-9 min-w-8 items-center justify-center rounded-md px-1 text-[11px] leading-none text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] focus-within:ring-1 focus-within:ring-[var(--color-accent)] has-[:disabled]:opacity-50"
             >
               {selectedEffort && (
-                <span aria-hidden="true" className="hidden max-w-[7ch] truncate @min-[12rem]/composer:inline">{selectedEffort}</span>
+                <span aria-hidden="true" className="max-w-[7ch] truncate">{selectedEffort}</span>
               )}
-              <svg aria-hidden="true" viewBox="0 0 20 20" className={selectedEffort ? 'size-3.5 text-[var(--color-accent)] @min-[12rem]/composer:hidden' : 'size-3.5'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-                <path d="M3 14a7 7 0 1 1 14 0M10 12l3-4" />
-                <circle cx="10" cy="12" r="1" fill="currentColor" />
+              <svg aria-hidden="true" viewBox="0 0 24 24" className={selectedEffort ? 'ml-1 size-[18px] shrink-0 text-[var(--color-accent)]' : 'size-[18px] shrink-0'} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 17a9 9 0 1 1 18 0M12 14l4-5" />
+                <circle cx="12" cy="15" r="1" />
               </svg>
               <select
                 aria-label={t('runtimeReasoning', lang)}
                 value={selectedEffort}
-                disabled={effortDisabled}
+                disabled={effortDisabled || voiceBusy || isStopping}
                 onChange={(event) => void changeEffort(event.target.value)}
                 className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:pointer-events-none disabled:cursor-default"
               >
@@ -736,25 +781,62 @@ function ChatComposer({
               </div>
             )}
           </div>
+            </div>
+            <div className="order-3"><PrivacyToggle sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping || voiceBusy} compact /></div>
+            <button type="button" aria-label={zh ? '更多输入选项' : 'More input options'} title={zh ? '知识库与思考强度' : 'Knowledge and reasoning effort'} aria-expanded={moreTools}
+              disabled={voiceBusy || isStopping} onClick={() => setMoreTools(v => !v)} className="order-4 h-9 w-8 shrink-0 rounded-md text-lg text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] @min-[520px]/composer:hidden">⋯</button>
+          </div>
+          <VoiceInput sessionId={sessionId} scope={knowledgeScope} disabled={isStopping || savingEffort}
+            statusTarget={voiceStatusTarget} controlsRef={voiceControls} onBusy={setVoiceBusy}
+            holdActionLabel={busyChat ? (zh ? { steer: '松开调整', queue: '松开排队', interrupt: '松开打断' } : { steer: 'Release to adjust', queue: 'Release to queue', interrupt: 'Release to interrupt' })[busyAction] : undefined}
+            onStart={mode => {
+              setSkillPickerOpen(false); setMoreTools(false); setMentionState(null)
+              voiceDraft.current = { text: input, start: textareaRef.current?.selectionStart ?? input.length, end: textareaRef.current?.selectionEnd ?? input.length,
+                mode, turn: targetTurn, streaming: isStreaming, action: busyAction }
+            }}
+            onPreview={text => {
+              const original = voiceDraft.current
+              setInput(original.text.slice(0, original.start) + text + original.text.slice(original.end))
+            }}
+            onCancel={() => setInput(voiceDraft.current.text)}
+            onInsert={text => {
+              const original = voiceDraft.current
+              const value = original.mode === 'hold' ? original.text + (original.text ? '\n' : '') + text : original.text.slice(0, original.start) + text + original.text.slice(original.end)
+              setInput(value)
+              requestAnimationFrame(() => {
+                if (!textareaRef.current?.isConnected) return
+                textareaRef.current.focus()
+                const cursor = original.mode === 'hold' ? value.length : original.start + text.length
+                textareaRef.current.setSelectionRange(cursor, cursor)
+              })
+            }}
+            onSend={text => {
+              const state = sendState.current, original = voiceDraft.current
+              const agent = useAgentStore.getState()
+              if (!state.sessionId || !turnSessionId || state.isStopping || state.savingEffort ||
+                agent.stoppingBySession[turnSessionId] || agent.stoppingBySession[state.sessionId] ||
+                agent.activeTurnIdBySession[turnSessionId] !== original.turn || agent.isSessionStreaming(turnSessionId) !== original.streaming) return false
+              return state.onSend({ content: text }, original.action, original.turn)
+            }} />
+          <button type="button" data-testid={primary === 'stop' || primary === 'stopping' ? 'agent-stop' : 'agent-send'}
+            aria-label={t(primary === 'send' ? 'send' : primary === 'stopping' ? 'stopping' : 'stop', lang)} aria-busy={isStopping}
+            title={t(primary === 'send' ? sendShortcut === 'enter' ? 'enterToSend' : 'shiftEnterToSend' : 'stopCurrentTask', lang)}
+            disabled={!sessionId || isStopping || (primary === 'send' && (savingEffort || voiceBusy || !draft.content))}
+            onPointerDown={() => { primaryIntent.current = { action: primary, turn: targetTurn } }} onPointerCancel={() => { primaryIntent.current = null }}
+            onClick={event => {
+              if (event.detail > 1) return
+              const intent = primaryIntent.current; primaryIntent.current = null
+              if (event.detail && intent && (intent.action !== primary || intent.turn !== targetTurn)) return
+              if (primary === 'stop') stopTask(); else if (primary === 'send') sendCurrent()
+            }}
+            className={cn('grid size-10 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] disabled:opacity-40',
+              primary === 'send' ? 'bg-[var(--color-accent)] text-white enabled:hover:opacity-85' : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] enabled:hover:bg-red-500/10')}>
+            {primary === 'send' ? <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5m-7 7 7-7 7 7" /></svg> : isStopping ?
+              <span className="size-5 animate-spin rounded-full border-2 border-current border-r-transparent" /> : <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2" /></svg>}
+          </button>
         </div>
-        <button
-          data-testid="agent-send"
-          onClick={sendCurrent}
-          disabled={!sessionId || isStopping || savingEffort}
-          className="h-10 px-3 py-2 rounded-lg bg-[var(--color-accent)] text-white text-sm font-medium hover:bg-[var(--color-accent)]/80 transition-colors shrink-0 disabled:opacity-50"
-        >
-          {t('send', lang)}
-        </button>
-        <button
-          data-testid="agent-stop"
-          onClick={onStop}
-          disabled={!sessionId || isStopping}
-          title={isStreaming ? t('stopCurrentTask', lang) : t('cancelAutoOrStop', lang)}
-          className="h-10 px-3 py-2 rounded-lg bg-red-500/15 text-red-400 text-sm font-medium hover:bg-red-500/25 transition-colors shrink-0 disabled:opacity-50"
-        >
-          {isStopping ? t('stopping', lang) : t('stop', lang)}
-        </button>
       </div>
+      <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">{voiceMode === 'hold' ? voiceShortcut.kind === 'disabled' ? zh ? '按住麦克风说话，松开发送。' : 'Hold the microphone to talk; release to send.' : zh ? `按住${voiceShortcutLabel(voiceShortcut, true)}说话，松开发送；原草稿保留。` : `Hold ${voiceShortcutLabel(voiceShortcut, false)} to talk; release to send. Existing draft is kept.` : zh ? '点击开始，再点结束；文字可编辑后发送。' : 'Click to start and stop; edit the text, then send.'}</p>
       {effortError && <p role="alert" className="mt-1 text-xs text-red-400">{effortError}</p>}
     </div>
   )
@@ -922,6 +1004,9 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   const activeStage = useProjectStore((s) => s.activeStage)
   const activeProjectProfile = useProjectStore((s) => s.agentProfile)
   const workspaceKey = useChatStore((s) => s.workspaceKey)
+  const apiUrl = useSettingsStore((s) => s.apiUrl)
+  const deploymentMode = useSettingsStore((s) => s.deploymentMode)
+  const sshHost = useSettingsStore((s) => s.sshHost)
   const activeChatId = useChatStore((s) => s.activeChatId)
   const activeChatProfile = useChatStore((s) => (
     s.activeChatId ? s.chats.find((c) => c.id === s.activeChatId)?.agentProfile : undefined
@@ -929,14 +1014,16 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   const touchChat = useChatStore((s) => s.touchChat)
   const isChat = appMode === 'normal'
   // Historical role labels belong to individual entries, not to the next turn.
-  const profile = isChat ? activeChatProfile : activeProjectProfile
-  const isTeamProfile = profile === 'team'
   // The active surface is either a research project or a Quick Chat thread.
   const sessionId = isChat ? activeChatId : selectedTaskId
+  const { requestProfile: profile } = useSessionProfile(
+    sessionId, isChat ? activeChatProfile : activeProjectProfile, !!selectedWorkflowRunId,
+  )
+  const isTeamProfile = profile === 'team'
   const conversationId = sessionId && !isChat && selectedWorkflowRunId
     ? `${sessionId}:run:${selectedWorkflowRunId}`
     : sessionId
-  const viewKey = JSON.stringify([workspaceKey, appMode, conversationId])
+  const viewKey = JSON.stringify([apiUrl, deploymentMode, deploymentMode === 'remoteSsh' ? sshHost : '', workspaceKey, appMode, conversationId])
   // The engine continues a paused/failed Run, answers a pending interaction and
   // reopens a completed Run for revision from a chat message; only a cancelled
   // Run (or none) has nothing to talk to.
@@ -997,20 +1084,22 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     }
     wasStreaming.current = isStreaming
   }, [isChat, isStreaming, selectedTaskId, selectedWorkflowRunId])
-  // Once tokens are actively streaming into the writer's last entry, the growing bubble
-  // is the activity indicator — drop the separate "thinking" dots so they don't
-  // sit redundantly beneath the live reply.
   const lastEntry = logs[writerTailIndex(logs)]
   const isStreamingEntryLive = lastEntry?.type === 'response' && lastEntry.metadata?._streaming === true
-  const showThinking = isStreaming && !isStreamingEntryLive && !subagentWait
-  // Surface the current task (e.g. latest tool call) so the indicator proves
-  // Mira is actively working rather than a static "thinking" spinner.
+  const activity = useAgentStore(s => conversationId ? s.activityBySession[conversationId] : undefined)
+  const writerId = useAgentStore(s => conversationId ? s.activeTurnIdBySession[conversationId] : undefined)
+  const showThinking = isStreaming && !subagentWait && !isStopping && !userInteractions.length
   const activityLabel = useMemo(() => {
-    const label = deriveActivityLabel(logs) ?? (!isChat ? deriveWorkflowActivityLabel(workflowActivity) : null)
-    // The raw call can still be the last log or workflow summary after a timeout.
-    // Only live snapshots establish a wait; older engines get the thinking dots.
-    return label && WAIT_TOOL.test(label) ? null : label
-  }, [isChat, logs, workflowActivity])
+    if (isTeamProfile && isTeamAgentRole(activeSpeaker)) {
+      return t(activeSpeaker === 'student' ? 'teamStudentWorking'
+        : activeSpeaker === 'critic' ? 'teamCriticReviewing' : 'teamSpeakerWorking',
+      lang, { role: t(TEAM_ROLE_VISUALS[activeSpeaker].labelKey, lang) })
+    }
+    const current = deriveActivityLabel(logs, lang)
+    if (current) return current
+    const summary = !isChat ? deriveWorkflowActivityLabel(workflowActivity) : null
+    return summary && !WAIT_TOOL.test(summary) ? summary : t('miraThinking', lang)
+  }, [activeSpeaker, isChat, isTeamProfile, lang, logs, workflowActivity])
 
   const [collapsedProgressGroups, setCollapsedProgressGroups] = useState<Record<string, boolean>>({})
   const [quotedSelection, setQuotedSelection] = useState<string | null>(null)
@@ -1151,6 +1240,10 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         if (state.workspaceKey !== workspaceKey || state.activeChatId !== sessionId) return
         const chat = state.chats.find((item) => item.id === sessionId)
         if (chat && !chat.agentProfile) state.setChatProfile(sessionId, saved)
+      }, (choice) => {
+        if (cancelled || historyEngine.signal.aborted || useChatStore.getState().workspaceKey !== workspaceKey) return
+        const agent = useAgentStore.getState()
+        if (!agent.autoBySession[sessionId]) agent.rememberAuto(sessionId, choice)
       })
       if (cancelled || historyEngine.signal.aborted || useChatStore.getState().workspaceKey !== workspaceKey || history.length === 0) return
       hydrateLogs(conversationId ?? sessionId, history)
@@ -1173,8 +1266,8 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     })
   }, [connected, sessionId, workspaceKey])
 
-  const handleSend = (message: ComposerMessage, action: BusyAction = 'ask') => {
-    if (!composerSessionId || !sessionId || !conversationId) return
+  const handleSend = (message: ComposerMessage, action: BusyAction = 'steer', target?: string) => {
+    if (!composerSessionId || !sessionId || !conversationId) return false
     const { content: text, selected_skill_ids: selectedSkills = [] } = message
     const agent = useAgentStore.getState()
     const turnId = createClientId('turn')
@@ -1182,6 +1275,8 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       ? requiresQueue(message) ? 'queue' : action
       : undefined
     const writerId = agent.activeTurnIdBySession[conversationId]
+    // Never retarget a destructive send to a successor that just took over.
+    if (action === 'interrupt' && (!target || target !== writerId || busyAction !== 'interrupt')) return false
     if (isChat) touchChat(sessionId, text)
     agent.addLog(conversationId, {
       id: `user-${turnId}`,
@@ -1200,6 +1295,8 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     // later, through turn_started (or /turns after reconnect).
     if (!busyAction) {
       agent.markSessionPending(conversationId, turnId)
+    } else if (busyAction === 'interrupt') {
+      agent.markSessionStopping(conversationId)
     }
 
     const { mode: currentMode } = useProjectStore.getState()
@@ -1337,7 +1434,8 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       >
         {renderItems.map((item) => {
           if (item.kind === 'activity_group') {
-            const collapsed = collapsedProgressGroups[item.id] ?? !showProgressMessages
+            const live = isStreaming && item === renderItems.at(-1)
+            const collapsed = collapsedProgressGroups[item.id] ?? (live || !showProgressMessages)
             const last = item.entries[item.entries.length - 1]
             const lastLine = last?.content.split('\n')[0] ?? t('progressUpdate', lang)
             const firstTs = item.entries[0]?.timestamp
@@ -1351,7 +1449,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
                   onClick={() => {
                     setCollapsedProgressGroups((prev) => ({
                       ...prev,
-                      [item.id]: !(prev[item.id] ?? !showProgressMessages),
+                      [item.id]: !collapsed,
                     }))
                   }}
                   className="w-full text-left flex items-center gap-2 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] transition-colors"
@@ -1367,7 +1465,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
                   {firstTs && (
                     <span className="font-mono">{formatTime(firstTs)}{lastTs && lastTs !== firstTs ? `-${formatTime(lastTs)}` : ''}</span>
                   )}
-                  {collapsed && (
+                  {collapsed && !live && (
                     <span className="truncate">- {last?.type === 'tool_call' ? `🔧 ${lastLine}` : lastLine}</span>
                   )}
                 </button>
@@ -1548,29 +1646,15 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
 
         {subagentWait && <SubagentWaitProgress wait={subagentWait} lang={lang} />}
 
-        {showThinking && (
-          <div className="px-4 py-2" role="status" aria-live="polite">
-            <div className="inline-flex max-w-full min-w-0 items-center gap-2 overflow-hidden rounded-lg bg-[var(--color-bg-tertiary)] px-3 py-2 text-sm text-[var(--color-text-secondary)]">
-              <span className="flex shrink-0 items-center gap-1" aria-hidden="true">
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)] animate-bounce" />
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)] animate-bounce [animation-delay:120ms]" />
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)] animate-bounce [animation-delay:240ms]" />
-              </span>
-              <span className="min-w-0 truncate whitespace-nowrap">
-                {isTeamProfile && isTeamAgentRole(activeSpeaker)
-                  ? t(
-                      activeSpeaker === 'student'
-                        ? 'teamStudentWorking'
-                        : activeSpeaker === 'critic'
-                          ? 'teamCriticReviewing'
-                          : 'teamSpeakerWorking',
-                      lang,
-                      { role: t(TEAM_ROLE_VISUALS[activeSpeaker].labelKey, lang) },
-                    )
-                  : (activityLabel ? t('miraRunningStep', lang, { step: activityLabel }) : t('miraThinking', lang))}
-              </span>
-            </div>
-          </div>
+        {showThinking && !pendingInteractionId && (
+          <TurnActivityLine
+            key={JSON.stringify([conversationId, writerId])}
+            lang={lang}
+            activity={activity}
+            label={activityLabel}
+            streamingText={isStreamingEntryLive}
+            updatedAt={lastEntry?.updatedAt ?? (lastEntry && Date.parse(lastEntry.timestamp))}
+          />
         )}
 
         {logs.length === 0 && !showThinking && !subagentWait && !pendingInteractionId && (
@@ -1625,6 +1709,9 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
 
       <ChatComposer
         key={viewKey}
+        draftKey={viewKey}
+        turnSessionId={conversationId}
+        autoRunning={selectedWorkflowRun?.status === 'running'}
         sessionId={composerSessionId}
         isStreaming={isStreaming}
         isStopping={isStopping}

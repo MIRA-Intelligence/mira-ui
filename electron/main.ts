@@ -1,3 +1,4 @@
+import { registerVoiceShortcut } from './voiceShortcut'
 import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell } from 'electron'
 import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
 import { LocalEngineManager } from './engine/manager'
@@ -99,6 +100,26 @@ function createWindow() {
       sandbox: true,
     },
   })
+
+  const trustedMediaFrame = (url: string) => {
+    try {
+      const requested = new URL(url)
+      const own = new URL(win.webContents.getURL())
+      return requested.protocol === own.protocol && requested.host === own.host
+        && requested.pathname === own.pathname
+    } catch { return false }
+  }
+  win.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const trusted = contents === win.webContents && details.isMainFrame
+      && trustedMediaFrame(details.requestingUrl)
+    callback(trusted && (permission === 'clipboard-sanitized-write'
+      || (permission === 'media' && 'mediaTypes' in details
+        && details.mediaTypes?.includes('audio') === true && !details.mediaTypes?.includes('video'))))
+  })
+  win.webContents.session.setPermissionCheckHandler((contents, permission, _origin, details) =>
+    contents === win.webContents && details.isMainFrame === true
+    && trustedMediaFrame(details.requestingUrl ?? '')
+    && (permission === 'clipboard-sanitized-write' || (permission === 'media' && details.mediaType === 'audio')))
 
   // New windows open in the system browser (Mira account sign-in, docs,
   // artifacts), and only for http(s) pages.
@@ -361,6 +382,7 @@ function initializeApp() {
     if (result.canceled) return null
     return result.filePaths[0] ?? null
   })
+  registerVoiceShortcut(() => mainWindow?.webContents)
   registerUpdateCheck(() => mainWindow)
   // Pre-warm the bundled local engine only when the user's last session used
   // local mode (or on first run, where the hint is absent and the bundle

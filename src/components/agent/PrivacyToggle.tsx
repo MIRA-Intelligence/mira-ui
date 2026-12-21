@@ -25,11 +25,13 @@ export function PrivacyToggle({
   scope,
   lang,
   disabled,
+  compact = false,
 }: {
   sessionId: string | null
   scope: 'project' | 'chat'
   lang: ReturnType<typeof useSettingsStore.getState>['language']
   disabled?: boolean
+  compact?: boolean
 }) {
   const apiUrl = useSettingsStore((s) => s.apiUrl)
   const key = sessionId ? privacyKey(sessionId, apiUrl) : ''
@@ -67,7 +69,7 @@ export function PrivacyToggle({
           if (!isPrivate) setOpen((v) => !v)
         }}
         className={cn(
-          'inline-flex size-10 items-center justify-center rounded-lg border',
+          compact ? 'inline-flex h-9 min-w-8 items-center justify-center gap-1 rounded-md px-1' : 'inline-flex size-10 items-center justify-center rounded-lg border',
           'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] disabled:opacity-50',
           colors,
         )}
@@ -91,11 +93,11 @@ export function PrivacyToggle({
               d="M12 1.5c2.8 2 5.8 3.3 9 4v6c0 5.2-3.9 9-9 11-5.1-2-9-5.8-9-11v-6c3.2-.7 6.2-2 9-4Zm-1.5 12-2.4-2.4-1.5 1.5 3.9 3.9 6.9-7-1.5-1.5Z" />
           ) : (
             <>
-              <path d="M20.5 13.5a4 4 0 0 1-4 4H10l-5.5 4v-4.4a4 4 0 0 1-2-3.6V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z" />
-              <path d="M7 8h9m-9 4h5" />
+              <path d="M12 3 3 7v6c0 4 4 7 9 9 5-2 9-5 9-9V7Z" />
             </>
           )}
         </svg>
+        {compact && state === 'private' && <span className="hidden text-[11px] @min-[420px]/composer:inline">{lang === 'zh' ? '私密' : 'Private'}</span>}
       </button>
       {open && !isPrivate && (
         <div

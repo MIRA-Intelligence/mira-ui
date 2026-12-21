@@ -157,14 +157,24 @@ export MIRA_ENGINE_RELEASE_TAG=v0.2.0rc8
 # Or inject a locally built binary on macOS/Linux
 export MIRA_ENGINE_LOCAL_BINARY=/absolute/path/to/mira-engine
 
-# Windows only: inject a locally built PyInstaller one-dir payload
+# Windows or macOS local preview with a PyInstaller one-dir payload
 export MIRA_ENGINE_LOCAL_DIR=/absolute/path/to/dist/mira-engine
 
 # Windows only: inject a local WinSW wrapper
 export MIRA_WINSW_LOCAL_BINARY=/absolute/path/to/WinSW-x64.exe
 ```
 
-Then build with:
+To test the macOS directory layout, build the Engine from its own checkout in a separate output directory. Run the smoke test with the build environment active.
+
+```bash
+MIRA_MACOS_ONEDIR=1 python -m PyInstaller --clean --distpath dist-bundle mira-engine.spec
+MIRA_FROZEN_ENGINE="$PWD/dist-bundle/mira-engine" python scripts/smoke_frozen_tls.py
+export MIRA_ENGINE_LOCAL_DIR="$PWD/dist-bundle/mira-engine"
+```
+
+The desktop build checks the staged CLI for `--checked-update` before enabling the combined ownership check and service update. The executable stays at `bundled-engine/darwin/mira-engine`. Keep its sibling `_internal` directory and framework symlinks intact. To return to the single-file build, unset `MIRA_ENGINE_LOCAL_DIR` and supply `MIRA_ENGINE_LOCAL_BINARY` or select a release tag.
+
+From the MiraUI checkout, run the command for your platform.
 
 ```bash
 # macOS bundle artifacts

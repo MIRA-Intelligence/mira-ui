@@ -36,6 +36,8 @@ import {
 import { requestTeamServerLogin, useTeamServerStore } from '@/stores/teamServerStore'
 import { useAccountStore } from '@/stores/accountStore'
 import { AccountPanel } from '@/components/account/AccountPanel'
+import { VoiceSettings } from './VoiceSettings'
+import { DEFAULT_VOICE_SHORTCUT, type VoiceMode, type VoiceShortcut } from '@/lib/voiceShortcut'
 
 const LOCAL_API_URL = 'http://127.0.0.1:18790/api'
 const LOCAL_WS_URL = 'ws://127.0.0.1:18790/ws'
@@ -53,8 +55,11 @@ type SettingsDraft = {
   serverUrl: string
   showProgressMessages: boolean
   showToolCallHistory: boolean
+  autoProfileEnabled: boolean
   streamResponses: boolean
   sendShortcut: SendShortcut
+  voiceMode: VoiceMode
+  voiceShortcut: VoiceShortcut
   receivePrereleases: boolean
 }
 
@@ -85,8 +90,11 @@ type SettingsDraftSource = Pick<
   | 'serverUrl'
   | 'showProgressMessages'
   | 'showToolCallHistory'
+  | 'autoProfileEnabled'
   | 'streamResponses'
   | 'sendShortcut'
+  | 'voiceMode'
+  | 'voiceShortcut'
   | 'receivePrereleases'
 >
 
@@ -109,8 +117,11 @@ function createDraft(store: SettingsDraftSource): SettingsDraft {
     serverUrl: store.serverUrl ?? '',
     showProgressMessages: store.showProgressMessages,
     showToolCallHistory: store.showToolCallHistory ?? false,
+    autoProfileEnabled: store.autoProfileEnabled,
     streamResponses: store.streamResponses ?? true,
     sendShortcut: store.sendShortcut ?? 'enter',
+    voiceMode: store.voiceMode ?? 'toggle',
+    voiceShortcut: store.voiceShortcut ?? DEFAULT_VOICE_SHORTCUT,
     receivePrereleases: store.receivePrereleases ?? false,
   }
 }
@@ -200,15 +211,21 @@ export function SettingsModal() {
       serverUrl: s.serverUrl,
       showProgressMessages: s.showProgressMessages,
       showToolCallHistory: s.showToolCallHistory,
+      autoProfileEnabled: s.autoProfileEnabled,
       streamResponses: s.streamResponses,
       sendShortcut: s.sendShortcut,
+      voiceMode: s.voiceMode,
+      voiceShortcut: s.voiceShortcut,
       receivePrereleases: s.receivePrereleases,
       setTheme: s.setTheme,
       setLanguage: s.setLanguage,
       setShowProgressMessages: s.setShowProgressMessages,
       setShowToolCallHistory: s.setShowToolCallHistory,
+      setAutoProfileEnabled: s.setAutoProfileEnabled,
       setStreamResponses: s.setStreamResponses,
       setSendShortcut: s.setSendShortcut,
+      setVoiceMode: s.setVoiceMode,
+      setVoiceShortcut: s.setVoiceShortcut,
       setReceivePrereleases: s.setReceivePrereleases,
       setEngineToken: s.setEngineToken,
       setDeploymentMode: s.setDeploymentMode,
@@ -511,8 +528,11 @@ export function SettingsModal() {
       store.setLanguage(draft.language)
       store.setShowProgressMessages(draft.showProgressMessages)
       store.setShowToolCallHistory(draft.showToolCallHistory)
+      store.setAutoProfileEnabled(draft.autoProfileEnabled)
       store.setStreamResponses(draft.streamResponses)
       store.setSendShortcut(draft.sendShortcut)
+      store.setVoiceMode(draft.voiceMode)
+      store.setVoiceShortcut(draft.voiceShortcut)
       store.setReceivePrereleases(draft.receivePrereleases)
       closeSettings()
     } catch (error) {
@@ -952,6 +972,16 @@ export function SettingsModal() {
 
             <ToggleRow
               className="mt-4"
+              label={t('autoProfileSetting', curLang)}
+              checked={draft.autoProfileEnabled}
+              onToggle={() => setDraft(current => ({ ...current, autoProfileEnabled: !current.autoProfileEnabled }))}
+            />
+            <p className="text-xs text-[var(--color-text-secondary)] mt-1">
+              {t('autoProfileSettingHint', curLang)}
+            </p>
+
+            <ToggleRow
+              className="mt-4"
               label={t('progressMessages', curLang)}
               checked={draft.showProgressMessages}
               onToggle={() => setDraft((current) => ({ ...current, showProgressMessages: !current.showProgressMessages }))}
@@ -1002,6 +1032,9 @@ export function SettingsModal() {
                 </button>
               ))}
             </div>
+            <VoiceSettings mode={draft.voiceMode} shortcut={draft.voiceShortcut} zh={curLang === 'zh'}
+              onMode={voiceMode => setDraft(current => ({ ...current, voiceMode }))}
+              onShortcut={voiceShortcut => setDraft(current => ({ ...current, voiceShortcut }))} />
           </div>
         </SettingsPanel>
         <SettingsPanel id="literature">
@@ -1238,6 +1271,7 @@ function ToggleRow(
       <button
         type="button"
         role="switch"
+        aria-label={label}
         aria-checked={checked}
         onClick={onToggle}
         className={cn(

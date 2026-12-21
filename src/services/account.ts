@@ -101,6 +101,8 @@ export interface AccountUsageRow {
 }
 
 export interface AccountUsage {
+  speech?:{recent:Array<{id:string;created_at:string;duration_ms:number;cost_units:number;closed:boolean;device_name:string|null}>;totals:{requests:number;duration_ms:number;cost_units:number}};
+  total_cost_units?:number;
   days: Array<AccountUsageRow & { date: string }>
   models: Array<AccountUsageRow & { model: string }>
   totals: AccountUsageRow
@@ -333,6 +335,7 @@ export async function fetchAccountUsage(days = 30): Promise<AccountUsage> {
     days: rows(record.days).map((day) => ({ ...sanitizeUsageRow(day), date: str(day.date) ?? '' })),
     models: rows(record.models).map((model) => ({ ...sanitizeUsageRow(model), model: str(model.model) ?? '?' })),
     totals: sanitizeUsageRow(record.totals),
+    ...(isRecord(record.speech) && isRecord(record.speech.totals) ? {speech:{recent:rows(record.speech.recent).map(v=>({id:str(v.id)??'',created_at:str(v.created_at)??'',duration_ms:num(v.duration_ms),cost_units:num(v.cost_units),closed:v.closed===true,device_name:str(v.device_name)})),totals:{requests:num(record.speech.totals.requests),duration_ms:num(record.speech.totals.duration_ms),cost_units:num(record.speech.totals.cost_units)}},total_cost_units:num(record.total_cost_units)}:{}),
   }
 }
 

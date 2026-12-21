@@ -1,3 +1,4 @@
+import { profileForRequest } from '@/lib/profileChoice'
 import { BUILTIN_SOURCES, sourceName, useLiteratureCatalog } from '@/services/literature'
 import { SourceControls } from '@/components/settings/LiteratureSources'
 import { useEffect, useMemo, useState } from 'react'
@@ -439,7 +440,7 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
     }
 
     const moduleData: Record<string, unknown> = {
-      agent_profile: agentProfile,
+      agent_profile: profileForRequest(agentProfile, 'research'),
       confirmation_policy: { mode: 'required' },
     }
     if (contextAttachmentPath) moduleData.context_attachment_paths = [contextAttachmentPath]

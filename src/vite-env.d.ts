@@ -11,6 +11,8 @@ interface ImportMeta {
 
 interface Window {
   electronAPI?: {
+    voiceFnAvailable?: () => Promise<boolean>
+    onVoiceFn?: (listener: (event: 'down' | 'up' | 'chord' | 'blur') => void) => () => void
     platform: string
     recordDiagnostic?: (record: import('./lib/diagnosticPrivacy').DiagnosticEvent) => void
     exportDiagnostics?: (options?: { includeLocalEngine?: boolean }) => Promise<string | null>

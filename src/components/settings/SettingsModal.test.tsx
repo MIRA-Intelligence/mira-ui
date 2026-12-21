@@ -98,6 +98,25 @@ describe('SettingsModal remote runtime config', () => {
     })
   })
 
+  it('saves Auto Profile only on Save and keeps it enabled by default', () => {
+    vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+    render(<SettingsModal />)
+    const general = () => fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    const toggle = () => screen.getByRole('switch', { name: 'Auto Profile' })
+    general()
+    expect(toggle()).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(toggle())
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(useSettingsStore.getState().autoProfileEnabled).toBe(true)
+    act(() => useSettingsStore.getState().openSettings())
+    general()
+    fireEvent.click(toggle())
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(useSettingsStore.getState().autoProfileEnabled).toBe(false)
+    expect(probeEngineCompatibility).not.toHaveBeenCalled()
+  })
+
   it('keeps edits while navigating and applies Save or Cancel across tabs', async () => {
     useSettingsStore.setState({ sendShortcut: 'enter' })
     vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
@@ -125,6 +144,26 @@ describe('SettingsModal remote runtime config', () => {
     expect(useSettingsStore.getState().sendShortcut).toBe('shift_enter')
     expect(useSettingsStore.getState().settingsOpen).toBe(false)
     expect(probeEngineCompatibility).not.toHaveBeenCalled()
+  })
+
+  it('saves voice mode and shortcut together, and cancels unsaved voice changes', async () => {
+    useSettingsStore.setState({ voiceMode: 'toggle', voiceShortcut: { kind: 'right_option' } })
+    vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+    render(<SettingsModal />)
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    fireEvent.click(screen.getByRole('radio', { name: /Hold to talk/ }))
+    fireEvent.change(screen.getByLabelText('Hold-to-talk shortcut'), { target: { value: 'disabled' } })
+    expect(useSettingsStore.getState().voiceMode).toBe('toggle')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(useSettingsStore.getState().voiceShortcut).toEqual({ kind: 'right_option' })
+    act(() => useSettingsStore.getState().openSettings())
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    fireEvent.click(screen.getByRole('radio', { name: /Hold to talk/ }))
+    fireEvent.change(screen.getByLabelText('Hold-to-talk shortcut'), { target: { value: 'disabled' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(useSettingsStore.getState().voiceMode).toBe('hold')
+    expect(useSettingsStore.getState().voiceShortcut).toEqual({ kind: 'disabled' })
   })
 
   it('preserves Vault input and an in-flight write while other tabs are open', async () => {

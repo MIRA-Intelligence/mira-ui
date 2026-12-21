@@ -17,6 +17,7 @@ const enginePath = path.join(
 )
 const engineManifestPath = path.resolve(enginePayloadDir, 'mira-engine.manifest.json')
 const feedbackConfigPath = path.resolve(enginePayloadDir, 'mira-engine.feedback.json')
+const macRuntimeDir = path.join(enginePayloadDir, '_internal')
 const winswPath = path.join(enginePayloadDir, 'MiraEngineService.exe')
 
 async function localElectronDistPreservesFrameworkSymlinks() {
@@ -133,6 +134,7 @@ async function downloadReleaseAsset() {
     await rm(downloadedPath, { force: true })
   } else if (downloadedPath !== enginePath) {
     await rename(downloadedPath, enginePath)
+    if (process.platform === 'darwin') await rm(macRuntimeDir, { recursive: true, force: true })
   }
   await chmod(enginePath, 0o755)
 }
@@ -141,12 +143,32 @@ async function copyLocalEngineBinary(localBinary) {
   const targetDir = path.dirname(enginePath)
   await mkdir(targetDir, { recursive: true })
   await copyFile(localBinary, enginePath)
+  if (process.platform === 'darwin') await rm(macRuntimeDir, { recursive: true, force: true })
   await chmod(enginePath, 0o755)
 }
 
 async function copyLocalEngineDirectory(localDir) {
+  if (process.platform === 'darwin') {
+    const source = path.resolve(localDir)
+    if (source === enginePayloadDir || source.startsWith(enginePayloadDir + path.sep)
+      || enginePayloadDir.startsWith(source + path.sep)) {
+      throw new Error('MIRA_ENGINE_LOCAL_DIR must be separate from bundled-engine/darwin')
+    }
+    const runtime = path.join(source, '_internal')
+    const launcher = path.join(source, 'mira-engine')
+    if (!(await lstat(launcher)).isFile() || !(await lstat(runtime)).isDirectory()
+      || !existsSync(path.join(runtime, 'base_library.zip'))) {
+      throw new Error('Incomplete macOS one-dir engine')
+    }
+    await mkdir(enginePayloadDir, { recursive: true })
+    await rm(macRuntimeDir, { recursive: true, force: true })
+    await cp(runtime, macRuntimeDir, { recursive: true, verbatimSymlinks: true })
+    await copyFile(launcher, enginePath)
+    await chmod(enginePath, 0o755)
+    return
+  }
   if (process.platform !== 'win32') {
-    throw new Error('MIRA_ENGINE_LOCAL_DIR is only supported for Windows one-dir engine bundles.')
+    throw new Error('MIRA_ENGINE_LOCAL_DIR requires a Windows or macOS one-dir engine bundle.')
   }
   const launcher = path.join(localDir, 'mira-engine.exe')
   if (!existsSync(launcher)) {
@@ -193,12 +215,14 @@ function currentPackageVersion() {
 }
 
 async function enginePayloadFingerprint() {
-  // macOS/Linux ship a single self-contained executable, so its file hash is
-  // the whole engine identity. Windows ships a PyInstaller one-dir payload
-  // where the launcher is just a small bootloader and the real code/data lives
-  // in _internal/ — hashing only the launcher would miss data/native-library
-  // updates, so fingerprint the entire payload directory. Sidecar files we
-  // write ourselves are excluded so they never flip the engine identity.
+  // Keep the legacy one-file identity. Directory builds also depend on
+  // native libraries, data and (on macOS) relocatable framework links.
+  if (process.platform === 'darwin' && existsSync(macRuntimeDir)) {
+    return sha256Directory(enginePayloadDir, {
+      exclude: [engineManifestPath, feedbackConfigPath],
+      includeLinks: true,
+    })
+  }
   if (process.platform !== 'win32') {
     const stats = await stat(enginePath)
     return { sha256: await sha256File(enginePath), size: stats.size }
@@ -212,8 +236,21 @@ async function enginePayloadFingerprint() {
 async function writeBundledEngineManifest() {
   const feedbackConfigSha256 = existsSync(feedbackConfigPath) ? await sha256File(feedbackConfigPath) : null
   const { sha256, size } = await enginePayloadFingerprint()
+  const macDirectory = process.platform === 'darwin' && existsSync(macRuntimeDir)
+  if (macDirectory) {
+    // Only advertise the shortcut after the staged, relocatable CLI proves
+    // that it understands it. This never starts or installs the service.
+    const help = spawnSync(enginePath, ['install-service', '--help'], {
+      encoding: 'utf8', timeout: 90000,
+      env: { ...process.env, TERM: 'dumb', NO_COLOR: '1', COLUMNS: '120' },
+    })
+    if (help.status !== 0 || !help.stdout.includes('--checked-update')) {
+      throw new Error(`macOS engine failed checked-update validation: ${help.error || help.stderr}`)
+    }
+  }
   const manifest = {
     schema: 1,
+    ...(macDirectory ? { checkedLaunchdUpdate: true } : {}),
     kind: 'mira-bundled-engine',
     generatedAt: new Date().toISOString(),
     platform: process.platform,

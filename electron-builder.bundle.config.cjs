@@ -9,6 +9,7 @@ module.exports = {
     output: 'release-bundle',
   },
   asar: true,
+  asarUnpack: ['dist-electron/native/*.node'],
   files: [
     'dist/**',
     'dist-electron/**',
@@ -22,6 +23,7 @@ module.exports = {
     },
   ],
   mac: {
+    extendInfo: { NSMicrophoneUsageDescription: "MIRA uses your microphone for voice input." },
     icon: "build/icon.icns",
     identity: null,
     target: [
