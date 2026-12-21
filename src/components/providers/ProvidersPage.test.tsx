@@ -178,6 +178,22 @@ describe('ProvidersPage', () => {
     expect(screen.getAllByText('OpenAI').length).toBeGreaterThan(0)
   })
 
+  it('offers browser authorization on both subscription providers without changing drafts', async () => {
+    const data = payload()
+    data.providers.openai_codex = { ...data.providers.openai, display_name: 'OpenAI Codex', is_oauth: true, is_subscription: true }
+    data.providers.github_copilot = { ...data.providers.openai, display_name: 'GitHub Copilot', is_oauth: true, is_subscription: true }
+    vi.mocked(fetchRuntimeConfig).mockResolvedValue(data)
+    useUiStore.getState().openProviders()
+    render(<ProvidersPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /OpenAI Codex/ }))
+    expect(screen.getByText('Authorize in browser')).toBeInTheDocument()
+    expect(screen.queryByText('Fetch from provider')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /GitHub Copilot/ }))
+    expect(screen.getByText('Authorize in browser')).toBeInTheDocument()
+    expect(screen.getByText('Fetch from provider')).toBeInTheDocument()
+    expect(saveProvidersConfig).not.toHaveBeenCalled()
+  })
+
   it('splits providers that are not enabled into subscription and pay-as-you-go groups', async () => {
     const data = payload()
     data.providers.kimi_code = { ...data.providers.openai, display_name: 'Kimi Code', is_subscription: true }
