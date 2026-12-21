@@ -5,7 +5,7 @@ import { useAccountStore } from '@/stores/accountStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { privacyKey, usePrivacyStore } from '@/stores/privacyStore'
 import { speechInputUnavailableReason, type SpeechCapabilities } from '@/services/speech'
-const fake = vi.hoisted(() => ({ emit: null as null | ((e: any) => void), starts: 0, disposed: 0, autoReady: true, stops: [] as boolean[] }))
+const fake = vi.hoisted(() => ({ emit: null as null | ((e: any) => void), starts: 0, connects: 0, disposed: 0, autoReady: true, stops: [] as boolean[] }))
 vi.mock('@/services/speech', () => ({
   SpeechInputUnavailableError: class extends Error {},
   speechInputUnavailableReason: vi.fn(() => null),
@@ -21,7 +21,8 @@ vi.mock('@/services/speech', () => ({
   ),
   SpeechCapture: class {
     constructor(_root: string, callback: (e: any) => void) { fake.emit = callback }
-    async start() { fake.starts++; if (fake.autoReady) fake.emit?.({type:'ready', session_id:'test-session'}) }
+    async start() { fake.starts++; if (fake.autoReady) fake.emit?.({ type: 'listening' }) }
+    connect() { fake.connects++; if (fake.autoReady) fake.emit?.({type:'ready', session_id:'test-session'}) }
     stop(cancel = false) { fake.stops.push(cancel) }
     dispose() { fake.disposed++ }
   },
@@ -33,7 +34,7 @@ const cap = {
 } as SpeechCapabilities
 beforeEach(() => {
   vi.mocked(speechInputUnavailableReason).mockReturnValue(null)
-  fake.starts=0;fake.disposed=0;fake.emit=null;fake.autoReady=true;fake.stops=[];
+  fake.starts=0;fake.connects=0;fake.disposed=0;fake.emit=null;fake.autoReady=true;fake.stops=[];
   const storage = new Map<string,string>();
   vi.stubGlobal('localStorage',{getItem:(key:string)=>storage.get(key)??null,setItem:(key:string,value:string)=>storage.set(key,value),removeItem:(key:string)=>storage.delete(key),clear:()=>storage.clear()});
   useSettingsStore.setState({ language: 'zh', voiceMode: 'toggle', voiceShortcut: { kind: 'right_option' }, settingsOpen: false })
@@ -196,7 +197,7 @@ it('keeps a rejected voice send as editable text',async()=>{
   fireEvent.keyDown(button,{code:'Space'});segment();fireEvent.keyUp(button,{code:'Space'});closed()
   expect(reject).toHaveBeenCalledOnce();expect(cb.onInsert).toHaveBeenCalledExactlyOnceWith('完整语音')
 })
-it('releasing before ready cancels and never starts a late capture',async()=>{
+it('releasing before the microphone opens cancels and never starts a late capture',async()=>{
   const {cb,button}=await ready();fake.autoReady=false
   fireEvent.keyDown(button,{code:'Space'});fireEvent.keyUp(button,{code:'Space'})
   act(()=>fake.emit?.({type:'ready'}));segment();closed()
@@ -228,4 +229,58 @@ it('consent confirmation requires a fresh hold before recording',async()=>{
   fireEvent.click(screen.getByRole('button',{name:'同意并启用'}));fireEvent.keyUp(button,{code:'Space'})
   expect(fake.starts).toBe(0)
   fireEvent.keyDown(button,{code:'Space'});expect(fake.starts).toBe(1)
+})
+
+it('listens from pointer down and finishes a short phrase before cloud readiness', async () => {
+  const { cb, button } = await ready()
+  fake.autoReady = false
+  vi.useFakeTimers()
+  try {
+    fireEvent.pointerDown(button, { pointerId: 1, button: 0 })
+    expect(fake.starts).toBe(1)
+    act(() => fake.emit?.({ type: 'listening' }))
+    expect(screen.getByText('正在聆听')).toBeVisible()
+    expect(fake.connects).toBe(0)
+    act(() => vi.advanceTimersByTime(180))
+    expect(fake.connects).toBe(1)
+    act(() => fake.emit?.({ type: 'captured', audio_ms: 1000 }))
+    expect(screen.getByText('0:01 / 5:00')).toBeVisible()
+    fireEvent.pointerUp(button, { pointerId: 1, button: 0 })
+    expect(fake.stops).toEqual([false])
+    act(() => fake.emit?.({ type: 'ready', session_id: 'delayed' }))
+    expect(screen.getByText('正在完成识别…')).toBeVisible()
+    expect(cb.onSend).not.toHaveBeenCalled()
+    segment('开头也在')
+    closed()
+    expect(cb.onSend).toHaveBeenCalledExactlyOnceWith('开头也在')
+  } finally { vi.useRealTimers() }
+})
+
+it('discards an accidental pointer tap locally without opening a speech session', async () => {
+  const { cb, button } = await ready()
+  vi.useFakeTimers()
+  try {
+    fireEvent.pointerDown(button, { pointerId: 1, button: 0 })
+    act(() => vi.advanceTimersByTime(100))
+    fireEvent.pointerUp(button, { pointerId: 1, button: 0 })
+    act(() => vi.advanceTimersByTime(300))
+    expect(fake.disposed).toBe(1)
+    expect(fake.connects).toBe(0)
+    expect(cb.onSend).not.toHaveBeenCalled()
+    expect(cb.onCancel).toHaveBeenCalledOnce()
+  } finally { vi.useRealTimers() }
+})
+
+it('keeps an early toggle stop as a draft even if ready arrives late', async () => {
+  const { cb, button } = await ready('toggle')
+  fake.autoReady = false
+  fireEvent.click(button)
+  act(() => fake.emit?.({ type: 'listening' }))
+  fireEvent.click(button)
+  expect(fake.stops).toEqual([false])
+  act(() => fake.emit?.({ type: 'ready' }))
+  segment()
+  closed()
+  expect(cb.onInsert).toHaveBeenCalledExactlyOnceWith('完整语音')
+  expect(cb.onSend).not.toHaveBeenCalled()
 })

@@ -19,7 +19,8 @@ vi.mock('@/services/speech', () => ({
   waitForSpeechSettlement: async () => true,
   SpeechCapture: class {
     constructor(_root: string, emit: (event: any) => void) { capture.emit = emit }
-    async start() { capture.emit({ type: 'ready' }) }
+    async start() { capture.emit({ type: 'listening' }) }
+    connect() { capture.emit({ type: 'ready' }) }
     stop() {}
     dispose() {}
   },
