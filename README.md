@@ -148,7 +148,17 @@ npm run dist:all
 
 `MiraUI-bundle` is the local-first desktop flavor. It ships a bundled `mira-engine`, installs the local engine service from the desktop installer, and exposes the local runtime config inside the UI.
 
-By default the bundle build script downloads the platform-specific `mira-engine` asset directly from the `MIRA-Intelligence/mira` GitHub Releases feed. Windows uses the PyInstaller one-dir release zip (`mira-engine-windows-x86_64.zip`) and installs the launcher from `bundled-engine/win32/mira-engine/mira-engine.exe`; macOS/Linux keep a single bundled executable. Windows bundle builds also download a WinSW service wrapper so the engine runs as `MiraEngine` without a foreground console window. You can override the sources with:
+Starting with 0.6.2, the macOS release and bundle rebuild workflows set `MIRA_MACOS_ONEDIR=1`. The release workflow pins the Engine tag from `compatibility.json`. Publish that Engine first. Both Mac runners require the matching `mira-engine-macos-{arm64,x86_64}-onedir.tar.gz` and `SHA256SUMS.txt`. The build checks the archive, native architecture and packaged runtime before uploading the DMG. A missing archive stops the build.
+
+To reproduce the macOS release download locally, use a published Engine tag that includes the archives.
+
+```bash
+MIRA_MACOS_ONEDIR=1 MIRA_ENGINE_RELEASE_TAG=v0.6.2 npm run dist:bundle:mac
+```
+
+For a local Engine preview, leave `MIRA_MACOS_ONEDIR` unset in the UI environment so the build can use the local paths below.
+
+By default the bundle build script downloads the platform-specific `mira-engine` asset directly from the `MIRA-Intelligence/mira` GitHub Releases feed. Windows uses the PyInstaller one-dir release zip (`mira-engine-windows-x86_64.zip`) and installs the launcher from `bundled-engine/win32/mira-engine/mira-engine.exe`; Linux uses a single executable. Windows bundle builds also download a WinSW service wrapper so the engine runs as `MiraEngine` without a foreground console window. You can override the sources with:
 
 ```bash
 # Use a specific mira release asset
