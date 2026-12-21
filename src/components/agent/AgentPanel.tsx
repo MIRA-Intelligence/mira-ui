@@ -528,14 +528,18 @@ function ChatComposer({
     <div className="shrink-0 border-t border-[var(--color-border)] p-3">
       {(taskActive || isStopping) && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-secondary)]">
         <span className="mr-auto flex items-center gap-1.5"><span className="text-[var(--color-accent)]">●</span>{isStopping ? t('stopping', lang) : autoRunning && !isStreaming ? zh ? '自动运行中' : 'Automatic run active' : zh ? '正在执行任务…' : 'Working…'}</span>
-        {busyChat && (!!input.trim() || selectedSkills.length > 0 || voiceBusy) && <div role="group" aria-label={t('busyAction', lang)} data-testid="busy-actions" className="flex items-center gap-1">
-          <select aria-label={t('busyAction', lang)} value={voiceBusy && voiceMode === 'hold' ? busyAction : effectiveAction}
-            disabled={isStopping || voiceBusy || queueRequired}
-            title={t(queueRequired ? 'busyQueueRequired' : BUSY_ACTIONS[effectiveAction].hint, lang)}
-            onChange={e => setBusyAction(e.target.value as BusyAction)}
-            className="max-w-36 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-2 py-1 text-[var(--color-accent)]">
-            {(['steer', 'queue', 'interrupt'] as const).map(action => <option key={action} value={action} disabled={action === 'interrupt' && !writerId}>{t(BUSY_ACTIONS[action].label, lang)}</option>)}
-          </select>
+        {busyChat && <div role="group" aria-label={t('busyAction', lang)} data-testid="busy-actions" className="flex flex-wrap gap-0.5 rounded-lg bg-[var(--color-bg-tertiary)] p-0.5">
+          {(['steer', 'queue', 'interrupt'] as const).map(action => <button key={action} type="button" data-busy-action={action}
+            aria-pressed={(voiceBusy && voiceMode === 'hold' ? busyAction : effectiveAction) === action}
+            disabled={isStopping || voiceBusy || (queueRequired && action !== 'queue') || (action === 'interrupt' && !writerId)}
+            title={t(queueRequired && action !== 'queue' ? 'busyQueueRequired' : BUSY_ACTIONS[action].hint, lang)}
+            onClick={() => setBusyAction(action)}
+            className={cn('rounded-md px-2 py-1 font-medium disabled:opacity-50',
+              (voiceBusy && voiceMode === 'hold' ? busyAction : effectiveAction) === action
+                ? 'bg-[var(--color-bg-primary)] text-[var(--color-accent)] shadow-sm'
+                : 'text-[var(--color-text-secondary)] enabled:hover:bg-[var(--color-bg-hover)]')}>
+            {t(BUSY_ACTIONS[action].label, lang)}
+          </button>)}
         </div>}
         {taskActive && primary === 'send' && <button type="button" data-testid="agent-stop" onClick={stopTask} className="min-h-7 rounded px-1.5 hover:bg-red-500/10 hover:text-red-500">{t('stopCurrentTask', lang)}</button>}
       </div>}
