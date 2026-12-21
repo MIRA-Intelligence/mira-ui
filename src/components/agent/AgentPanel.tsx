@@ -742,9 +742,9 @@ function ChatComposer({
               {selectedEffort && (
                 <span aria-hidden="true" className="max-w-[7ch] truncate">{selectedEffort}</span>
               )}
-              <svg aria-hidden="true" viewBox="0 0 20 20" className={selectedEffort ? 'ml-1 size-3.5 text-[var(--color-accent)]' : 'size-3.5'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-                <path d="M3 14a7 7 0 1 1 14 0M10 12l3-4" />
-                <circle cx="10" cy="12" r="1" fill="currentColor" />
+              <svg aria-hidden="true" viewBox="0 0 24 24" className={selectedEffort ? 'ml-1 size-[18px] shrink-0 text-[var(--color-accent)]' : 'size-[18px] shrink-0'} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 17a9 9 0 1 1 18 0M12 14l4-5" />
+                <circle cx="12" cy="15" r="1" />
               </svg>
               <select
                 aria-label={t('runtimeReasoning', lang)}
