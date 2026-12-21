@@ -3,9 +3,12 @@ import { existsSync } from 'node:fs'
 import { chmod, copyFile, cp, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
+import { downloadMacEngine } from './mac-engine-release.mjs'
 import { sha256Directory, sha256File } from './engine-payload-hash.mjs'
 
 const args = process.argv.slice(2)
+const requireMacOnedir = process.platform === 'darwin' && process.env.MIRA_MACOS_ONEDIR === '1'
+let downloadedTag = null
 const platformDir = process.platform === 'win32' ? 'win32' : process.platform === 'darwin' ? 'darwin' : 'linux'
 const engineDir = path.resolve(process.cwd(), 'bundled-engine', platformDir)
 const enginePayloadDir = process.platform === 'win32'
@@ -100,6 +103,11 @@ async function downloadReleaseAsset() {
   const repo = process.env.MIRA_ENGINE_REPO || 'MIRA-Intelligence/mira'
   const configuredTag = process.env.MIRA_ENGINE_RELEASE_TAG?.trim()
   const releaseTag = configuredTag || latestReleaseTag(repo) || await packageVersionToReleaseTag()
+  if (requireMacOnedir) {
+    await downloadMacEngine(repo, releaseTag, process.arch, copyLocalEngineDirectory)
+    downloadedTag = releaseTag
+    return
+  }
   const asset = bundledEngineAssetName()
   const targetDir = process.platform === 'win32' ? engineDir : path.dirname(enginePath)
 
@@ -259,7 +267,7 @@ async function writeBundledEngineManifest() {
     sha256,
     size,
     uiBundleVersion: currentPackageVersion(),
-    engineReleaseTag: process.env.MIRA_ENGINE_RELEASE_TAG?.trim() || null,
+    engineReleaseTag: downloadedTag || process.env.MIRA_ENGINE_RELEASE_TAG?.trim() || null,
     source: process.env.MIRA_ENGINE_LOCAL_DIR?.trim() || process.env.MIRA_ENGINE_LOCAL_BINARY?.trim() ? 'local' : 'release',
     miraUiGitSha: currentGitSha(process.cwd()),
     feedbackConfigSha256,
@@ -350,6 +358,8 @@ async function ensureWindowsServiceWrapper() {
 }
 
 async function ensureBundledEngine() {
+  // Release jobs must use the verified archive, never local files or a stale cache.
+  if (requireMacOnedir) return downloadReleaseAsset()
   const localDir = process.env.MIRA_ENGINE_LOCAL_DIR?.trim()
   if (localDir) {
     await copyLocalEngineDirectory(localDir)
