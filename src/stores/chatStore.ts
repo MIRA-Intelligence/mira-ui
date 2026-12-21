@@ -77,7 +77,7 @@ interface ChatState {
 
   loadForWorkspace: (workspaceKey: string) => void
   replaceFromRemote: (chats: RemoteChat[]) => void
-  createChat: (options?: { agentProfile?: AgentProfile }) => string
+  createChat: (options?: { agentProfile?: AgentProfile; id?: string; activate?: boolean }) => string
   selectChat: (id: string) => void
   setChatProfile: (id: string, profile: AgentProfile | undefined) => void
   renameChat: (id: string, title: string) => void
@@ -123,7 +123,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   createChat: (options) => {
-    const id = newChatSessionId()
+    const id = options?.id ?? newChatSessionId()
     const now = Date.now()
     const chat: ChatThread = {
       id,
@@ -137,7 +137,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set((s) => {
       const chats = [chat, ...s.chats]
       writeChats(s.workspaceKey, chats)
-      return { chats, activeChatId: id }
+      return { chats, ...(options?.activate !== false && { activeChatId: id }) }
     })
     void importOrganizationChats([{
       id,
@@ -145,8 +145,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
       created_at: new Date(now).toISOString(),
       updated_at: new Date(now).toISOString(),
     }]).catch(() => {})
-    useProjectStore.getState().setAppMode('normal')
-    useUiStore.getState().focusQuickChatWorkbench()
+    if (options?.activate !== false) {
+      useProjectStore.getState().setAppMode('normal')
+      useUiStore.getState().focusQuickChatWorkbench()
+    }
     return id
   },
 

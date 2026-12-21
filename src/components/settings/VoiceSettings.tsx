@@ -1,11 +1,19 @@
 import { useEffect, useState } from 'react'
 import { validVoiceCodes, voiceShortcutLabel, type VoiceMode, type VoiceShortcut } from '@/lib/voiceShortcut'
 import { cn } from '@/lib/utils'
+import { GLOBAL_VOICE_SHORTCUTS, globalVoiceShortcutLabel, type GlobalVoiceShortcut } from '@/lib/globalVoiceShortcut'
+import { useGlobalVoiceStore } from '@/stores/globalVoiceStore'
 
-export function VoiceSettings({ mode, shortcut, zh, onMode, onShortcut }: {
+export function VoiceSettings({ mode, shortcut, zh, onMode, onShortcut, globalEnabled, globalShortcut, onGlobalEnabled, onGlobalShortcut }: {
   mode: VoiceMode; shortcut: VoiceShortcut; zh: boolean
   onMode: (mode: VoiceMode) => void; onShortcut: (value: VoiceShortcut) => void
+  globalEnabled: boolean; globalShortcut: GlobalVoiceShortcut
+  onGlobalEnabled: (value: boolean) => void; onGlobalShortcut: (value: GlobalVoiceShortcut) => void
 }) {
+  const registration = useGlobalVoiceStore(s => s.registration)
+  const desktop = !!window.electronAPI?.configureGlobalVoice && ['darwin', 'win32'].includes(window.electronAPI.platform)
+  const mac = window.electronAPI?.platform === 'darwin'
+  const [permission, setPermission] = useState<'granted' | 'required' | 'unavailable'>('required')
   const [fnAvailable, setFnAvailable] = useState(false)
   const [recording, setRecording] = useState(false)
   const [error, setError] = useState('')
@@ -14,6 +22,13 @@ export function VoiceSettings({ mode, shortcut, zh, onMode, onShortcut }: {
     void window.electronAPI?.voiceFnAvailable?.().then(value => { if (active) setFnAvailable(value) }).catch(() => {})
     return () => { active = false }
   }, [])
+  useEffect(() => {
+    if (!mac || !globalEnabled) return
+    let active = true
+    const check = () => { void window.electronAPI?.globalVoicePermission?.(false).then(value => { if (active) setPermission(value) }).catch(() => { if (active) setPermission('unavailable') }) }
+    check(); window.addEventListener('focus', check)
+    return () => { active = false; window.removeEventListener('focus', check) }
+  }, [mac, globalEnabled])
   useEffect(() => {
     if (!recording) return
     const down = new Set<string>(), binding = new Set<string>()
@@ -63,5 +78,35 @@ export function VoiceSettings({ mode, shortcut, zh, onMode, onShortcut }: {
       {error && <p role="alert" className="mt-1 text-xs text-red-500">{error}</p>}
     </>}
     <p className="mt-2 text-[11px] text-[var(--color-text-muted)]">{zh ? '适用于对话和项目主 Agent；单次最长 5 分钟，按实际识别时长扣除积分。' : 'For chats and project main agents. Up to 5 minutes; credits are charged for processed audio.'}</p>
+    <div className="mt-4 border-t border-[var(--color-border)] pt-3">
+      <div className="flex items-center justify-between gap-4 text-sm text-[var(--color-text-primary)]">
+        <span>{zh ? '全局语音快捷键' : 'Global voice shortcut'}</span>
+        <button type="button" role="switch" aria-label={zh ? '全局语音快捷键' : 'Global voice shortcut'} aria-checked={globalEnabled} disabled={!desktop} onClick={() => onGlobalEnabled(!globalEnabled)}
+          className={cn('inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors disabled:opacity-50', globalEnabled ? 'bg-[var(--color-accent)]' : 'bg-[var(--color-bg-tertiary)]')}>
+          <span className={cn('block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200', globalEnabled ? 'translate-x-5' : 'translate-x-0')} />
+        </button>
+      </div>
+      <p className="mt-1 text-xs leading-relaxed text-[var(--color-text-secondary)]">{desktop
+        ? zh ? 'MIRA 在后台时也能使用。按住录音，松开发送到新会话；完成后自动显示结果。' : 'Works while MIRA is in the background. Hold to record, release to send to a new chat. Results open automatically.'
+        : zh ? '请在 MIRA macOS 或 Windows 桌面端开启全局语音。' : 'Global voice input is available in the MIRA macOS and Windows desktop apps.'}</p>
+      {globalEnabled && <>
+        <div className="mt-2 flex items-center justify-between gap-3 text-xs">
+          <label htmlFor="global-voice-shortcut" className="text-[var(--color-text-primary)]">{zh ? '全局快捷键' : 'Global shortcut'}</label>
+          <select id="global-voice-shortcut" value={globalShortcut} onChange={event => onGlobalShortcut(event.target.value as GlobalVoiceShortcut)} className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-2 py-1.5 text-[var(--color-text-primary)]">
+            {GLOBAL_VOICE_SHORTCUTS.map(value => <option key={value} value={value}>{globalVoiceShortcutLabel(value)}</option>)}
+          </select>
+        </div>
+        {mac && <div className="mt-2 text-xs text-[var(--color-text-secondary)]">
+          <span>{permission === 'granted' ? zh ? '输入监控权限已开启。' : 'Input Monitoring permission granted.' : zh ? '请在系统设置 → 隐私与安全性 → 输入监控中允许 MIRA，按系统提示重启应用。' : 'Allow MIRA in System Settings → Privacy & Security → Input Monitoring. Restart if macOS requests it.'}</span>
+          {permission !== 'granted' && <button type="button" className="ml-2 text-[var(--color-accent)]" onClick={() => {
+            void window.electronAPI?.globalVoicePermission?.(true).then(setPermission).catch(() => setPermission('unavailable'))
+          }}>{zh ? '开启权限' : 'Grant permission'}</button>}
+        </div>}
+        <p className="mt-2 text-[11px] leading-relaxed text-[var(--color-text-muted)]">{zh ? '需登录 MIRA 且有可用积分。关闭主窗口后仍在后台运行，可从菜单栏或系统托盘打开、退出；退出应用后快捷键失效。' : 'Requires a MIRA account and credits. Closing the main window keeps MIRA running; open or quit it from the menu bar or system tray. The shortcut stops working when you quit.'}</p>
+        {registration.error && <p role="alert" className="mt-2 text-xs text-red-500">{registration.error === 'permission_required'
+          ? zh ? '需要输入监控权限，授权后重新保存。' : 'Input Monitoring permission is required. Grant it and save again.'
+          : zh ? '快捷键不可用或已被占用，请更换后保存。' : 'Shortcut unavailable or already in use. Choose another and save.'}</p>}
+      </>}
+    </div>
   </fieldset>
 }
