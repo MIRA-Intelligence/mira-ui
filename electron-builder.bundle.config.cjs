@@ -14,6 +14,7 @@ module.exports = {
     'dist/**',
     'dist-electron/**',
     'package.json',
+    'build/icon.png',
   ],
   extraResources: [
     {

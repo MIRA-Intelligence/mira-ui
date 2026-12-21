@@ -1,3 +1,5 @@
+import { DEFAULT_GLOBAL_VOICE_SHORTCUT, type GlobalVoiceShortcut } from '@/lib/globalVoiceShortcut'
+import { useGlobalVoiceStore } from '@/stores/globalVoiceStore'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { engineTokenOrigin, useSettingsStore, type DeploymentMode, type Theme, type Language, type SendShortcut } from '@/stores/settingsStore'
@@ -60,6 +62,8 @@ type SettingsDraft = {
   sendShortcut: SendShortcut
   voiceMode: VoiceMode
   voiceShortcut: VoiceShortcut
+  globalVoiceEnabled: boolean
+  globalVoiceShortcut: GlobalVoiceShortcut
   receivePrereleases: boolean
 }
 
@@ -95,6 +99,8 @@ type SettingsDraftSource = Pick<
   | 'sendShortcut'
   | 'voiceMode'
   | 'voiceShortcut'
+  | 'globalVoiceEnabled'
+  | 'globalVoiceShortcut'
   | 'receivePrereleases'
 >
 
@@ -122,6 +128,8 @@ function createDraft(store: SettingsDraftSource): SettingsDraft {
     sendShortcut: store.sendShortcut ?? 'enter',
     voiceMode: store.voiceMode ?? 'toggle',
     voiceShortcut: store.voiceShortcut ?? DEFAULT_VOICE_SHORTCUT,
+    globalVoiceEnabled: store.globalVoiceEnabled ?? false,
+    globalVoiceShortcut: store.globalVoiceShortcut ?? DEFAULT_GLOBAL_VOICE_SHORTCUT,
     receivePrereleases: store.receivePrereleases ?? false,
   }
 }
@@ -216,6 +224,8 @@ export function SettingsModal() {
       sendShortcut: s.sendShortcut,
       voiceMode: s.voiceMode,
       voiceShortcut: s.voiceShortcut,
+      globalVoiceEnabled: s.globalVoiceEnabled,
+      globalVoiceShortcut: s.globalVoiceShortcut,
       receivePrereleases: s.receivePrereleases,
       setTheme: s.setTheme,
       setLanguage: s.setLanguage,
@@ -226,6 +236,8 @@ export function SettingsModal() {
       setSendShortcut: s.setSendShortcut,
       setVoiceMode: s.setVoiceMode,
       setVoiceShortcut: s.setVoiceShortcut,
+      setGlobalVoiceEnabled: s.setGlobalVoiceEnabled,
+      setGlobalVoiceShortcut: s.setGlobalVoiceShortcut,
       setReceivePrereleases: s.setReceivePrereleases,
       setEngineToken: s.setEngineToken,
       setDeploymentMode: s.setDeploymentMode,
@@ -524,6 +536,19 @@ export function SettingsModal() {
     setFeedbackError(false)
     try {
       if (needsConnectionSave) await saveConnection()
+      if (window.electronAPI?.configureGlobalVoice && (draft.globalVoiceEnabled !== store.globalVoiceEnabled
+        || draft.globalVoiceShortcut !== store.globalVoiceShortcut || useGlobalVoiceStore.getState().registration.error)) {
+        const result = await window.electronAPI.configureGlobalVoice({ enabled: draft.globalVoiceEnabled, shortcut: draft.globalVoiceShortcut })
+        useGlobalVoiceStore.setState({ registration: result })
+        if (result.error) {
+          store.setSettingsTab('general')
+          setFeedbackError(true)
+          setFeedback(result.error === 'permission_required'
+            ? curLang === 'zh' ? '请先允许 MIRA 的输入监控权限，再保存。' : 'Allow MIRA Input Monitoring permission before saving.'
+            : curLang === 'zh' ? '全局快捷键不可用或已被占用，请更换后保存。' : 'Global shortcut unavailable or in use. Choose another and save.')
+          return
+        }
+      }
       store.setTheme(draft.theme)
       store.setLanguage(draft.language)
       store.setShowProgressMessages(draft.showProgressMessages)
@@ -533,6 +558,8 @@ export function SettingsModal() {
       store.setSendShortcut(draft.sendShortcut)
       store.setVoiceMode(draft.voiceMode)
       store.setVoiceShortcut(draft.voiceShortcut)
+      store.setGlobalVoiceShortcut(draft.globalVoiceShortcut)
+      store.setGlobalVoiceEnabled(draft.globalVoiceEnabled)
       store.setReceivePrereleases(draft.receivePrereleases)
       closeSettings()
     } catch (error) {
@@ -1033,6 +1060,9 @@ export function SettingsModal() {
               ))}
             </div>
             <VoiceSettings mode={draft.voiceMode} shortcut={draft.voiceShortcut} zh={curLang === 'zh'}
+              globalEnabled={draft.globalVoiceEnabled} globalShortcut={draft.globalVoiceShortcut}
+              onGlobalEnabled={globalVoiceEnabled => setDraft(current => ({ ...current, globalVoiceEnabled }))}
+              onGlobalShortcut={globalVoiceShortcut => setDraft(current => ({ ...current, globalVoiceShortcut }))}
               onMode={voiceMode => setDraft(current => ({ ...current, voiceMode }))}
               onShortcut={voiceShortcut => setDraft(current => ({ ...current, voiceShortcut }))} />
           </div>

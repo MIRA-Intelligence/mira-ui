@@ -133,6 +133,37 @@ describe('speech audio during connection setup', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('flushes and releases the microphone before capabilities finish, then connects and drains the prefix', async () => {
+    const { capture, frame, flush, wire, server, track } = microphone()
+    await capture.start()
+    const first = frame(42)
+    capture.stop(); flush()
+    expect(track.stop).toHaveBeenCalledOnce()
+    expect(wire).toEqual([])
+    capture.connect(); server('ready')
+    expect(wire).toEqual([first, JSON.stringify({ type: 'stop' })])
+    server('closed')
+  })
+
+  it('does not leak the shared microphone lease when AudioContext construction fails', async () => {
+    const { capture } = microphone()
+    vi.stubGlobal('AudioContext', class { constructor() { throw new Error('no audio device') } })
+    await expect(capture.start()).rejects.toThrow('no audio device')
+    const next = microphone()
+    await expect(next.capture.start()).resolves.toBeUndefined()
+    next.capture.dispose()
+  })
+
+  it('prevents simultaneous composer and global recordings and frees the lease on cancel', async () => {
+    const { capture } = microphone()
+    await capture.start()
+    const other = new SpeechCapture('http://localhost/speech', vi.fn(), vi.fn())
+    await expect(other.start()).rejects.toThrow('already active')
+    capture.stop(true)
+    await expect(other.start()).resolves.toBeUndefined()
+    other.dispose()
+  })
+
   it('paces a long prefix below the gateway limits without letting live frames overtake it', async () => {
     const { capture, frame, flush, wire, server } = microphone()
     await capture.start()

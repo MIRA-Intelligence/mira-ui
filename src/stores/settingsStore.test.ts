@@ -68,6 +68,8 @@ describe('settingsStore', () => {
     expect(state.sendShortcut).toBe('enter')
     expect(state.voiceMode).toBe('toggle')
     expect(state.voiceShortcut).toEqual({ kind: 'right_option' })
+    expect(state.globalVoiceEnabled).toBe(false)
+    expect(state.globalVoiceShortcut).toBe('CommandOrControl+Shift+Space')
   })
 
   it('persists user setting changes to local storage', () => {
@@ -79,6 +81,8 @@ describe('settingsStore', () => {
     store.setSendShortcut('shift_enter')
     store.setVoiceMode('hold')
     store.setVoiceShortcut({ kind: 'custom', codes: ['ControlRight', 'Space'] })
+    store.setGlobalVoiceEnabled(true)
+    store.setGlobalVoiceShortcut('Alt+Shift+Space')
 
     const persisted = JSON.parse(localStorage.getItem('mira-ui-settings') ?? '{}')
     expect(persisted.theme).toBe('dark')
@@ -87,6 +91,8 @@ describe('settingsStore', () => {
     expect(persisted.sendShortcut).toBe('shift_enter')
     expect(persisted.voiceMode).toBe('hold')
     expect(persisted.voiceShortcut).toEqual({ kind: 'custom', codes: ['ControlRight', 'Space'] })
+    expect(persisted.globalVoiceEnabled).toBe(true)
+    expect(persisted.globalVoiceShortcut).toBe('Alt+Shift+Space')
   })
 
   it('switches to local bundle mode with fixed localhost endpoints', () => {

@@ -169,7 +169,7 @@ describe('private sessions', () => {
     const metaCall = fetchSpy.mock.calls.find(([url]) => /\/projects\/PRJ-0001\/meta$/.test(String(url)))
     expect(metaCall).toBeDefined()
     expect(JSON.parse(String((metaCall![1] as RequestInit).body))).toEqual({ sensitivity: 'sensitive' })
-    expect(privateButton).toHaveTextContent('Private')
+    expect(privateButton).toHaveTextContent(/^$/)
     expect(privateButton.title).toMatch(/Private conversation. Outbound tools require approval/)
     expect(privateButton).toHaveAccessibleDescription(privateButton.title)
     expect(privateButton).toHaveAttribute('aria-disabled', 'true')

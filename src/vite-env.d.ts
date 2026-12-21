@@ -11,6 +11,11 @@ interface ImportMeta {
 
 interface Window {
   electronAPI?: {
+    configureGlobalVoice?: (options: { enabled: boolean; shortcut: import('./lib/globalVoiceShortcut').GlobalVoiceShortcut }) => Promise<import('./lib/globalVoiceShortcut').GlobalVoiceRegistration>
+    updateGlobalVoiceState?: (state: import('./lib/globalVoiceShortcut').GlobalVoiceHud) => void
+    revealGlobalVoice?: () => Promise<void>
+    globalVoicePermission?: (request: boolean) => Promise<'granted' | 'required' | 'unavailable'>
+    onGlobalVoiceCommand?: (listener: (command: import('./lib/globalVoiceShortcut').GlobalVoiceCommand) => void) => () => void
     voiceFnAvailable?: () => Promise<boolean>
     onVoiceFn?: (listener: (event: 'down' | 'up' | 'chord' | 'blur') => void) => () => void
     platform: string
