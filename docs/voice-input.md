@@ -9,13 +9,15 @@ General → Voice input mode applies to normal chats and project main Agent comp
 
 Losing focus, changing conversation, a connection failure, a changed task target or the five-minute limit keeps recognized text as a draft and never automatically sends it. A second key or mouse gesture cancels a shortcut hold. Confirmation of first-use consent requires a fresh press before recording.
 
-Account login, sufficient credits, cloud speech availability and session privacy still control eligibility, independently of the chat model. Disabled microphone controls explain the reason on hover or keyboard focus. Cancelling still bills processed audio; interrupted connections trigger bounded settlement checks to refresh the balance. Audio is not persisted by the UI.
+Account login, sufficient credits, cloud speech availability and Engine network policy control eligibility, independently of the chat model. Private chats and private projects also support dictation with an updated Engine. Only the microphone audio is relayed for recognition; the conversation remains private, and its draft, history and files are not included in the speech request. Disabled microphone controls explain the reason on hover or keyboard focus. Cancelling still bills processed audio; interrupted connections trigger bounded settlement checks to refresh the balance. Audio is not persisted by the UI.
 
 First use and price changes require consent to cloud processing and billing. AudioWorklet mixes and resamples to mono 16 kHz PCM16, flushes the last short packet on completion and waits for Gateway readiness before streaming. macOS standalone and bundle packages include microphone usage descriptions; Electron grants microphone permission only to its own main frame.
 
 Browser capture requires trusted HTTPS or localhost. Plain HTTP on a LAN IP disables the microphone with an HTTPS/localhost explanation. Missing microphone or AudioWorklet APIs produce a separate support message. HTTPS deployments also need HTTPS API and WSS endpoints; accepting a certificate warning does not replace configuring browser trust.
 
 The composer starts at 88 px, grows to 240 px, and retains manual resizing. Skills, knowledge, privacy and reasoning effort are below the draft; narrow panels fold knowledge and reasoning into More. One primary button shows Send, Stop or a stopping indicator. While a task runs with a draft present, a secondary Stop task action remains in the task status row. Existing chat steer/queue/interrupt and project routing remain in effect.
+
+Composer tools use icons with hover descriptions, including when privacy is enabled or reasoning and knowledge are selected. Skills use the same lightning icon as the top toolbar. The microphone button has a 100 px minimum width and expands for longer labels. Idle tips rotate every eight seconds without changing the composer height; hovering, recording, stopping a task or hiding the page pauses rotation. Reduced-motion preferences disable the slide animation.
 
 ## Building and verification
 

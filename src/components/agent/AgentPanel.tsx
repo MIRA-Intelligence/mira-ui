@@ -1,5 +1,6 @@
 import { VoiceInput, type VoiceInputControls } from './VoiceInput'
-import { voiceShortcutLabel, type VoiceMode } from '@/lib/voiceShortcut'
+import type { VoiceMode } from '@/lib/voiceShortcut'
+import { ComposerHints } from './ComposerHints'
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react'
 import { useAgentStore, writerTailIndex, type SubagentWait } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
@@ -282,7 +283,6 @@ function ChatComposer({
   const [moreTools, setMoreTools] = useState(false)
   const toolsRef = useRef<HTMLDivElement>(null)
   const voiceMode = useSettingsStore(s => s.voiceMode)
-  const voiceShortcut = useSettingsStore(s => s.voiceShortcut)
   const zh = lang === 'zh'
   const taskActive = isStreaming || autoRunning
   const targetTurn = useAgentStore(s => turnSessionId ? s.activeTurnIdBySession[turnSessionId] : undefined)
@@ -697,10 +697,13 @@ function ChatComposer({
             disabled={!sessionId || isStopping || voiceBusy}
             onClick={() => setSkillPickerOpen((open) => !open)}
             aria-label={t('selectSkill', lang)}
-            className="flex h-9 items-center gap-1 rounded-md px-2 text-xs text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
+            aria-expanded={skillPickerOpen}
+            className="flex size-9 items-center justify-center rounded-md text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
             title={t('selectSkill', lang)}
           >
-            <span aria-hidden="true">✦</span><span className="hidden @min-[520px]/composer:inline">Skill</span>
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M13 2 3 14h9l-1 8 10-12h-9z" />
+            </svg>
           </button>
           {skillPickerOpen && (
             <div className="absolute bottom-12 left-0 z-30 w-64 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-2 shadow-xl">
@@ -732,17 +735,14 @@ function ChatComposer({
             </div>
           )}
         </div>
-            <div className={cn('order-2 @min-[520px]/composer:contents', moreTools ? 'absolute bottom-16 left-2 z-40 flex items-center gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-3 shadow-xl' : 'hidden')}>
+            <div className={cn('order-2 @min-[400px]/composer:contents', moreTools ? 'absolute bottom-16 left-2 z-40 flex items-center gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-3 shadow-xl' : 'hidden')}>
               <KnowledgePicker sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping || voiceBusy} compact />
           <div ref={effortWrapRef} className="relative order-4 shrink-0">
             <label
               title={effortTitle}
-              className="relative inline-flex h-9 min-w-8 items-center justify-center rounded-md px-1 text-[11px] leading-none text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] focus-within:ring-1 focus-within:ring-[var(--color-accent)] has-[:disabled]:opacity-50"
+              className="relative inline-flex size-9 items-center justify-center rounded-md text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] focus-within:ring-1 focus-within:ring-[var(--color-accent)] has-[:disabled]:opacity-50"
             >
-              {selectedEffort && (
-                <span aria-hidden="true" className="max-w-[7ch] truncate">{selectedEffort}</span>
-              )}
-              <svg aria-hidden="true" viewBox="0 0 24 24" className={selectedEffort ? 'ml-1 size-[18px] shrink-0 text-[var(--color-accent)]' : 'size-[18px] shrink-0'} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <svg aria-hidden="true" viewBox="0 0 24 24" className={cn('size-[18px] shrink-0', selectedEffort && 'text-[var(--color-accent)]')} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M3 17a9 9 0 1 1 18 0M12 14l4-5" />
                 <circle cx="12" cy="15" r="1" />
               </svg>
@@ -784,7 +784,7 @@ function ChatComposer({
             </div>
             <div className="order-3"><PrivacyToggle sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping || voiceBusy} compact /></div>
             <button type="button" aria-label={zh ? '更多输入选项' : 'More input options'} title={zh ? '知识库与思考强度' : 'Knowledge and reasoning effort'} aria-expanded={moreTools}
-              disabled={voiceBusy || isStopping} onClick={() => setMoreTools(v => !v)} className="order-4 h-9 w-8 shrink-0 rounded-md text-lg text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] @min-[520px]/composer:hidden">⋯</button>
+              disabled={voiceBusy || isStopping} onClick={() => setMoreTools(v => !v)} className="order-4 h-9 w-8 shrink-0 rounded-md text-lg text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] @min-[400px]/composer:hidden">⋯</button>
           </div>
           <VoiceInput sessionId={sessionId} scope={knowledgeScope} disabled={isStopping || savingEffort}
             statusTarget={voiceStatusTarget} controlsRef={voiceControls} onBusy={setVoiceBusy}
@@ -836,7 +836,7 @@ function ChatComposer({
           </button>
         </div>
       </div>
-      <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">{voiceMode === 'hold' ? voiceShortcut.kind === 'disabled' ? zh ? '按住麦克风说话，松开发送。' : 'Hold the microphone to talk; release to send.' : zh ? `按住${voiceShortcutLabel(voiceShortcut, true)}说话，松开发送；原草稿保留。` : `Hold ${voiceShortcutLabel(voiceShortcut, false)} to talk; release to send. Existing draft is kept.` : zh ? '点击开始，再点结束；文字可编辑后发送。' : 'Click to start and stop; edit the text, then send.'}</p>
+      <ComposerHints paused={voiceBusy || isStopping} />
       {effortError && <p role="alert" className="mt-1 text-xs text-red-400">{effortError}</p>}
     </div>
   )

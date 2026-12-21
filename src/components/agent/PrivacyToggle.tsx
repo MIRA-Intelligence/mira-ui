@@ -69,7 +69,7 @@ export function PrivacyToggle({
           if (!isPrivate) setOpen((v) => !v)
         }}
         className={cn(
-          compact ? 'inline-flex h-9 min-w-8 items-center justify-center gap-1 rounded-md px-1' : 'inline-flex size-10 items-center justify-center rounded-lg border',
+          compact ? 'inline-flex size-9 items-center justify-center rounded-md' : 'inline-flex size-10 items-center justify-center rounded-lg border',
           'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] disabled:opacity-50',
           colors,
         )}
@@ -97,7 +97,6 @@ export function PrivacyToggle({
             </>
           )}
         </svg>
-        {compact && state === 'private' && <span className="hidden text-[11px] @min-[420px]/composer:inline">{lang === 'zh' ? '私密' : 'Private'}</span>}
       </button>
       {open && !isPrivate && (
         <div
