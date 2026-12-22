@@ -1,28 +1,38 @@
 name: Desktop Release Build
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Version to rehearse (build only, e.g. v0.4.5rc1)'
+        description: 'Rebuild missing ARM64 bundle for the approved v0.7.0 commit'
         required: true
         type: string
+      publish_v070:
+        type: boolean
+        description: 'Verify the complete set of installers and publish v0.7.0'
+        default: false
 
 env:
   RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
 
 permissions:
-  contents: write
+  contents: read
+  actions: read
 
 jobs:
   verify-compatibility:
+    if: github.ref == 'refs/heads/ci/recover-070-native-arm64' && inputs.release_tag == 'v0.7.0'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v0.7.0
+          persist-credentials: false
+
+      - name: Verify original release commit
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 3273c887792124b92e7ab60e2e336deb72b7a16e
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -39,106 +49,12 @@ jobs:
             --file compatibility.json \
             --require-ui "${RELEASE_TAG#v}"
 
-  build-standalone:
-    needs: verify-compatibility
-    strategy:
-      fail-fast: false
-      matrix:
-        # node-gyp 11 needs Visual Studio 2022 for the native voice module.
-        os: [macos-latest, macos-15-intel, windows-2022]
-
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Align package version with release tag
-        shell: bash
-        run: |
-          node <<'EOF'
-          const fs = require('fs')
-
-          const tag = process.env.RELEASE_TAG || ''
-          const match = /^v(\d+\.\d+\.\d+)(?:rc(\d+))?$/.exec(tag)
-          if (!match) {
-            console.error(`Unsupported tag format: "${tag}". Expected vX.Y.Z or vX.Y.ZrcN.`)
-            process.exit(1)
-          }
-
-          const version = match[2] ? `${match[1]}-rc.${match[2]}` : match[1]
-          const pkgPath = 'package.json'
-          const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
-          pkg.version = version
-          fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
-
-          if (process.env.GITHUB_ENV) {
-            fs.appendFileSync(process.env.GITHUB_ENV, `DESKTOP_VERSION=${version}\n`)
-            fs.appendFileSync(process.env.GITHUB_ENV, `RELEASE_CHANNEL=${match[2] ? 'rc' : 'latest'}\n`)
-          }
-
-          console.log(`Set ${pkgPath} version to ${version} from tag ${tag}`)
-          EOF
-
-      - name: Show resolved standalone version
-        run: echo "Standalone version = ${{ env.DESKTOP_VERSION }}"
-
-      - name: Build macOS standalone artifacts
-        if: runner.os == 'macOS'
-        run: npm run dist:mac -- -c.publish.provider=github -c.publish.owner=MIRA-Intelligence -c.publish.repo=mira-ui -c.publish.channel=${{ env.RELEASE_CHANNEL }}
-
-      - name: Build Windows standalone artifacts
-        if: matrix.os == 'windows-2022'
-        # Quote dotted options; keep native Windows tar on PATH for bundles.
-        shell: pwsh
-        run: npm run dist:win -- '-c.publish.provider=github' '-c.publish.owner=MIRA-Intelligence' '-c.publish.repo=mira-ui' '-c.publish.channel=${{ env.RELEASE_CHANNEL }}'
-
-      - name: Package Windows standalone setup as zip
-        if: matrix.os == 'windows-2022'
-        shell: pwsh
-        run: |
-          $setupExe = Get-ChildItem -Path release -Filter "MIRA-standalone-*-win-*-setup.exe" | Select-Object -First 1
-          if (-not $setupExe) {
-            Write-Error "Standalone setup executable not found in release/"
-            exit 1
-          }
-          $setupZip = [System.IO.Path]::ChangeExtension($setupExe.FullName, ".zip")
-          Compress-Archive -Path $setupExe.FullName -DestinationPath $setupZip -Force
-
-      - name: Verify macOS standalone architecture
-        if: runner.os == 'macOS'
-        run: bash scripts/verify-mac-build.sh standalone
-
-      - name: Upload macOS standalone release assets
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
-        with:
-          name: miraui-release-standalone-macos-${{ runner.arch }}
-          path: release/MIRA-standalone-*-mac-*.dmg
-          if-no-files-found: error
-
-      - name: Upload Windows standalone release assets
-        if: matrix.os == 'windows-2022'
-        uses: actions/upload-artifact@v4
-        with:
-          name: miraui-release-standalone-windows
-          path: release/MIRA-standalone-*-win-*-setup.zip
-          if-no-files-found: error
-
   build-bundle:
     needs: verify-compatibility
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel, windows-2022]
+        os: [macos-15]
 
     runs-on: ${{ matrix.os }}
     env:
@@ -147,6 +63,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v0.7.0
+          persist-credentials: false
+
+      - name: Verify original release commit
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 3273c887792124b92e7ab60e2e336deb72b7a16e
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -194,6 +117,9 @@ jobs:
           echo "MIRA_ENGINE_RELEASE_TAG=$ENGINE_TAG" >> "$GITHUB_ENV"
           echo "Bundle version = $DESKTOP_VERSION using pinned engine $ENGINE_TAG"
 
+      - name: Check native runner
+        run: test "$(uname -m)" = arm64
+
       - name: Build macOS bundle artifacts
         if: runner.os == 'macOS'
         env:
@@ -205,30 +131,6 @@ jobs:
           MIRA_FEISHU_MENTION_OPEN_ID: ${{ secrets.MIRA_FEISHU_MENTION_OPEN_ID }}
           MIRA_FEISHU_MENTION_NAME: ${{ vars.MIRA_FEISHU_MENTION_NAME || 'MIRAI' }}
         run: npm run dist:bundle:mac -- -c.publish.provider=github -c.publish.owner=MIRA-Intelligence -c.publish.repo=mira-ui -c.publish.channel=${{ env.RELEASE_CHANNEL }}
-
-      - name: Build Windows bundle artifacts
-        if: matrix.os == 'windows-2022'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MIRA_FEISHU_WEBHOOK_URL: ${{ secrets.MIRA_FEISHU_WEBHOOK_URL }}
-          MIRA_FEISHU_WEBHOOK_SECRET: ${{ secrets.MIRA_FEISHU_WEBHOOK_SECRET }}
-          MIRA_FEISHU_GROUP_INVITE_URL: ${{ secrets.MIRA_FEISHU_GROUP_INVITE_URL }}
-          MIRA_FEISHU_MENTION_OPEN_ID: ${{ secrets.MIRA_FEISHU_MENTION_OPEN_ID }}
-          MIRA_FEISHU_MENTION_NAME: ${{ vars.MIRA_FEISHU_MENTION_NAME || 'MIRAI' }}
-        run: npm run dist:bundle:win -- '-c.publish.provider=github' '-c.publish.owner=MIRA-Intelligence' '-c.publish.repo=mira-ui' '-c.publish.channel=${{ env.RELEASE_CHANNEL }}'
-
-      - name: Package Windows bundle setup as zip
-        if: matrix.os == 'windows-2022'
-        shell: pwsh
-        run: |
-          $setupExe = Get-ChildItem -Path release-bundle -Filter "MIRA-bundle-*-win-*-setup.exe" | Select-Object -First 1
-          if (-not $setupExe) {
-            Write-Error "Bundle setup executable not found in release-bundle/"
-            exit 1
-          }
-          $setupZip = [System.IO.Path]::ChangeExtension($setupExe.FullName, ".zip")
-          Compress-Archive -Path $setupExe.FullName -DestinationPath $setupZip -Force
 
       - name: Verify macOS bundle architecture and onedir Engine
         if: runner.os == 'macOS'
@@ -242,31 +144,53 @@ jobs:
           path: release-bundle/MIRA-bundle-*-mac-*.dmg
           if-no-files-found: error
 
-      - name: Upload Windows bundle release assets
-        if: matrix.os == 'windows-2022'
-        uses: actions/upload-artifact@v4
-        with:
-          name: miraui-release-bundle-windows
-          path: release-bundle/MIRA-bundle-*-win-*-setup.zip
-          if-no-files-found: error
-
   publish-release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs:
-      - build-standalone
-      - build-bundle
+    if: inputs.publish_v070 && github.ref == 'refs/heads/ci/recover-070-native-arm64' && inputs.release_tag == 'v0.7.0'
+    needs: build-bundle
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
     steps:
-      - name: Download packaged desktop artifacts
+      - name: Download verified arm64 bundle
         uses: actions/download-artifact@v4
         with:
-          pattern: miraui-release-*
+          name: miraui-release-bundle-macos-ARM64
           path: release-assets
-          merge-multiple: true
+
+      - name: Verify source, retrieve the five original successful jobs and validate all installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/commits/v0.7.0" --jq '.sha')" = 3273c887792124b92e7ab60e2e336deb72b7a16e
+          test "$(gh api "$repo/actions/runs/51081009546" --jq '.head_sha')" = 3273c887792124b92e7ab60e2e336deb72b7a16e
+          while read -r id digest; do
+            gh api "$repo/actions/artifacts/$id/zip" > "$id.zip"
+            echo "$digest  $id.zip" | sha256sum --check -
+            unzip -qn "$id.zip" -d release-assets
+          done <<'ARTIFACTS'
+          17557915040 9cd9d535e296337effc87814973b1a05210b2e882884d1c0b06ade0043c6d573
+          17557770017 9150aa3bdb1b2933a4161b0d594701949f733c0846b2ea93e7c0bfda913b07ed
+          17557012574 c50fed26e12715ef2e42222d979fc1ae767e3868981a756dd557ba81f200def6
+          17556827649 2ffec2c643e92f2553ba2a9796129fab24decde421cc71832c1d63340ba334e7
+          17555224928 0cd1d546a120f4762c7afe9cc1c56c0e90eb8dc916144c37943ddaf6387c19a4
+          ARTIFACTS
+          cd release-assets
+          for kind in bundle standalone; do
+            for target in mac-arm64.dmg mac-x64.dmg win-x64-setup.zip; do
+              test -s "MIRA-$kind-0.7.0-$target"
+            done
+          done
+          test "$(find . -type f | wc -l)" -eq 6
+          sha256sum * | tee "$RUNNER_TEMP/installer-checksums.txt"
 
       - name: Publish GitHub release assets
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           tag_name: ${{ env.RELEASE_TAG }}
           name: MIRA ${{ env.RELEASE_TAG }}
           prerelease: ${{ contains(env.RELEASE_TAG, 'rc') }}
