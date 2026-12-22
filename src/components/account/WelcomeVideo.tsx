@@ -1,25 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import poster from '@/assets/welcome-poster.jpg'
 import video from '@/assets/welcome.mp4'
 import { t } from '@/i18n'
 import type { Language } from '@/stores/settingsStore'
+import { WelcomeGuide, shotAt, shotSeconds, shots } from './WelcomeGuide'
 
 const academy = 'https://mira-intelligence.com/academy'
 const endCard = 19.5
 const duration = 24
-
-// The artwork is in Chinese. Keep English captions outside the picture.
-const captions = [
-  'From idea to paper. Review literature, run experiments and write in one project.',
-  'Start by voice or ask Mira about selected text.',
-  'Auto Profile chooses a mode based on your first message.',
-  'Work with an AI supervisor, executor and reviewer.',
-  'Choose literature sources and check citations.',
-  'Turn paper code into reusable tools with Paper2MCP.',
-  'Branch experiments to compare results.',
-  'Draft reports, papers and presentations.',
-  'Try Mira with your account or your own API key.',
-]
 
 export function AcademyLink({ lang }: { lang: Language }) {
   return (
@@ -29,7 +17,11 @@ export function AcademyLink({ lang }: { lang: Language }) {
   )
 }
 
-export function WelcomeVideo({ lang, onComplete }: { lang: Language; onComplete?: () => void }) {
+export function WelcomeVideo({ lang, onComplete, children }: {
+  lang: Language
+  onComplete?: () => void
+  children?: ReactNode
+}) {
   const player = useRef<HTMLVideoElement>(null)
   const [playing, setPlaying] = useState(false)
   const [muted, setMuted] = useState(true)
@@ -49,6 +41,36 @@ export function WelcomeVideo({ lang, onComplete }: { lang: Language; onComplete?
     }
   }, [])
 
+  const index = shotAt(time)
+  const review = useCallback((next: number) => {
+    const element = player.current
+    if (!element) return
+    // Jump past the crossfade and hold the controls on a readable frame.
+    const position = next * shotSeconds + 1.35
+    element.pause()
+    if (!element.readyState) element.preload = 'metadata'
+    element.currentTime = position
+    setTime(position)
+  }, [])
+
+  // Native timeupdate events can lag a cut by a quarter of a second. Only
+  // request an extra React update when a new shot actually starts.
+  useEffect(() => {
+    const element = player.current
+    if (!playing || !element?.requestVideoFrameCallback) return
+    let last = shotAt(element.currentTime)
+    const sync = (_now: number, frame: VideoFrameCallbackMetadata) => {
+      const next = shotAt(frame.mediaTime)
+      if (next !== last && !element.seeking) {
+        last = next
+        setTime(frame.mediaTime)
+      }
+      request = element.requestVideoFrameCallback(sync)
+    }
+    let request = element.requestVideoFrameCallback(sync)
+    return () => element.cancelVideoFrameCallback(request)
+  }, [playing])
+
   const toggle = () => {
     const element = player.current
     if (!element) return
@@ -56,16 +78,12 @@ export function WelcomeVideo({ lang, onComplete }: { lang: Language; onComplete?
     else element.pause()
   }
 
-  if (failed) {
-    return (
-      <div className="space-y-3">
-        <img src={poster} alt={t('welcomeVideo', lang)} className="aspect-video w-full rounded-lg" />
-        <AcademyLink lang={lang} />
-      </div>
-    )
-  }
-
-  return (
+  const media = failed ? (
+    <div className="space-y-3">
+      <img src={poster} alt={t('welcomeVideo', lang)} className="aspect-video w-full rounded-lg" />
+      <AcademyLink lang={lang} />
+    </div>
+  ) : (
     <div className="space-y-2">
       <div className="relative">
         <video
@@ -87,7 +105,7 @@ export function WelcomeVideo({ lang, onComplete }: { lang: Language; onComplete?
             setTime(duration)
             onComplete?.()
           }}
-          onError={() => setFailed(true)}
+          onError={() => { setPlaying(false); setFailed(true) }}
         />
         {time >= endCard && (
           <a
@@ -103,7 +121,7 @@ export function WelcomeVideo({ lang, onComplete }: { lang: Language; onComplete?
       </div>
       {lang === 'en' && (
         <p className="min-h-10 text-center text-sm text-[var(--color-text-secondary)]">
-          {captions[Math.min(Math.floor(time / 2.4), captions.length - 1)]}
+          {shots[index].caption}
         </p>
       )}
       <div className="flex items-center gap-3 text-xs text-[var(--color-text-secondary)]">
@@ -125,6 +143,23 @@ export function WelcomeVideo({ lang, onComplete }: { lang: Language; onComplete?
         <button type="button" className="hover:underline" onClick={() => setMuted(!muted)}>
           {t(muted ? 'welcomeUnmute' : 'welcomeMute', lang)}
         </button>
+      </div>
+    </div>
+  )
+
+  // Help & Feedback embeds only the player. In onboarding the controls
+  // below the guide stay mounted as the video advances.
+  if (!children) return media
+  return (
+    <div className="grid min-[900px]:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="grid min-w-0 items-center border-border p-5 min-[900px]:border-r">
+        {media}
+      </div>
+      <div className="flex flex-col gap-4 p-5">
+        {failed
+          ? <p className="text-sm text-text-secondary">{t('onboardingBody', lang)}</p>
+          : <WelcomeGuide lang={lang} index={index} review={review} />}
+        <div className="grid gap-2">{children}</div>
       </div>
     </div>
   )

@@ -113,6 +113,37 @@ describe('MiraAccountDialog', () => {
     expect(useUiStore.getState().providersOpen).toBe(true)
   })
 
+  it('tracks the video, pauses for review and keeps the same setup buttons throughout', () => {
+    installLocalStorage()
+    vi.stubGlobal('electronAPI', { platform: 'win32' })
+    render(<MiraAccountDialog />)
+    const video = screen.getByLabelText(t('welcomeVideo', 'en')) as HTMLVideoElement
+    const pause = vi.spyOn(video, 'pause').mockImplementation(() => {})
+    const signIn = screen.getByRole('button', { name: t('accountSignInMira', 'en') })
+    const key = screen.getByRole('button', { name: t('onboardingOwnKey', 'en') })
+    expect(screen.getByRole('button', { name: 'Review previous section' })).toBeDisabled()
+
+    fireEvent.timeUpdate(video, { target: { currentTime: 12.3 } })
+    expect(screen.getByRole('heading', { name: 'Paper2MCP' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Review next section' }))
+    expect(pause).toHaveBeenCalled()
+    expect(video.currentTime).toBeGreaterThan(14.4)
+    expect(video.currentTime).toBeLessThan(16.8)
+    expect(screen.getByRole('heading', { name: 'Branch experiments' })).toBeVisible()
+
+    fireEvent.keyDown(window, { key: 'ArrowLeft' })
+    expect(screen.getByRole('heading', { name: 'Paper2MCP' })).toBeVisible()
+    fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowLeft' })
+    expect(screen.getByRole('heading', { name: 'Paper2MCP' })).toBeVisible()
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '22' } })
+    expect(screen.getByRole('button', { name: 'Review next section' })).toBeDisabled()
+    expect(screen.getByRole('heading', { name: 'Get started' })).toBeVisible()
+    expect(screen.getByRole('button', { name: t('accountSignInMira', 'en') })).toBe(signIn)
+    expect(screen.getByRole('button', { name: t('onboardingOwnKey', 'en') })).toBe(key)
+    fireEvent.click(key)
+    expect(useUiStore.getState().providersOpen).toBe(true)
+  })
+
   it('honors reduced motion and shows the Academy link only on the final card', () => {
     installLocalStorage()
     vi.stubGlobal('electronAPI', { platform: 'darwin' })

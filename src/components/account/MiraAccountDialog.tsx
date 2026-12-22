@@ -117,12 +117,12 @@ export function MiraAccountDialog() {
             ✕
           </button>
         </div>
-        <div className={showIntro ? 'grid items-center min-[900px]:grid-cols-[minmax(0,1fr)_330px]' : undefined}>
-          {showIntro && (
-            <div className="min-w-0 p-5 min-[900px]:border-r border-[var(--color-border)]">
-              <WelcomeVideo lang={lang} onComplete={rememberWelcome} />
-            </div>
-          )}
+        {showIntro ? (
+          <WelcomeVideo lang={lang} onComplete={rememberWelcome}>
+            <MiraLoginFlow lang={lang} onDone={closeDialog} className="[&_button]:w-full" />
+            <SecondaryButton onClick={useOwnKey}>{t('onboardingOwnKey', lang)}</SecondaryButton>
+          </WelcomeVideo>
+        ) : (
           <div className="p-5 space-y-4">
             {offerMiraAI ? (
               <>
@@ -153,9 +153,9 @@ export function MiraAccountDialog() {
                 )}
               </>
             )}
-            {desktopSetup && !showIntro && !login && <AcademyLink lang={lang} />}
+            {desktopSetup && !login && <AcademyLink lang={lang} />}
           </div>
-        </div>
+        )}
       </section>
     </div>
   )
