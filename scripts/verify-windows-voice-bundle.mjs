@@ -29,7 +29,7 @@ const manifest = JSON.parse(fs.readFileSync(path.join(engine, 'mira-engine.manif
 const exclude = ['mira-engine.manifest.json', 'mira-engine.feedback.json', 'MiraEngineService.exe', 'MiraEngineService.xml'].map(f => path.join(engine, f))
 const payload = await sha256Directory(engine, { exclude })
 const original = await sha256Directory(path.resolve('engine-src/dist/mira-engine'))
-if (payload.sha256 !== manifest.sha256 || payload.size !== manifest.size || original.sha256 !== payload.sha256 || manifest.uiBundleVersion !== expected) throw Error('Engine payload mismatch')
+if (payload.sha256 !== manifest.sha256 || payload.size !== manifest.size || original.sha256 !== payload.sha256 || manifest.uiBundleVersion !== expected) throw Error('Engine payload mismatch: ' + JSON.stringify({ payload, original, manifestSha256: manifest.sha256, manifestSize: manifest.size, manifestVersion: manifest.uiBundleVersion, expected }))
 const installer = path.resolve(`release-bundle/MIRA-bundle-${expected}-win-x64-setup.exe`)
 const sha256 = await sha256File(installer)
 const gitSha = cwd => execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim()

@@ -60,6 +60,11 @@ jobs:
       - name: Build frozen Engine
         working-directory: engine-src
         run: python -m PyInstaller --clean --noconfirm mira-engine.spec
+      - name: Remove non-runtime metadata before fingerprinting
+        run: |
+          Get-ChildItem engine-src/dist/mira-engine -Recurse -Force -File |
+            Where-Object { $_.Name -in @('.DS_Store', '.gitkeep') } |
+            Remove-Item -Force
       - name: Fetch pinned Windows service wrapper
         run: |
           $file = Join-Path $env:RUNNER_TEMP WinSW-x64.exe
