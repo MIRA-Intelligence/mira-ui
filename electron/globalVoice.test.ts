@@ -91,9 +91,34 @@ it('shows a non-focusable recording HUD and reserves Escape only during speech',
   expect(f.windows[0].showInactive).toHaveBeenCalled()
   expect(main.focus).not.toHaveBeenCalled()
   expect(f.shortcuts.has('Escape')).toBe(true)
+  expect(f.shortcuts.has('CommandOrControl+Shift+Escape')).toBe(true)
   hud('running'); expect(f.shortcuts.has('Escape')).toBe(false)
   vi.advanceTimersByTime(2500); expect(f.windows[0].hide).toHaveBeenCalled()
   configure(false); expect(f.windows[0].destroy).toHaveBeenCalled()
+})
+it('cancels with the recording modifiers still held and does not send on release', () => {
+  const { configure, hud, main, keys } = fixture()
+  configure(); f.shortcuts.get(GLOBAL_VOICE_SHORTCUTS[0])!(); hud('recording')
+  f.shortcuts.get('CommandOrControl+Shift+Escape')!()
+  keys.held.mockReturnValue(false); vi.advanceTimersByTime(40)
+  expect(main.webContents.send.mock.calls).toEqual([
+    ['voice:global-command', 'start'], ['voice:global-command', 'cancel'],
+  ])
+})
+it('offers Backspace when the OS owns the modified Escape chord, and releases both registrations', () => {
+  const { configure, hud, main } = fixture()
+  f.register.mockImplementation((key: string, cb: () => void) => {
+    if (key === 'CommandOrControl+Shift+Escape') return false
+    f.shortcuts.set(key, cb); return true
+  })
+  configure(); f.shortcuts.get(GLOBAL_VOICE_SHORTCUTS[0])!(); hud('recording')
+  expect(f.shortcuts.has('CommandOrControl+Shift+Backspace')).toBe(true)
+  expect(f.windows[0].webContents.executeJavaScript.mock.calls.at(-1)[0]).toContain('退格键')
+  f.shortcuts.get('CommandOrControl+Shift+Backspace')!()
+  expect(main.webContents.send).toHaveBeenLastCalledWith('voice:global-command', 'cancel')
+  hud('idle')
+  expect(f.shortcuts.has('Escape')).toBe(false)
+  expect(f.shortcuts.has('CommandOrControl+Shift+Backspace')).toBe(false)
 })
 it('cancels on lock, ignores presses while locked and allows a real quit', () => {
   const { configure, main, state } = fixture()

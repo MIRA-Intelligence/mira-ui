@@ -13,6 +13,7 @@ export function VoiceSettings({ mode, shortcut, zh, onMode, onShortcut, globalEn
   const registration = useGlobalVoiceStore(s => s.registration)
   const desktop = !!window.electronAPI?.configureGlobalVoice && ['darwin', 'win32'].includes(window.electronAPI.platform)
   const mac = window.electronAPI?.platform === 'darwin'
+  const windows = window.electronAPI?.platform === 'win32' || /^Win/i.test(navigator.platform)
   const [permission, setPermission] = useState<'granted' | 'required' | 'unavailable'>('required')
   const [fnAvailable, setFnAvailable] = useState(false)
   const [recording, setRecording] = useState(false)
@@ -65,7 +66,8 @@ export function VoiceSettings({ mode, shortcut, zh, onMode, onShortcut, globalEn
             if (e.target.value === 'custom') setRecording(true)
             else onShortcut({ kind: e.target.value as VoiceShortcut['kind'] })
           }} className="max-w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-2 py-1.5 text-[var(--color-text-primary)]">
-          <option value="right_option">{voiceShortcutLabel({ kind: 'right_option' }, zh)}{zh ? '（推荐）' : ' (recommended)'}</option>
+          <option value="right_option">{voiceShortcutLabel({ kind: 'right_option' }, zh)}{!windows && (zh ? '（推荐）' : ' (recommended)')}</option>
+          <option value="f8">F8{windows && (zh ? '（推荐）' : ' (recommended)')}</option>
           <option value="fn" disabled={!fnAvailable}>Fn / 🌐{fnAvailable ? '' : zh ? '（当前环境不可用）' : ' (unavailable here)'}</option>
           <option value="custom">{zh ? '自定义' : 'Custom'}</option><option value="disabled">{zh ? '关闭' : 'Off'}</option>
         </select>
@@ -74,6 +76,7 @@ export function VoiceSettings({ mode, shortcut, zh, onMode, onShortcut, globalEn
         </button>}
       </div>
       <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">{zh ? '仅在 MIRA 前台生效，无需聚焦输入框；按住说话，松开发送，Esc 取消。' : 'Works while MIRA is in front, without focusing the input. Hold to talk, release to send; Esc cancels.'}</p>
+      {windows && shortcut.kind === 'right_option' && <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">{zh ? '部分 Windows 键盘将右 Alt 用作 AltGr，无法触发语音。建议选择 F8 或自定义快捷键。' : 'Some Windows layouts use right Alt as AltGr, which cannot trigger voice input. Choose F8 or a custom shortcut.'}</p>}
       {shortcut.kind === 'fn' && <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">{zh ? '如果同时打开系统听写或表情面板，请在 macOS 键盘设置中将 Fn / 🌐 设为“不执行任何操作”。' : 'If system dictation or emoji opens too, set Fn / Globe to “Do Nothing” in macOS Keyboard settings.'}</p>}
       {error && <p role="alert" className="mt-1 text-xs text-red-500">{error}</p>}
     </>}

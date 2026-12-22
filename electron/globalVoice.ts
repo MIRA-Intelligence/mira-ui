@@ -13,7 +13,8 @@ export function registerGlobalVoice(getMain: () => BrowserWindow | null, loadKey
   let quit = false
   let locked = false
   let suspended = false
-  let escapeRegistered = false
+  const cancelShortcuts = new Set<string>()
+  let cancelKey: 'Escape' | 'Backspace' | null = null
   let hideTimer: ReturnType<typeof setTimeout> | undefined
   let lastHud: GlobalVoiceHud = { phase: 'idle', elapsedMs: 0, zh: true }
   const send = (command: GlobalVoiceCommand) => {
@@ -28,8 +29,26 @@ export function registerGlobalVoice(getMain: () => BrowserWindow | null, loadKey
     win.show(); win.focus()
   }
   const releaseEscape = () => {
-    if (escapeRegistered) globalShortcut.unregister('Escape')
-    escapeRegistered = false
+    for (const shortcut of cancelShortcuts) globalShortcut.unregister(shortcut)
+    cancelShortcuts.clear(); cancelKey = null
+  }
+  const reserveCancel = () => {
+    const reserve = (shortcut: string) => {
+      if (cancelShortcuts.has(shortcut)) return true
+      try {
+        if (globalShortcut.register(shortcut, () => hold?.cancel())) { cancelShortcuts.add(shortcut); return true }
+      } catch { /* owned by another application or the OS */ }
+      return false
+    }
+    // Plain Escape handles finishing after the recording chord is released.
+    reserve('Escape')
+    if (!cancelKey && accelerator) {
+      const modifiers = accelerator.slice(0, accelerator.lastIndexOf('+'))
+      // The recording modifiers remain held. Ctrl+Shift+Escape belongs to
+      // Task Manager on Windows, so offer a reservable fallback in the HUD.
+      if (reserve(`${modifiers}+Escape`)) cancelKey = 'Escape'
+      else if (reserve(`${modifiers}+Backspace`)) cancelKey = 'Backspace'
+    }
   }
   const renderHud = (loaded = false) => {
     if (!hud || hud.isDestroyed() || (!loaded && hud.webContents.isLoading())) return
@@ -37,8 +56,9 @@ export function registerGlobalVoice(getMain: () => BrowserWindow | null, loadKey
     const seconds = Math.floor(elapsedMs / 1000)
     const clock = `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
     const titles = { idle: '', preparing: zh ? '正在准备麦克风…' : 'Preparing microphone…', recording: zh ? `正在聆听 ${clock}` : `Listening ${clock}`, finishing: zh ? '正在识别…' : 'Finishing transcription…', running: zh ? 'MIRA 正在处理任务' : 'MIRA is working' }
+    const cancelLabel = cancelKey === 'Escape' ? 'Esc' : zh ? '退格键' : 'Backspace'
     const detail = phase === 'recording'
-      ? `${zh ? '松开发送' : 'Release to send'}${escapeRegistered ? zh ? ' · Esc 取消' : ' · Esc cancels' : ''}`
+      ? `${zh ? '松开发送' : 'Release to send'}${cancelKey ? zh ? ` · ${cancelLabel} 取消` : ` · ${cancelLabel} cancels` : ''}`
       : phase === 'running' ? zh ? '完成后自动显示新会话' : 'The new chat will open when ready'
       : zh ? '语音将发送到新会话' : 'Your message will start a new chat'
     void hud.webContents.executeJavaScript(`document.getElementById('title').textContent=${JSON.stringify(titles[phase])};document.getElementById('detail').textContent=${JSON.stringify(detail)};document.getElementById('dot').style.background=${JSON.stringify(phase === 'recording' ? '#f87171' : '#a5b4fc')}`).catch(() => {})
@@ -49,9 +69,7 @@ export function registerGlobalVoice(getMain: () => BrowserWindow | null, loadKey
     clearTimeout(hideTimer)
     if (state.phase === 'idle' || !accelerator || locked || suspended) { hideHud(); return }
     if (['preparing', 'recording', 'finishing'].includes(state.phase)) {
-      if (!escapeRegistered) {
-        try { escapeRegistered = globalShortcut.register('Escape', () => hold?.cancel()) } catch { /* another app owns Escape */ }
-      }
+      reserveCancel()
     } else releaseEscape()
     if (!hud || hud.isDestroyed()) {
       hud = new BrowserWindow({ width: 390, height: 88, show: false, frame: false, resizable: false,
@@ -107,7 +125,7 @@ export function registerGlobalVoice(getMain: () => BrowserWindow | null, loadKey
       if (!accelerator) { tray?.destroy(); tray = null }
       return { enabled: !!accelerator, error: 'unavailable' }
     }
-    if (accelerator) { hold?.dispose(); globalShortcut.unregister(accelerator) }
+    if (accelerator) { hold?.dispose(); globalShortcut.unregister(accelerator); releaseEscape() }
     accelerator = shortcut
     const win = getMain()
     if (win && !win.isDestroyed()) win.webContents.setBackgroundThrottling(false)

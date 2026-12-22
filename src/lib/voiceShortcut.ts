@@ -1,6 +1,10 @@
 export type VoiceMode = 'toggle' | 'hold'
-export type VoiceShortcut = { kind: 'right_option' | 'fn' | 'custom' | 'disabled'; codes?: string[] }
-export const DEFAULT_VOICE_SHORTCUT: VoiceShortcut = { kind: 'right_option' }
+export type VoiceShortcut = { kind: 'right_option' | 'f8' | 'fn' | 'custom' | 'disabled'; codes?: string[] }
+export function defaultVoiceShortcut(platform = typeof navigator !== 'undefined' ? navigator.platform : ''): VoiceShortcut {
+  // Windows international layouts use right Alt as AltGr for typing.
+  return /^Win/i.test(platform) ? { kind: 'f8' } : { kind: 'right_option' }
+}
+export const DEFAULT_VOICE_SHORTCUT = defaultVoiceShortcut()
 const modifier = /^(Control|Alt|Meta|Shift)(Left|Right)$/
 const key = /^(Key[A-Z]|Digit[0-9]|Space|F([1-9]|1[0-2]))$/
 
@@ -14,18 +18,19 @@ export function validVoiceCodes(codes: unknown): codes is string[] {
 export function normalizeVoiceShortcut(value: unknown): VoiceShortcut {
   if (!value || typeof value !== 'object') return DEFAULT_VOICE_SHORTCUT
   const v = value as VoiceShortcut
-  if (['right_option', 'fn', 'disabled'].includes(v.kind)) return { kind: v.kind }
+  if (['right_option', 'f8', 'fn', 'disabled'].includes(v.kind)) return { kind: v.kind }
   if (v.kind === 'custom' && validVoiceCodes(v.codes)) return { kind: 'custom', codes: [...v.codes!] }
   return DEFAULT_VOICE_SHORTCUT
 }
 export function voiceShortcutCodes(shortcut: VoiceShortcut): string[] {
-  return shortcut.kind === 'right_option' ? ['AltRight'] : shortcut.kind === 'fn' ? ['Fn'] : shortcut.kind === 'custom' ? shortcut.codes ?? [] : []
+  return shortcut.kind === 'right_option' ? ['AltRight'] : shortcut.kind === 'f8' ? ['F8'] : shortcut.kind === 'fn' ? ['Fn'] : shortcut.kind === 'custom' ? shortcut.codes ?? [] : []
 }
 export function voiceShortcutLabel(shortcut: VoiceShortcut, zh: boolean): string {
   if (shortcut.kind === 'right_option') {
     const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
     return mac ? zh ? '右 Option ⌥' : 'Right Option ⌥' : zh ? '右 Alt' : 'Right Alt'
   }
+  if (shortcut.kind === 'f8') return 'F8'
   if (shortcut.kind === 'fn') return 'Fn / 🌐'
   if (shortcut.kind === 'disabled') return zh ? '关闭' : 'Off'
   const names: Record<string, string> = { Control: 'Ctrl', Alt: 'Option / Alt', Meta: '⌘ / Win', Shift: 'Shift' }

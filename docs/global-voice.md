@@ -8,13 +8,20 @@ application and restart if macOS requests it. The existing microphone permission
 MIRA account, available credits and speech pricing consent still apply.
 
 Hold the chord to record; release any required key to finish and send to a new
-chat. The small recording window does not take focus. Escape cancels when MIRA
-can reserve it. Closing the main window keeps the application running while this
+chat. The small recording window does not take focus. While holding the chord,
+press the cancel key shown in the recording window: Escape when available, or
+Backspace when the OS owns the modified Escape chord (for example, Windows Task
+Manager owns Ctrl+Shift+Escape). Closing the main window keeps the application running while this
 feature is enabled; quit from the menu bar / system tray to stop it entirely.
 Completion, task failure or a request for user confirmation opens the matching
 chat. Recognition failures and the five-minute limit retain recognized text as
 a draft rather than execute an incomplete instruction. The existing composer's
 voice mode and draft are independent of global voice.
+
+Foreground hold-to-talk defaults to **right Option** on macOS and **F8** on
+Windows. Windows layouts such as English (UK) turn right Alt into AltGr; Mira
+preserves AltGr for typing. Existing saved shortcuts remain unchanged, and
+Settings explains how to switch an affected right Alt binding to F8.
 
 ## Implementation
 
