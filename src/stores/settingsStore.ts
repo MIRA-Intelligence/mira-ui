@@ -9,6 +9,15 @@ import { serverOrigin, teamServerEndpoints } from '@/lib/teamServerUrl'
 export type SettingsTab = 'connection' | 'general' | 'literature' | 'vault' | 'privacy' | 'mesh' | 'account' | 'updates' | 'support'
 export type Theme = 'dark' | 'light'
 export type Language = 'en' | 'zh'
+export type LanguagePreference = Language | 'system'
+
+export function resolveLanguage(preference: LanguagePreference): Language {
+  if (preference !== 'system') return preference
+  const desktop = typeof window !== 'undefined' && window.electronAPI?.systemLanguage
+  const browser = typeof navigator !== 'undefined' && (navigator.language || navigator.languages?.[0])
+  return /^zh(?:[-_]|$)/i.test(desktop || browser || '') ? 'zh' : 'en'
+}
+
 export type EngineStatus = 'unknown' | 'compatible' | 'incompatible' | 'unreachable' | 'setup_required'
 // remoteManual (direct http/ws URLs) is deprecated in favour of remoteSsh.
 // teamServer: a Mira Server (sign in; all traffic goes through the server).
@@ -92,6 +101,7 @@ interface SettingsState {
   workspacePath: string
   theme: Theme
   language: Language
+  languagePreference: LanguagePreference
   deploymentMode: DeploymentMode
   apiUrl: string
   wsUrl: string
@@ -144,7 +154,7 @@ interface SettingsState {
 
   setWorkspacePath: (p: string) => void
   setTheme: (t: Theme) => void
-  setLanguage: (l: Language) => void
+  setLanguage: (preference: LanguagePreference) => void
   setDeploymentMode: (mode: DeploymentMode) => void
   setApiUrl: (u: string) => void
   setWsUrl: (u: string) => void
@@ -430,8 +440,8 @@ function loadPersisted(): Partial<SettingsState> {
     if (parsed.theme === 'dark' || parsed.theme === 'light') {
       sanitized.theme = parsed.theme
     }
-    if (parsed.language === 'en' || parsed.language === 'zh') {
-      sanitized.language = parsed.language
+    if (parsed.language === 'en' || parsed.language === 'zh' || parsed.language === 'system') {
+      sanitized.languagePreference = parsed.language
     }
     if (isDeploymentMode(parsed.deploymentMode)) {
       sanitized.deploymentMode = parsed.deploymentMode
@@ -497,7 +507,7 @@ function persist(state: SettingsState) {
     activeEngineKey,
     engineTokens,
     theme,
-    language,
+    languagePreference,
     deploymentMode,
     apiUrl,
     wsUrl,
@@ -525,7 +535,7 @@ function persist(state: SettingsState) {
       engineTokens,
       workspacePath,
       theme,
-      language,
+      language: languagePreference,
       deploymentMode,
       apiUrl,
       wsUrl,
@@ -585,7 +595,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   engineAuthRejected: false,
   workspacePath: seededInitialProfile.workspacePath,
   theme: (saved.theme as Theme) ?? DEFAULT_THEME,
-  language: (saved.language as Language) ?? 'en',
+  languagePreference: saved.languagePreference ?? 'system',
+  language: resolveLanguage(saved.languagePreference ?? 'system'),
   deploymentMode: initialDeploymentMode,
   apiUrl: seededInitialProfile.apiUrl,
   wsUrl: seededInitialProfile.wsUrl,
@@ -641,7 +652,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     persist(get())
   },
   setTheme: (t) => { set({ theme: t }); persist(get()); applyTheme(t) },
-  setLanguage: (l) => { set({ language: l }); persist(get()) },
+  setLanguage: (preference) => {
+    set({ languagePreference: preference, language: resolveLanguage(preference) })
+    persist(get())
+  },
   setDeploymentMode: (mode) => {
     set((state) => {
       if (state.deploymentMode === mode) {

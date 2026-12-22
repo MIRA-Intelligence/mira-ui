@@ -44,6 +44,7 @@ const electronMock = vi.hoisted(() => {
       }),
       whenReady: vi.fn(() => new Promise<void>(() => {})),
       isReady: vi.fn(() => true),
+      getPreferredSystemLanguages: vi.fn(() => ['zh-Hans-CN']),
       exit: vi.fn(),
     },
     BrowserWindow: MockBrowserWindow,

@@ -99,6 +99,9 @@ function createWindow() {
     backgroundColor: '#0d1117',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      // Pass the user's display language before the first render. Chromium's
+      // locale can instead reflect the app bundle or regional formatting.
+      additionalArguments: [`--mira-system-language=${app.getPreferredSystemLanguages()[0] || app.getLocale()}`],
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,

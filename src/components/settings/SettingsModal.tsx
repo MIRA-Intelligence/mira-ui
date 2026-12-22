@@ -3,7 +3,7 @@ import { DEFAULT_GLOBAL_VOICE_SHORTCUT, type GlobalVoiceShortcut } from '@/lib/g
 import { useGlobalVoiceStore } from '@/stores/globalVoiceStore'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { engineTokenOrigin, useSettingsStore, type DeploymentMode, type Theme, type Language, type SendShortcut } from '@/stores/settingsStore'
+import { engineTokenOrigin, resolveLanguage, useSettingsStore, type LanguagePreference, type DeploymentMode, type Theme, type Language, type SendShortcut } from '@/stores/settingsStore'
 import { bootstrapLocalEngine, hasDesktopEngineManager } from '@/services/desktop'
 import { refreshDesktopEngineToken } from '@/services/engineAuth'
 import { probeEngineCompatibility } from '@/services/engine'
@@ -49,7 +49,7 @@ const LOCAL_WS_URL = 'ws://127.0.0.1:18790/ws'
 type SettingsDraft = {
   workspacePath: string
   theme: Theme
-  language: Language
+  language: LanguagePreference
   deploymentMode: DeploymentMode
   apiUrl: string
   wsUrl: string
@@ -88,7 +88,7 @@ type SettingsDraftSource = Pick<
   | 'engineTokens'
   | 'workspacePath'
   | 'theme'
-  | 'language'
+  | 'languagePreference'
   | 'deploymentMode'
   | 'apiUrl'
   | 'wsUrl'
@@ -117,7 +117,7 @@ function createDraft(store: SettingsDraftSource): SettingsDraft {
   return {
     workspacePath: store.workspacePath,
     theme: store.theme,
-    language: store.language,
+    language: store.languagePreference,
     deploymentMode: store.deploymentMode,
     apiUrl: store.apiUrl,
     wsUrl: store.wsUrl,
@@ -215,7 +215,7 @@ export function SettingsModal() {
       engineTokens: s.engineTokens,
       workspacePath: s.workspacePath,
       theme: s.theme,
-      language: s.language,
+      languagePreference: s.languagePreference,
       deploymentMode: s.deploymentMode,
       apiUrl: s.apiUrl,
       wsUrl: s.wsUrl,
@@ -289,7 +289,7 @@ export function SettingsModal() {
   // slow response from a previous open/refresh can't clobber a newer one.
   const loadTokenRef = useRef(0)
 
-  const curLang = draft.language
+  const curLang = resolveLanguage(draft.language)
   const activeLocal = store.deploymentMode === 'localBundle'
   const projectLocation = (draft.deploymentMode === 'localBundle' ? localPreview : store.runtimeConfig)?.project_location
   const customProjectDirsAllowed = projectLocation?.custom_dir_allowed ?? true
@@ -992,9 +992,10 @@ export function SettingsModal() {
             <Label text={t('language', curLang)} className="mt-4" />
             <div className="flex gap-2">
               {([
-                { value: 'en' as Language, label: 'English' },
-                { value: 'zh' as Language, label: '中文' },
-              ]).map((opt) => (
+                { value: 'system', label: t('languageSystem', curLang) },
+                { value: 'en', label: 'English' },
+                { value: 'zh', label: '中文' },
+              ] as const).map((opt) => (
                 <button
                   key={opt.value}
                   aria-pressed={draft.language === opt.value}

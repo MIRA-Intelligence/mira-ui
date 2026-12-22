@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('voice:fn', wrapped)
   },
   platform: process.platform,
+  systemLanguage: process.argv.find(arg => arg.startsWith('--mira-system-language='))?.split('=')[1],
   recordDiagnostic: (record: unknown) => ipcRenderer.send('diagnostics:record',record),
   exportDiagnostics: (options?: { includeLocalEngine?: boolean }) => ipcRenderer.invoke('diagnostics:export',options),
   bootstrapLocalEngine: (options?: { force?: boolean }) => ipcRenderer.invoke('engine:bootstrap', options),

@@ -22,6 +22,7 @@ interface Window {
     voiceFnAvailable?: () => Promise<boolean>
     onVoiceFn?: (listener: (event: 'down' | 'up' | 'chord' | 'blur') => void) => () => void
     platform: string
+    systemLanguage?: string
     recordDiagnostic?: (record: import('./lib/diagnosticPrivacy').DiagnosticEvent) => void
     exportDiagnostics?: (options?: { includeLocalEngine?: boolean }) => Promise<string | null>
     bootstrapLocalEngine?: (options?: { force?: boolean }) => Promise<{

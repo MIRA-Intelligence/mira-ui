@@ -51,6 +51,44 @@ describe('settingsStore', () => {
     vi.unstubAllGlobals()
   })
 
+  async function restart() {
+    vi.resetModules()
+    return (await import('./settingsStore')).useSettingsStore.getState()
+  }
+
+  it('follows the desktop language across restarts, including after unrelated settings saves', async () => {
+    vi.stubGlobal('navigator', { language: 'en-US' })
+    vi.stubGlobal('electronAPI', { systemLanguage: 'zh-Hans-CN' })
+    const first = await restart()
+    expect(first.language).toBe('zh')
+    first.setTheme('dark')
+    vi.stubGlobal('electronAPI', { systemLanguage: 'en-GB' })
+    const next = await restart()
+    expect(next.language).toBe('en')
+    expect(next.languagePreference).toBe('system')
+    expect(next.theme).toBe('dark')
+  })
+
+  it.each([['zh-TW', 'zh'], ['zh_HK', 'zh'], ['en-US', 'en'], ['ja-JP', 'en']])(
+    'uses browser language %s without a desktop bridge', async (language, expected) => {
+      vi.stubGlobal('navigator', { language })
+      expect((await restart()).language).toBe(expected)
+    },
+  )
+
+  it('preserves existing language settings and lets users opt back into system defaults', async () => {
+    vi.stubGlobal('electronAPI', { systemLanguage: 'zh-CN' })
+    localStorage.setItem('mira-ui-settings', JSON.stringify({ language: 'en' }))
+    const legacy = await restart()
+    expect(legacy.language).toBe('en')
+    legacy.setLanguage('system')
+    const automatic = await restart()
+    expect(automatic.language).toBe('zh')
+    automatic.setLanguage('zh')
+    vi.stubGlobal('electronAPI', { systemLanguage: 'en-US' })
+    expect((await restart()).language).toBe('zh')
+  })
+
   it('restores the global Auto Profile preference after restart', async () => {
     expect(useSettingsStore.getState().autoProfileEnabled).toBe(true)
     useSettingsStore.getState().setAutoProfileEnabled(false)
