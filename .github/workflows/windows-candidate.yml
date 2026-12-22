@@ -1,0 +1,86 @@
+name: Windows desktop candidate
+run-name: Windows voice bundle 0.6.2-dev.20261222.2
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      MIRA_UI_BUNDLE_VERSION: 0.6.2-dev.20261222.2
+      MIRA_ENGINE_RELEASE_TAG: local-1af9e344f8fd
+      SETUPTOOLS_SCM_PRETEND_VERSION: 0.6.2.dev2026122202
+      npm_config_devdir: ${{ runner.temp }}/node-gyp-cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: MIRA-Intelligence/mira
+          ref: 1af9e344f8fdefa86a242babb35baf71459e0ba4
+          path: engine-src
+          submodules: recursive
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          architecture: x64
+          cache: npm
+      - name: Install UI dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Verify voice controls
+        run: npm test -- src/lib/voiceShortcut.test.ts src/components/settings/SettingsModal.test.tsx src/components/agent/VoiceInput.test.tsx src/services/globalVoice.test.ts electron/globalVoice.test.ts electron/globalVoiceHold.test.ts
+      - name: Set test bundle version
+        run: node -e "const fs=require('fs');const p=require('./package.json');p.version=process.env.MIRA_UI_BUNDLE_VERSION;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+      - name: Build UI and Windows shortcut module
+        run: npm run build:desktop
+      - name: Install Engine build dependencies
+        working-directory: engine-src
+        run: |
+          python -m pip install setuptools==75.8.2 wheel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip install --no-build-isolation jieba==0.42.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip install -e . pyinstaller==6.17.0 pytest pytest-asyncio
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify Engine voice routes
+        working-directory: engine-src
+        run: python -m pytest tests/account/test_speech.py -q
+      - name: Fetch bundled uv
+        working-directory: engine-src
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/fetch_uv.py --target host
+      - name: Build frozen Engine
+        working-directory: engine-src
+        run: python -m PyInstaller --clean --noconfirm mira-engine.spec
+      - name: Fetch pinned Windows service wrapper
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP WinSW-x64.exe
+          Invoke-WebRequest https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe -OutFile $file
+          if ((Get-FileHash $file).Hash -ne '05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da') { throw 'WinSW SHA mismatch' }
+          "MIRA_WINSW_LOCAL_BINARY=$file" >> $env:GITHUB_ENV
+      - name: Package Windows bundle
+        env:
+          MIRA_ENGINE_LOCAL_DIR: ${{ github.workspace }}/engine-src/dist/mira-engine
+        run: node scripts/build-bundle.mjs --win --x64
+      - name: Verify bundle version, native module and Engine payload
+        run: node scripts/verify-windows-voice-bundle.mjs
+      - name: Smoke test frozen Engine and speech route
+        run: python scripts/smoke-bundled-speech.py release-bundle/win-unpacked/resources/bundled-engine/win32/mira-engine/mira-engine.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MIRA-Windows-global-voice-0.6.2-dev.20261222.2
+          path: |
+            release-bundle/*-setup.exe
+            release-bundle/*-setup.exe.sha256
+            release-bundle/*-setup.exe.build.json
+            release-bundle/engine-smoke-result.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
