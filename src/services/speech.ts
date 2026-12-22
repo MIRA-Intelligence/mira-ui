@@ -1,6 +1,7 @@
 import workletUrl from './speech-worklet.js?url'
 import { withEngineAuth } from './engineAuth'
 export interface SpeechCapabilities {
+  private_session?: boolean
   available: boolean
   reason: string | null
   units_per_minute: number
@@ -21,11 +22,10 @@ export interface SpeechEvent {
   estimated_cost_units?: number
   audio_ms?: number
 }
-export function speechUrl(base: string, scope: string, sessionId: string) {
-  return (
-    `${base}/account/speech` +
-    `?${new URLSearchParams({ scope, session_id: sessionId })}`
-  )
+export function speechUrl(base: string, scope: string, sessionId: string, markedPrivate = false) {
+  const query = new URLSearchParams({ scope, session_id: sessionId })
+  if (markedPrivate) query.set('private', 'true')
+  return `${base}/account/speech?${query}`
 }
 export function speechEndpoint(root: string, path: string) {
   const u = new URL(root)
