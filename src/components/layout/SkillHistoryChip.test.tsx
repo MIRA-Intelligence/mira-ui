@@ -48,6 +48,20 @@ describe('SkillHistoryChip', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('distinguishes context recovery from new manual and automatic loads', () => {
+    useSettingsStore.setState({ language: 'zh' })
+    for (const [id, source] of (['manual', 'auto', 'recent'] as const).entries()) {
+      useSkillHistoryStore.getState().ingest('a', { ...event(String(id)), source, skill_name: 'segmentation' })
+    }
+    render(<SkillHistoryChip sessionId="a" />)
+    fireEvent.click(screen.getByRole('button'))
+    const rows = within(screen.getByRole('dialog')).getAllByRole('listitem')
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toHaveTextContent('上下文恢复')
+    expect(rows[1]).toHaveTextContent('自动匹配')
+    expect(rows[2]).toHaveTextContent('手动选择')
+  })
+
   it('isolates session histories and shows an empty state', () => {
     ingest('1')
     render(<SkillHistoryChip sessionId="b" />)
