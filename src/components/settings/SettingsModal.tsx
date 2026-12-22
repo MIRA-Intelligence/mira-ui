@@ -3,7 +3,7 @@ import { DEFAULT_GLOBAL_VOICE_SHORTCUT, type GlobalVoiceShortcut } from '@/lib/g
 import { useGlobalVoiceStore } from '@/stores/globalVoiceStore'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { engineTokenOrigin, useSettingsStore, type DeploymentMode, type Theme, type Language, type SendShortcut } from '@/stores/settingsStore'
+import { engineTokenOrigin, resolveLanguage, useSettingsStore, type LanguagePreference, type DeploymentMode, type Theme, type Language, type SendShortcut } from '@/stores/settingsStore'
 import { bootstrapLocalEngine, hasDesktopEngineManager } from '@/services/desktop'
 import { refreshDesktopEngineToken } from '@/services/engineAuth'
 import { probeEngineCompatibility } from '@/services/engine'
@@ -38,6 +38,7 @@ import {
 } from '@/services/teamServer'
 import { requestTeamServerLogin, useTeamServerStore } from '@/stores/teamServerStore'
 import { useAccountStore } from '@/stores/accountStore'
+import { WelcomeVideo, AcademyLink } from '@/components/account/WelcomeVideo'
 import { AccountPanel } from '@/components/account/AccountPanel'
 import { VoiceSettings } from './VoiceSettings'
 import { DEFAULT_VOICE_SHORTCUT, type VoiceMode, type VoiceShortcut } from '@/lib/voiceShortcut'
@@ -48,7 +49,7 @@ const LOCAL_WS_URL = 'ws://127.0.0.1:18790/ws'
 type SettingsDraft = {
   workspacePath: string
   theme: Theme
-  language: Language
+  language: LanguagePreference
   deploymentMode: DeploymentMode
   apiUrl: string
   wsUrl: string
@@ -87,7 +88,7 @@ type SettingsDraftSource = Pick<
   | 'engineTokens'
   | 'workspacePath'
   | 'theme'
-  | 'language'
+  | 'languagePreference'
   | 'deploymentMode'
   | 'apiUrl'
   | 'wsUrl'
@@ -116,7 +117,7 @@ function createDraft(store: SettingsDraftSource): SettingsDraft {
   return {
     workspacePath: store.workspacePath,
     theme: store.theme,
-    language: store.language,
+    language: store.languagePreference,
     deploymentMode: store.deploymentMode,
     apiUrl: store.apiUrl,
     wsUrl: store.wsUrl,
@@ -214,7 +215,7 @@ export function SettingsModal() {
       engineTokens: s.engineTokens,
       workspacePath: s.workspacePath,
       theme: s.theme,
-      language: s.language,
+      languagePreference: s.languagePreference,
       deploymentMode: s.deploymentMode,
       apiUrl: s.apiUrl,
       wsUrl: s.wsUrl,
@@ -288,7 +289,7 @@ export function SettingsModal() {
   // slow response from a previous open/refresh can't clobber a newer one.
   const loadTokenRef = useRef(0)
 
-  const curLang = draft.language
+  const curLang = resolveLanguage(draft.language)
   const activeLocal = store.deploymentMode === 'localBundle'
   const projectLocation = (draft.deploymentMode === 'localBundle' ? localPreview : store.runtimeConfig)?.project_location
   const customProjectDirsAllowed = projectLocation?.custom_dir_allowed ?? true
@@ -991,9 +992,10 @@ export function SettingsModal() {
             <Label text={t('language', curLang)} className="mt-4" />
             <div className="flex gap-2">
               {([
-                { value: 'en' as Language, label: 'English' },
-                { value: 'zh' as Language, label: '中文' },
-              ]).map((opt) => (
+                { value: 'system', label: t('languageSystem', curLang) },
+                { value: 'en', label: 'English' },
+                { value: 'zh', label: '中文' },
+              ] as const).map((opt) => (
                 <button
                   key={opt.value}
                   aria-pressed={draft.language === opt.value}
@@ -1511,6 +1513,7 @@ function FeedbackSection({ lang, onClose }: { lang: Language; onClose: () => voi
   const pendingCount = useFeedbackStore((s) => s.pendingCount)
   const flushPending = useFeedbackStore((s) => s.flushPending)
   const discardPending = useFeedbackStore((s) => s.discardPending)
+  const [showWelcome, setShowWelcome] = useState(false)
   const [resending, setResending] = useState(false)
 
   const handleOpenForm = () => {
@@ -1520,6 +1523,22 @@ function FeedbackSection({ lang, onClose }: { lang: Language; onClose: () => voi
 
   return (
     <Section title={t('feedbackHelpSection', lang)}>
+      {window.electronAPI && (
+        <div className="mb-4 space-y-3">
+          <div className="flex flex-wrap gap-4">
+            <button
+              type="button"
+              aria-expanded={showWelcome}
+              className="text-sm text-[var(--color-accent)] hover:underline"
+              onClick={() => setShowWelcome(!showWelcome)}
+            >
+              {t('welcomeVideo', lang)}
+            </button>
+            <AcademyLink lang={lang} />
+          </div>
+          {showWelcome && <WelcomeVideo lang={lang} />}
+        </div>
+      )}
       <div className="flex items-start justify-between gap-3">
         <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed flex-1">
           {t('feedbackHelpHint', lang)}

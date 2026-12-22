@@ -100,6 +100,25 @@ describe('SettingsModal remote runtime config', () => {
     })
   })
 
+  it('previews a manual language and can save Follow system again', () => {
+    vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+    render(<SettingsModal />)
+    const general = () => fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    general()
+    expect(screen.getByRole('button', { name: 'Follow system' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: '中文' }))
+    expect(useSettingsStore.getState().languagePreference).toBe('system')
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(useSettingsStore.getState().language).toBe('zh')
+    act(() => useSettingsStore.getState().openSettings())
+    fireEvent.click(screen.getByRole('tab', { name: '通用' }))
+    fireEvent.click(screen.getByRole('button', { name: '跟随系统' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(useSettingsStore.getState().languagePreference).toBe('system')
+    expect(useSettingsStore.getState().language).toBe('en')
+  })
+
   it('saves Auto Profile only on Save and keeps it enabled by default', () => {
     vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
     openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
