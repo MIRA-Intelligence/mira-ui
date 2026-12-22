@@ -16,6 +16,7 @@ import { requestTeamServerLogin, useTeamServerStore } from '@/stores/teamServerS
 import { teamServerEngineIssueMessage } from '@/services/teamServer'
 import { serverHost, serverOrigin } from '@/lib/teamServerUrl'
 import { useAccountStore } from '@/stores/accountStore'
+import { ModelSwitcher } from './ModelSwitcher'
 
 const SYSTEM_MESSAGE_TICK_MS = 500
 
@@ -148,7 +149,7 @@ export function StatusBar() {
               title={t('noModelConfigured', lang)}
               className="opacity-60"
             >
-              <span className="truncate">{t('noModelConfigured', lang)}</span>
+              <ModelSwitcher />
             </Chip>
           )}
           <WsChip
@@ -459,7 +460,7 @@ function ModelChip({ model, provider, terms, lang }: {
             <DataTermsShieldIcon tone={tone} />
           </button>
         )}
-        <span className="truncate">{model}</span>
+        <ModelSwitcher onOpen={() => setOpen(false)} />
       </Chip>
 
       {open && terms && (

@@ -44,7 +44,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel, windows-latest]
+        # node-gyp 11 needs Visual Studio 2022 for the native voice module.
+        os: [macos-latest, macos-15-intel, windows-2022]
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -95,13 +96,13 @@ jobs:
         run: npm run dist:mac -- -c.publish.provider=github -c.publish.owner=MIRA-Intelligence -c.publish.repo=mira-ui -c.publish.channel=${{ env.RELEASE_CHANNEL }}
 
       - name: Build Windows standalone artifacts
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         # Quote dotted options; keep native Windows tar on PATH for bundles.
         shell: pwsh
         run: npm run dist:win -- '-c.publish.provider=github' '-c.publish.owner=MIRA-Intelligence' '-c.publish.repo=mira-ui' '-c.publish.channel=${{ env.RELEASE_CHANNEL }}'
 
       - name: Package Windows standalone setup as zip
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         shell: pwsh
         run: |
           $setupExe = Get-ChildItem -Path release -Filter "MIRA-standalone-*-win-*-setup.exe" | Select-Object -First 1
@@ -125,7 +126,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Windows standalone release assets
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         uses: actions/upload-artifact@v4
         with:
           name: miraui-release-standalone-windows
@@ -137,7 +138,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel, windows-latest]
+        os: [macos-latest, macos-15-intel, windows-2022]
 
     runs-on: ${{ matrix.os }}
     env:
@@ -206,7 +207,7 @@ jobs:
         run: npm run dist:bundle:mac -- -c.publish.provider=github -c.publish.owner=MIRA-Intelligence -c.publish.repo=mira-ui -c.publish.channel=${{ env.RELEASE_CHANNEL }}
 
       - name: Build Windows bundle artifacts
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -218,7 +219,7 @@ jobs:
         run: npm run dist:bundle:win -- '-c.publish.provider=github' '-c.publish.owner=MIRA-Intelligence' '-c.publish.repo=mira-ui' '-c.publish.channel=${{ env.RELEASE_CHANNEL }}'
 
       - name: Package Windows bundle setup as zip
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         shell: pwsh
         run: |
           $setupExe = Get-ChildItem -Path release-bundle -Filter "MIRA-bundle-*-win-*-setup.exe" | Select-Object -First 1
@@ -242,7 +243,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Windows bundle release assets
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         uses: actions/upload-artifact@v4
         with:
           name: miraui-release-bundle-windows
