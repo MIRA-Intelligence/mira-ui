@@ -5,7 +5,10 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useUiStore } from '@/stores/uiStore'
 
 export function GlobalVoice() {
-  const enabled = useSettingsStore(s => s.globalVoiceEnabled)
+  const configured = useSettingsStore(s => s.globalVoiceEnabled)
+  const paused = useGlobalVoiceStore(s => s.paused)
+  const enabled = configured && !paused
+  useEffect(() => { if (!configured) useGlobalVoiceStore.setState({ paused: false }) }, [configured])
   const shortcut = useSettingsStore(s => s.globalVoiceShortcut)
   const zh = useSettingsStore(s => s.language) === 'zh'
   const consent = useGlobalVoiceStore(s => s.consent)

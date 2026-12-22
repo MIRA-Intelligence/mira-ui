@@ -21,7 +21,7 @@ export default defineConfig({
       outDir: 'dist-electron',
       emptyOutDir: false,
       rollupOptions: {
-        input: resolve(__dirname, 'electron/preload.ts'),
+        input: { preload: resolve(__dirname, 'electron/preload.ts'), trayPreload: resolve(__dirname, 'electron/trayPreload.ts') },
       },
     },
   },
@@ -37,7 +37,7 @@ export default defineConfig({
       sourcemap: 'hidden',
       outDir: 'dist',
       rollupOptions: {
-        input: resolve(__dirname, 'index.html'),
+        input: { index: resolve(__dirname, 'index.html'), tray: resolve(__dirname, 'tray.html') },
       },
     },
   },

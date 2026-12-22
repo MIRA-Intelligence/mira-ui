@@ -47,7 +47,7 @@ beforeEach(() => {
   localStorage.setItem('mira:speech:consent', 'v1')
   vi.clearAllMocks(); fake.captures = []; fake.connected = true; fake.delayedMic = false
   fake.active.mockReturnValue(false); fake.cap.mockResolvedValue(cap); fake.refresh.mockResolvedValue(undefined); fake.reveal.mockResolvedValue(undefined)
-  window.electronAPI = { platform: 'darwin', revealGlobalVoice: fake.reveal } as never
+  window.electronAPI = { platform: 'darwin', revealMainWindow: fake.reveal } as never
   useSettingsStore.setState({ globalVoiceEnabled: true, deploymentMode: 'localBundle', apiUrl: 'http://localhost/api', wsUrl: 'ws://localhost/ws' })
   useAccountStore.setState({ phase: 'signedIn', refresh: fake.refresh, openSignIn: vi.fn(), account: {
     enabled: true, signed_in: true, stale: false, me: { user: { id: 'test-user' }, balance: { units: 100000 } },
@@ -167,4 +167,16 @@ it('keeps duration-limit text as a draft instead of executing an unfinished inst
   controller.release(); fake.captures[0].emit({ type: 'closed', status: 'completed' })
   expect(fake.send).not.toHaveBeenCalled()
   expect(useUiStore.getState().agentDraftPrompt).toBe('未完成的指令')
+})
+
+it('does not steal focus or select background voice chats during do not disturb', async () => {
+  useSettingsStore.getState().setTray({ quiet: true })
+  const original = useChatStore.getState().createChat()
+  const message = await sendSpeech()
+  for (const type of ['user_interaction', 'outbound_confirm_request', 'turn_finished'] as const) {
+    fake.message({ type, content: '', session_id: message.session_id, metadata: { turn_id: message.turn_id } })
+  }
+  expect(fake.reveal).not.toHaveBeenCalled()
+  expect(useChatStore.getState().activeChatId).toBe(original)
+  expect(useGlobalVoiceStore.getState().phase).toBe('idle')
 })

@@ -5,19 +5,12 @@ import { useGlobalVoiceStore } from '@/stores/globalVoiceStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUiStore } from '@/stores/uiStore'
 import { newChatSessionId } from '@/lib/sessions'
-import { createUuid } from '@/lib/uuid'
-import { profileForRequest } from '@/lib/profileChoice'
+import { backgroundContext as contextKey, backgroundEvent, revealBackgroundChat, sendBackgroundChat } from './backgroundChat'
 import type { WsResponse } from '@/types'
 import { wsClient } from './websocket'
 import { SpeechCapture, speechCapabilities, speechCaptureActive, speechUrl, waitForSpeechSettlement, type SpeechEvent } from './speech'
 
 const say = (zh: string, en: string) => useSettingsStore.getState().language === 'zh' ? zh : en
-const contextKey = () => {
-  const settings = useSettingsStore.getState()
-  return JSON.stringify([settings.apiUrl, settings.wsUrl, settings.deploymentMode,
-    useChatStore.getState().workspaceKey, useAccountStore.getState().phase,
-    useAccountStore.getState().account?.me?.user?.id])
-}
 type Run = {
   id: string; context: string; root: string; abort: AbortController; recorder?: SpeechCapture
   send: boolean; listening: boolean; failed: boolean; text: string; speechSession?: string
@@ -49,7 +42,7 @@ export class GlobalVoiceController {
       if (connected || this.disposed) return
       if (this.run) this.fail(this.run, say('连接中断，已识别文字保留为草稿。', 'Connection lost. Recognized text was kept as a draft.'))
       const latest = [...this.pending.keys()].at(-1)
-      if (latest) { this.reveal(latest); this.notice(say('连接已断开，请在会话中查看任务状态。', 'Connection lost. Check the task status in the chat.')) }
+      if (latest) { revealBackgroundChat(latest); this.notice(say('连接已断开，请在会话中查看任务状态。', 'Connection lost. Check the task status in the chat.')) }
     }))
   }
 
@@ -60,7 +53,7 @@ export class GlobalVoiceController {
   private reveal(id?: string) {
     if (id && useChatStore.getState().chats.some(chat => chat.id === id)) useChatStore.getState().selectChat(id)
     useSettingsStore.getState().closeSettings()
-    void window.electronAPI?.revealGlobalVoice?.().catch(() => {})
+    void window.electronAPI?.revealMainWindow?.().catch(() => {})
   }
   private recover(run: Run) {
     if (!run.text.trim() || run.context !== contextKey()) return
@@ -86,7 +79,7 @@ export class GlobalVoiceController {
   }
 
   press() {
-    if (this.disposed || !useSettingsStore.getState().globalVoiceEnabled) return
+    if (this.disposed || useGlobalVoiceStore.getState().paused || !useSettingsStore.getState().globalVoiceEnabled) return
     if (useGlobalVoiceStore.getState().consent) { this.reveal(); return }
     if (this.run) return
     void this.start()
@@ -187,16 +180,10 @@ export class GlobalVoiceController {
     if (event.type !== 'closed') return
     this.run = null; run.recorder?.dispose(); this.refresh(run)
     const text = run.text.trim()
-    if (text && run.send && !run.failed && event.status === 'completed' && wsClient.connected && run.context === contextKey()) {
-      const turnId = `turn-${createUuid()}`
-      useChatStore.getState().createChat({ id: run.id, activate: false })
-      useChatStore.getState().touchChat(run.id, text)
+    const turnId = text && run.send && !run.failed && event.status === 'completed' && run.context === contextKey()
+      ? sendBackgroundChat(run.id, text) : null
+    if (turnId) {
       this.pending.set(run.id, { context: run.context, turnId })
-      const agent = useAgentStore.getState()
-      agent.addLog(run.id, { id: `user-${turnId}`, timestamp: new Date().toISOString(), content: text, type: 'response', metadata: { _user: true } })
-      agent.markSessionPending(run.id, turnId)
-      wsClient.send({ type: 'message', content: text, session_id: run.id, user_id: 'ui_user', loop_mode: 'normal',
-        turn_id: turnId, agent_profile: profileForRequest('auto'), stream: useSettingsStore.getState().streamResponses })
       this.phase('running')
     } else {
       this.phase('idle'); this.recover(run); this.reveal()
@@ -209,13 +196,10 @@ export class GlobalVoiceController {
     const id = message.session_id
     const task = id ? this.pending.get(id) : undefined
     if (!id || !task || task.context !== contextKey()) return
-    const turn = message.metadata?.turn_id
-    if (typeof turn === 'string' && turn !== task.turnId) return
-    if (['user_interaction', 'outbound_confirm_request', 'skill_fallback_required'].includes(message.type)) this.reveal(id)
-    const legacyEnd = !useAgentStore.getState().turnEventsSupported && message.type === 'response' && !message.metadata?._streaming && !message.metadata?._side_reply
-    if (message.type === 'turn_finished' || message.type === 'error' || legacyEnd) {
+    const event = backgroundEvent(message, task.turnId)
+    if (event) revealBackgroundChat(id)
+    if (event === 'finished') {
       this.pending.delete(id)
-      this.reveal(id)
       if (!this.run && !this.pending.size) this.phase('idle')
     }
   }

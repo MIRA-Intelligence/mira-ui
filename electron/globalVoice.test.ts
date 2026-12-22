@@ -43,7 +43,6 @@ function fixture() {
 }
 it('registers nothing by default and rejects IPC from another frame or arbitrary accelerators', () => {
   const { event, state, configure } = fixture()
-  expect(state.keepRunning()).toBe(false)
   expect(f.register).not.toHaveBeenCalled()
   expect(f.ipc.get('voice:global-configure')!({ ...event, senderFrame: {} }, { enabled: true, shortcut: GLOBAL_VOICE_SHORTCUTS[0] }).error).toBe('unavailable')
   expect(configure(true, 'Ctrl+A').error).toBe('unavailable')
@@ -60,16 +59,14 @@ it('requires permission without automatically requesting it', async () => {
 it('reserves the chord, delivers background press/release and removes it on disable', () => {
   const { keys, configure, main, state } = fixture()
   expect(configure()).toEqual({ enabled: true })
-  expect(state.keepRunning()).toBe(true)
   expect(main.webContents.setBackgroundThrottling).toHaveBeenCalledWith(false)
   f.shortcuts.get(GLOBAL_VOICE_SHORTCUTS[0])!()
   expect(main.webContents.send).toHaveBeenCalledWith('voice:global-command', 'start')
   keys.held.mockReturnValue(false); vi.advanceTimersByTime(20)
   expect(main.webContents.send).toHaveBeenLastCalledWith('voice:global-command', 'stop')
   configure(false)
-  expect(state.keepRunning()).toBe(false)
   expect(f.shortcuts.size).toBe(0)
-  expect(f.trayDestroy).toHaveBeenCalledOnce()
+  expect(f.trayDestroy).not.toHaveBeenCalled()
 })
 it('keeps the working shortcut when another shortcut is occupied', () => {
   const { configure } = fixture()
@@ -77,12 +74,12 @@ it('keeps the working shortcut when another shortcut is occupied', () => {
   expect(configure(true, GLOBAL_VOICE_SHORTCUTS[1])).toEqual({ enabled: true, error: 'shortcut_in_use' })
   expect(f.shortcuts.has(GLOBAL_VOICE_SHORTCUTS[0])).toBe(true)
 })
-it('rolls back registration if creating the tray fails', () => {
+it('keeps voice independent of tray availability', () => {
   const { configure, state } = fixture()
   f.trayFails = true
-  expect(configure()).toEqual({ enabled: false, error: 'unavailable' })
+  expect(configure()).toEqual({ enabled: true })
+  state.windowClosed()
   expect(f.shortcuts.size).toBe(0)
-  expect(state.keepRunning()).toBe(false)
 })
 it('shows a non-focusable recording HUD and reserves Escape only during speech', () => {
   const { configure, hud, main } = fixture()
@@ -91,9 +88,34 @@ it('shows a non-focusable recording HUD and reserves Escape only during speech',
   expect(f.windows[0].showInactive).toHaveBeenCalled()
   expect(main.focus).not.toHaveBeenCalled()
   expect(f.shortcuts.has('Escape')).toBe(true)
+  expect(f.shortcuts.has('CommandOrControl+Shift+Escape')).toBe(true)
   hud('running'); expect(f.shortcuts.has('Escape')).toBe(false)
   vi.advanceTimersByTime(2500); expect(f.windows[0].hide).toHaveBeenCalled()
   configure(false); expect(f.windows[0].destroy).toHaveBeenCalled()
+})
+it('cancels with the recording modifiers still held and does not send on release', () => {
+  const { configure, hud, main, keys } = fixture()
+  configure(); f.shortcuts.get(GLOBAL_VOICE_SHORTCUTS[0])!(); hud('recording')
+  f.shortcuts.get('CommandOrControl+Shift+Escape')!()
+  keys.held.mockReturnValue(false); vi.advanceTimersByTime(40)
+  expect(main.webContents.send.mock.calls).toEqual([
+    ['voice:global-command', 'start'], ['voice:global-command', 'cancel'],
+  ])
+})
+it('offers Backspace when the OS owns the modified Escape chord, and releases both registrations', () => {
+  const { configure, hud, main } = fixture()
+  f.register.mockImplementation((key: string, cb: () => void) => {
+    if (key === 'CommandOrControl+Shift+Escape') return false
+    f.shortcuts.set(key, cb); return true
+  })
+  configure(); f.shortcuts.get(GLOBAL_VOICE_SHORTCUTS[0])!(); hud('recording')
+  expect(f.shortcuts.has('CommandOrControl+Shift+Backspace')).toBe(true)
+  expect(f.windows[0].webContents.executeJavaScript.mock.calls.at(-1)[0]).toContain('退格键')
+  f.shortcuts.get('CommandOrControl+Shift+Backspace')!()
+  expect(main.webContents.send).toHaveBeenLastCalledWith('voice:global-command', 'cancel')
+  hud('idle')
+  expect(f.shortcuts.has('Escape')).toBe(false)
+  expect(f.shortcuts.has('CommandOrControl+Shift+Backspace')).toBe(false)
 })
 it('cancels on lock, ignores presses while locked and allows a real quit', () => {
   const { configure, main, state } = fixture()
@@ -102,5 +124,19 @@ it('cancels on lock, ignores presses while locked and allows a real quit', () =>
   expect(main.webContents.send).toHaveBeenLastCalledWith('voice:global-command', 'cancel')
   main.webContents.send.mockClear(); f.shortcuts.get(GLOBAL_VOICE_SHORTCUTS[0])!()
   expect(main.webContents.send).not.toHaveBeenCalled()
-  f.events.get('before-quit')!(); expect(state.keepRunning()).toBe(false)
+  f.events.get('before-quit')!(); state.windowClosed(); expect(f.shortcuts.size).toBe(0)
+})
+
+it('shuts down cleanly when Electron has already destroyed the recording HUD', () => {
+  const { configure, hud, state } = fixture()
+  configure()
+  hud('recording')
+  const window = f.windows[0]
+  window.isDestroyed = () => true
+  window.hide.mockImplementation(() => { throw new TypeError('Object has been destroyed') })
+  f.events.get('before-quit')!()
+  state.windowClosed()
+  f.events.get('will-quit')!()
+  expect(window.destroy).not.toHaveBeenCalled()
+  expect(f.shortcuts.size).toBe(0)
 })

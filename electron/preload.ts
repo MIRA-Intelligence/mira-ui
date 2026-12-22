@@ -3,9 +3,16 @@ import type { IpcRendererEvent } from 'electron'
 import type { GlobalVoiceCommand } from '../src/lib/globalVoiceShortcut'
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  updateTray: (state: unknown) => ipcRenderer.send('tray:state', state),
+  replyTray: (reply: unknown) => ipcRenderer.send('tray:reply', reply),
+  onTrayCommand: (listener: (request: unknown) => void) => {
+    const wrapped = (_event: IpcRendererEvent, request: unknown) => listener(request)
+    ipcRenderer.on('tray:command', wrapped)
+    return () => ipcRenderer.removeListener('tray:command', wrapped)
+  },
   configureGlobalVoice: (options: unknown) => ipcRenderer.invoke('voice:global-configure', options),
   updateGlobalVoiceState: (state: unknown) => ipcRenderer.send('voice:global-state', state),
-  revealGlobalVoice: () => ipcRenderer.invoke('voice:global-reveal'),
+  revealMainWindow: () => ipcRenderer.invoke('window:reveal'),
   globalVoicePermission: (request: boolean) => ipcRenderer.invoke('voice:global-permission', request),
   onGlobalVoiceCommand: (listener: (command: GlobalVoiceCommand) => void) => {
     const wrapped = (_event: IpcRendererEvent, command: unknown) => {

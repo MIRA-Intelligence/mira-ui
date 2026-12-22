@@ -10,9 +10,11 @@ export function VoiceSettings({ mode, shortcut, zh, onMode, onShortcut, globalEn
   globalEnabled: boolean; globalShortcut: GlobalVoiceShortcut
   onGlobalEnabled: (value: boolean) => void; onGlobalShortcut: (value: GlobalVoiceShortcut) => void
 }) {
+  const paused = useGlobalVoiceStore(s => s.paused)
   const registration = useGlobalVoiceStore(s => s.registration)
   const desktop = !!window.electronAPI?.configureGlobalVoice && ['darwin', 'win32'].includes(window.electronAPI.platform)
   const mac = window.electronAPI?.platform === 'darwin'
+  const windows = window.electronAPI?.platform === 'win32' || /^Win/i.test(navigator.platform)
   const [permission, setPermission] = useState<'granted' | 'required' | 'unavailable'>('required')
   const [fnAvailable, setFnAvailable] = useState(false)
   const [recording, setRecording] = useState(false)
@@ -65,7 +67,8 @@ export function VoiceSettings({ mode, shortcut, zh, onMode, onShortcut, globalEn
             if (e.target.value === 'custom') setRecording(true)
             else onShortcut({ kind: e.target.value as VoiceShortcut['kind'] })
           }} className="max-w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-2 py-1.5 text-[var(--color-text-primary)]">
-          <option value="right_option">{voiceShortcutLabel({ kind: 'right_option' }, zh)}{zh ? '（推荐）' : ' (recommended)'}</option>
+          <option value="right_option">{voiceShortcutLabel({ kind: 'right_option' }, zh)}{!windows && (zh ? '（推荐）' : ' (recommended)')}</option>
+          <option value="f8">F8{windows && (zh ? '（推荐）' : ' (recommended)')}</option>
           <option value="fn" disabled={!fnAvailable}>Fn / 🌐{fnAvailable ? '' : zh ? '（当前环境不可用）' : ' (unavailable here)'}</option>
           <option value="custom">{zh ? '自定义' : 'Custom'}</option><option value="disabled">{zh ? '关闭' : 'Off'}</option>
         </select>
@@ -74,6 +77,7 @@ export function VoiceSettings({ mode, shortcut, zh, onMode, onShortcut, globalEn
         </button>}
       </div>
       <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">{zh ? '仅在 MIRA 前台生效，无需聚焦输入框；按住说话，松开发送，Esc 取消。' : 'Works while MIRA is in front, without focusing the input. Hold to talk, release to send; Esc cancels.'}</p>
+      {windows && shortcut.kind === 'right_option' && <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">{zh ? '部分 Windows 键盘将右 Alt 用作 AltGr，无法触发语音。建议选择 F8 或自定义快捷键。' : 'Some Windows layouts use right Alt as AltGr, which cannot trigger voice input. Choose F8 or a custom shortcut.'}</p>}
       {shortcut.kind === 'fn' && <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">{zh ? '如果同时打开系统听写或表情面板，请在 macOS 键盘设置中将 Fn / 🌐 设为“不执行任何操作”。' : 'If system dictation or emoji opens too, set Fn / Globe to “Do Nothing” in macOS Keyboard settings.'}</p>}
       {error && <p role="alert" className="mt-1 text-xs text-red-500">{error}</p>}
     </>}
@@ -87,8 +91,12 @@ export function VoiceSettings({ mode, shortcut, zh, onMode, onShortcut, globalEn
         </button>
       </div>
       <p className="mt-1 text-xs leading-relaxed text-[var(--color-text-secondary)]">{desktop
-        ? zh ? 'MIRA 在后台时也能使用。按住录音，松开发送到新会话；完成后自动显示结果。' : 'Works while MIRA is in the background. Hold to record, release to send to a new chat. Results open automatically.'
+        ? zh ? 'MIRA 在后台时也能使用。按住录音，松开发送到新会话；勿扰模式下完成后不弹窗。' : 'Works while MIRA is in the background. Hold to record, release to send to a new chat. Do not disturb suppresses automatic results.'
         : zh ? '请在 MIRA macOS 或 Windows 桌面端开启全局语音。' : 'Global voice input is available in the MIRA macOS and Windows desktop apps.'}</p>
+      {globalEnabled && paused && <button type="button" className="mt-2 text-xs text-[var(--color-accent)]"
+        onClick={() => useGlobalVoiceStore.setState({ paused: false })}>
+        {zh ? '快捷键已暂停，点击恢复' : 'Shortcut paused. Click to resume.'}
+      </button>}
       {globalEnabled && <>
         <div className="mt-2 flex items-center justify-between gap-3 text-xs">
           <label htmlFor="global-voice-shortcut" className="text-[var(--color-text-primary)]">{zh ? '全局快捷键' : 'Global shortcut'}</label>
@@ -102,7 +110,7 @@ export function VoiceSettings({ mode, shortcut, zh, onMode, onShortcut, globalEn
             void window.electronAPI?.globalVoicePermission?.(true).then(setPermission).catch(() => setPermission('unavailable'))
           }}>{zh ? '开启权限' : 'Grant permission'}</button>}
         </div>}
-        <p className="mt-2 text-[11px] leading-relaxed text-[var(--color-text-muted)]">{zh ? '需登录 MIRA 且有可用积分。关闭主窗口后仍在后台运行，可从菜单栏或系统托盘打开、退出；退出应用后快捷键失效。' : 'Requires a MIRA account and credits. Closing the main window keeps MIRA running; open or quit it from the menu bar or system tray. The shortcut stops working when you quit.'}</p>
+        <p className="mt-2 text-[11px] leading-relaxed text-[var(--color-text-muted)]">{zh ? '需登录 MIRA 且有可用积分。如需关窗后继续使用，请开启后台运行。' : 'Requires a MIRA account and credits. Enable background mode to keep using the shortcut after closing the window.'}</p>
         {registration.error && <p role="alert" className="mt-2 text-xs text-red-500">{registration.error === 'permission_required'
           ? zh ? '需要输入监控权限，授权后重新保存。' : 'Input Monitoring permission is required. Grant it and save again.'
           : zh ? '快捷键不可用或已被占用，请更换后保存。' : 'Shortcut unavailable or already in use. Choose another and save.'}</p>}

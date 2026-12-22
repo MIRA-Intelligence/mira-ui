@@ -168,6 +168,35 @@ describe('SettingsModal remote runtime config', () => {
     expect(useSettingsStore.getState().voiceShortcut).toEqual({ kind: 'disabled' })
   })
 
+  it('offers F8 on Windows while explaining why an existing right Alt binding may not work', () => {
+    window.electronAPI = { platform: 'win32' } as never
+    useSettingsStore.setState({ voiceMode: 'hold', voiceShortcut: { kind: 'right_option' } })
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+    render(<SettingsModal />)
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    expect(screen.getByText(/Some Windows layouts use right Alt as AltGr/)).toBeVisible()
+    expect(screen.getByRole('option', { name: 'F8 (recommended)' })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Hold-to-talk shortcut'), { target: { value: 'f8' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(useSettingsStore.getState().voiceShortcut).toEqual({ kind: 'f8' })
+  })
+
+  it('saves tray preferences independently and preserves a simultaneous quiet-mode change', () => {
+    const configure = vi.fn()
+    window.electronAPI = { platform: 'win32', updateTray: vi.fn(), configureGlobalVoice: configure } as never
+    vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+    render(<SettingsModal />)
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Keep running after closing the main window' }))
+    expect(useSettingsStore.getState().tray.background).toBe(false)
+    act(() => useSettingsStore.getState().setTray({ quiet: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(useSettingsStore.getState().tray).toMatchObject({ background: true, quiet: true, visible: true })
+    expect(configure).not.toHaveBeenCalled()
+    delete window.electronAPI
+  })
+
   it('keeps global voice off until Save and registers the selected hold shortcut', async () => {
     const configure = vi.fn().mockResolvedValue({ enabled: true })
     window.electronAPI = { platform: 'win32', configureGlobalVoice: configure } as never

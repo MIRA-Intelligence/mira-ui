@@ -1,4 +1,5 @@
 import { registerVoiceShortcut } from './voiceShortcut'
+import { registerDesktopTray } from './desktopTray'
 import { registerGlobalVoice } from './globalVoice'
 import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell } from 'electron'
 import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
@@ -44,6 +45,7 @@ if (hasSingleInstanceLock) {
 }
 const engineManager = hasSingleInstanceLock ? new LocalEngineManager() : null
 let mainWindow: BrowserWindow | null = null
+let desktopTray: ReturnType<typeof registerDesktopTray> | undefined
 let globalVoice: ReturnType<typeof registerGlobalVoice> | undefined
 // Remote-SSH login prompts (password, passphrase, one-time code, unknown host
 // key) are shown by the renderer; answers go straight back to ssh.
@@ -145,6 +147,9 @@ function createWindow() {
     }
   })
   win.webContents.on('render-process-gone', (_event, details) => {
+    desktopTray?.reset()
+    // A hidden crashed window must remain reachable after its tray disappears.
+    if (mainWindow === win && win.isVisible?.() === false) win.show()
     globalVoice?.rendererUnavailable()
     logDesktopEvent('renderer.process_gone', { window_id: win.id, reason: details.reason, exit_code: details.exitCode }, undefined, 'CRITICAL')
   })
@@ -155,6 +160,9 @@ function createWindow() {
   win.on('responsive', () => logDesktopEvent('renderer.responsive', { window_id: win.id }))
   win.on('session-end', () => diagnostics?.markCleanShutdown())
   // A reloaded renderer has lost its prompt dialog; cancel instead of waiting.
+  win.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) desktopTray?.reset()
+  })
   win.webContents.on('did-start-loading', () => { sshPrompts.cancelAll(); globalVoice?.rendererUnavailable() })
 
   // Load failures are also reported through did-fail-load; never let the
@@ -166,10 +174,10 @@ function createWindow() {
 
   mainWindow = win
   win.on('close', event => {
-    if (globalVoice?.keepRunning()) { event.preventDefault(); win.hide() }
+    if (desktopTray?.close(win)) event.preventDefault()
   })
   win.on('closed', () => {
-    if (mainWindow === win) mainWindow = null
+    if (mainWindow === win) { mainWindow = null; desktopTray?.reset(); globalVoice?.windowClosed() }
   })
 }
 
@@ -208,6 +216,13 @@ function initializeApp() {
   const requireTrustedMainFrame = (event: IpcMainInvokeEvent, label: string) => {
     if (!isTrustedMainFrame(event)) throw new Error(`Invalid ${label} sender`)
   }
+
+  ipcMain.handle('window:reveal', event => {
+    if (!isTrustedMainFrame(event) || !mainWindow || mainWindow.isDestroyed()) return
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  })
 
   let received = 0
   let dropped = 0
@@ -402,6 +417,7 @@ function initializeApp() {
   })()
   createWindow()
   globalVoice = registerGlobalVoice(() => mainWindow)
+  desktopTray = registerDesktopTray(() => mainWindow, () => globalVoice?.cancel())
   // Renderer carries the "include prereleases" preference; on first boot we
   // default to stable-only and let the renderer re-trigger via IPC after it
   // has hydrated its persisted setting.

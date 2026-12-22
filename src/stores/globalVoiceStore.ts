@@ -3,8 +3,9 @@ import type { GlobalVoicePhase, GlobalVoiceRegistration } from '@/lib/globalVoic
 import type { SpeechCapabilities } from '@/services/speech'
 
 export const useGlobalVoiceStore = create<{
+  paused: boolean
   phase: GlobalVoicePhase
   elapsedMs: number
   registration: GlobalVoiceRegistration
   consent: SpeechCapabilities | null
-}>(() => ({ phase: 'idle', elapsedMs: 0, registration: { enabled: false }, consent: null }))
+}>(() => ({ paused: false, phase: 'idle', elapsedMs: 0, registration: { enabled: false }, consent: null }))

@@ -1,3 +1,4 @@
+import type { TrayPreferences } from '@/lib/desktopTray'
 import { DEFAULT_GLOBAL_VOICE_SHORTCUT, type GlobalVoiceShortcut } from '@/lib/globalVoiceShortcut'
 import { useGlobalVoiceStore } from '@/stores/globalVoiceStore'
 import { useEffect, useRef, useState } from 'react'
@@ -62,6 +63,7 @@ type SettingsDraft = {
   sendShortcut: SendShortcut
   voiceMode: VoiceMode
   voiceShortcut: VoiceShortcut
+  tray: TrayPreferences
   globalVoiceEnabled: boolean
   globalVoiceShortcut: GlobalVoiceShortcut
   receivePrereleases: boolean
@@ -99,6 +101,7 @@ type SettingsDraftSource = Pick<
   | 'sendShortcut'
   | 'voiceMode'
   | 'voiceShortcut'
+  | 'tray'
   | 'globalVoiceEnabled'
   | 'globalVoiceShortcut'
   | 'receivePrereleases'
@@ -128,6 +131,7 @@ function createDraft(store: SettingsDraftSource): SettingsDraft {
     sendShortcut: store.sendShortcut ?? 'enter',
     voiceMode: store.voiceMode ?? 'toggle',
     voiceShortcut: store.voiceShortcut ?? DEFAULT_VOICE_SHORTCUT,
+    tray: store.tray,
     globalVoiceEnabled: store.globalVoiceEnabled ?? false,
     globalVoiceShortcut: store.globalVoiceShortcut ?? DEFAULT_GLOBAL_VOICE_SHORTCUT,
     receivePrereleases: store.receivePrereleases ?? false,
@@ -224,6 +228,8 @@ export function SettingsModal() {
       sendShortcut: s.sendShortcut,
       voiceMode: s.voiceMode,
       voiceShortcut: s.voiceShortcut,
+      tray: s.tray,
+      setTray: s.setTray,
       globalVoiceEnabled: s.globalVoiceEnabled,
       globalVoiceShortcut: s.globalVoiceShortcut,
       receivePrereleases: s.receivePrereleases,
@@ -537,9 +543,10 @@ export function SettingsModal() {
     try {
       if (needsConnectionSave) await saveConnection()
       if (window.electronAPI?.configureGlobalVoice && (draft.globalVoiceEnabled !== store.globalVoiceEnabled
-        || draft.globalVoiceShortcut !== store.globalVoiceShortcut || useGlobalVoiceStore.getState().registration.error)) {
+        || draft.globalVoiceShortcut !== store.globalVoiceShortcut
+        || (useGlobalVoiceStore.getState().registration.error && draft.tray === seedRef.current.tray))) {
         const result = await window.electronAPI.configureGlobalVoice({ enabled: draft.globalVoiceEnabled, shortcut: draft.globalVoiceShortcut })
-        useGlobalVoiceStore.setState({ registration: result })
+        useGlobalVoiceStore.setState({ registration: result, ...(!result.error && { paused: false }) })
         if (result.error) {
           store.setSettingsTab('general')
           setFeedbackError(true)
@@ -558,6 +565,12 @@ export function SettingsModal() {
       store.setSendShortcut(draft.sendShortcut)
       store.setVoiceMode(draft.voiceMode)
       store.setVoiceShortcut(draft.voiceShortcut)
+      // A tray click while Settings was open must survive saving unrelated edits.
+      const patch: Partial<TrayPreferences> = {}
+      for (const key of Object.keys(draft.tray) as (keyof TrayPreferences)[]) {
+        if (seedRef.current.tray[key] !== draft.tray[key]) patch[key] = draft.tray[key]
+      }
+      if (Object.keys(patch).length) store.setTray(patch)
       store.setGlobalVoiceShortcut(draft.globalVoiceShortcut)
       store.setGlobalVoiceEnabled(draft.globalVoiceEnabled)
       store.setReceivePrereleases(draft.receivePrereleases)
@@ -1059,6 +1072,21 @@ export function SettingsModal() {
                 </button>
               ))}
             </div>
+            {window.electronAPI?.updateTray && ['darwin', 'win32'].includes(window.electronAPI.platform) && (
+              <fieldset className="mt-5 space-y-3 border-t border-[var(--color-border)] pt-4">
+                <legend className="text-sm font-medium text-[var(--color-text-primary)]">{curLang === 'zh' ? '桌面托盘' : 'Desktop tray'}</legend>
+                {([
+                  ['visible', '显示菜单栏或系统托盘图标', 'Show menu bar or system tray icon'],
+                  ['background', '关闭主窗口后继续在后台运行', 'Keep running after closing the main window'],
+                  ['quiet', '勿扰模式（后台任务不自动弹窗）', 'Do not disturb (no automatic task windows)'],
+                  ['hideTitles', '在托盘中隐藏任务标题', 'Hide task titles in the tray'],
+                ] as const).map(([key, zh, en]) => <ToggleRow key={key} label={curLang === 'zh' ? zh : en}
+                  checked={draft.tray[key]} onToggle={() => setDraft(d => ({ ...d, tray: { ...d.tray, [key]: !d.tray[key] } }))} />)}
+                <p className="text-xs text-[var(--color-text-secondary)]">{curLang === 'zh'
+                  ? '私密对话始终隐藏标题。Windows 隐藏托盘图标且开启后台运行时，关窗会最小化到任务栏。'
+                  : 'Private titles are always hidden. On Windows, closing minimizes to the taskbar when background mode is on and the tray is hidden.'}</p>
+              </fieldset>
+            )}
             <VoiceSettings mode={draft.voiceMode} shortcut={draft.voiceShortcut} zh={curLang === 'zh'}
               globalEnabled={draft.globalVoiceEnabled} globalShortcut={draft.globalVoiceShortcut}
               onGlobalEnabled={globalVoiceEnabled => setDraft(current => ({ ...current, globalVoiceEnabled }))}

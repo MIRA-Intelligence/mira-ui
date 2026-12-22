@@ -1,3 +1,4 @@
+import { trayPreferences, type TrayPreferences } from '@/lib/desktopTray'
 import { DEFAULT_GLOBAL_VOICE_SHORTCUT, normalizeGlobalVoiceShortcut, type GlobalVoiceShortcut } from '@/lib/globalVoiceShortcut'
 import { create } from 'zustand'
 import { DEFAULT_VOICE_SHORTCUT, normalizeVoiceShortcut, type VoiceMode, type VoiceShortcut } from '@/lib/voiceShortcut'
@@ -113,6 +114,8 @@ interface SettingsState {
   sendShortcut: SendShortcut
   voiceMode: VoiceMode
   voiceShortcut: VoiceShortcut
+  tray: TrayPreferences
+  setTray: (value: Partial<TrayPreferences>) => void
   globalVoiceEnabled: boolean
   globalVoiceShortcut: GlobalVoiceShortcut
   // Opt-in: when true, the auto-update check considers prereleases (rcN /
@@ -473,6 +476,7 @@ function loadPersisted(): Partial<SettingsState> {
     }
     if (parsed.voiceMode === 'hold' || parsed.voiceMode === 'toggle') sanitized.voiceMode = parsed.voiceMode
     if (typeof parsed.globalVoiceEnabled === 'boolean') sanitized.globalVoiceEnabled = parsed.globalVoiceEnabled
+    sanitized.tray = trayPreferences(parsed.tray, sanitized.globalVoiceEnabled === true)
     if (parsed.globalVoiceShortcut) sanitized.globalVoiceShortcut = normalizeGlobalVoiceShortcut(parsed.globalVoiceShortcut)
     if (parsed.voiceShortcut) sanitized.voiceShortcut = normalizeVoiceShortcut(parsed.voiceShortcut)
     if (typeof parsed.receivePrereleases === 'boolean') {
@@ -508,6 +512,7 @@ function persist(state: SettingsState) {
     sendShortcut,
     voiceMode,
     voiceShortcut,
+    tray,
     globalVoiceEnabled,
     globalVoiceShortcut,
     receivePrereleases,
@@ -535,6 +540,7 @@ function persist(state: SettingsState) {
       sendShortcut,
       voiceMode,
       voiceShortcut,
+      tray,
       globalVoiceEnabled,
       globalVoiceShortcut,
       receivePrereleases,
@@ -595,6 +601,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   sendShortcut: saved.sendShortcut ?? 'enter',
   voiceMode: saved.voiceMode ?? 'toggle',
   voiceShortcut: saved.voiceShortcut ?? DEFAULT_VOICE_SHORTCUT,
+  tray: saved.tray ?? trayPreferences(null, false),
+  setTray: (patch) => { set({ tray: { ...get().tray, ...patch } }); persist(get()) },
   globalVoiceEnabled: saved.globalVoiceEnabled ?? false,
   globalVoiceShortcut: saved.globalVoiceShortcut ?? DEFAULT_GLOBAL_VOICE_SHORTCUT,
   receivePrereleases: saved.receivePrereleases ?? false,
