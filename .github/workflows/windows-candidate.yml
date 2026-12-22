@@ -67,6 +67,7 @@ jobs:
           if ((Get-FileHash $file).Hash -ne '05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da') { throw 'WinSW SHA mismatch' }
           "MIRA_WINSW_LOCAL_BINARY=$file" >> $env:GITHUB_ENV
       - name: Package Windows bundle
+        id: package
         env:
           MIRA_ENGINE_LOCAL_DIR: ${{ github.workspace }}/engine-src/dist/mira-engine
         run: node scripts/build-bundle.mjs --win --x64
@@ -75,6 +76,7 @@ jobs:
       - name: Smoke test frozen Engine and speech route
         run: python scripts/smoke-bundled-speech.py release-bundle/win-unpacked/resources/bundled-engine/win32/mira-engine/mira-engine.exe
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
           name: MIRA-Windows-global-voice-0.6.2-dev.20261222.2
           path: |

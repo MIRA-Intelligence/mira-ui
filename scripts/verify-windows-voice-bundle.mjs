@@ -14,7 +14,7 @@ const main = asar.extractFile(app, 'dist-electron/main.js').toString()
 if (!main.includes('Backspace') || !main.includes('voice-key-state.node')) throw Error('Global voice fixes missing')
 const entries = asar.listPackage(app).map(p => p.replaceAll('\\', '/'))
 if (entries.some(p => p.includes('test-launcher') || p.includes('voice-test.wav'))) throw Error('Test harness leaked into package')
-const renderer = entries.filter(p => p.startsWith('/dist/assets/') && p.endsWith('.js')).map(p => asar.extractFile(app, p.slice(1)).toString())
+const renderer = entries.filter(p => p.startsWith('/dist/assets/') && p.endsWith('.js')).map(p => asar.extractFile(app, path.normalize(p.slice(1))).toString())
 if (!renderer.some(s => s.includes('F8'))) throw Error('Foreground F8 shortcut missing')
 function verifyX64(file) {
   const b = fs.readFileSync(file)
