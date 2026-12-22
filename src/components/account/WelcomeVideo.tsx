@@ -3,7 +3,8 @@ import poster from '@/assets/welcome-poster.jpg'
 import video from '@/assets/welcome.mp4'
 import { t } from '@/i18n'
 import type { Language } from '@/stores/settingsStore'
-import { WelcomeGuide, shotAt, shotSeconds, shots } from './WelcomeGuide'
+import { WelcomeGuide, shotAt, shotSeconds, welcomeShot } from './WelcomeGuide'
+import { rememberWelcome, WELCOME_VIDEO_TAG } from './welcomeVideoHistory'
 
 const academy = 'https://mira-intelligence.com/academy'
 const endCard = 19.5
@@ -17,9 +18,9 @@ export function AcademyLink({ lang }: { lang: Language }) {
   )
 }
 
-export function WelcomeVideo({ lang, onComplete, children }: {
+export function WelcomeVideo({ lang, highlights = false, children }: {
   lang: Language
-  onComplete?: () => void
+  highlights?: boolean
   children?: ReactNode
 }) {
   const player = useRef<HTMLVideoElement>(null)
@@ -42,6 +43,7 @@ export function WelcomeVideo({ lang, onComplete, children }: {
   }, [])
 
   const index = shotAt(time)
+  const shot = welcomeShot(index, highlights || !children)
   const review = useCallback((next: number) => {
     const element = player.current
     if (!element) return
@@ -81,11 +83,11 @@ export function WelcomeVideo({ lang, onComplete, children }: {
   const media = failed ? (
     <div className="space-y-3">
       <img src={poster} alt={t('welcomeVideo', lang)} className="aspect-video w-full rounded-lg" />
-      <AcademyLink lang={lang} />
+      {!highlights && <AcademyLink lang={lang} />}
     </div>
   ) : (
     <div className="space-y-2">
-      <div className="relative">
+      <div className="relative [container-type:inline-size]">
         <video
           ref={player}
           aria-label={t('welcomeVideo', lang)}
@@ -103,11 +105,18 @@ export function WelcomeVideo({ lang, onComplete, children }: {
           onEnded={() => {
             setPlaying(false)
             setTime(duration)
-            onComplete?.()
+            rememberWelcome()
           }}
           onError={() => { setPlaying(false); setFailed(true) }}
         />
-        {time >= endCard && (
+        {/* The bundled 16:9 end card has a sign-in line baked into the frame.
+            Keep the artwork and replace just that line for configured users. */}
+        {highlights && WELCOME_VIDEO_TAG === 'v0.7.0' && shot.id === 'start' && (
+          <div className="pointer-events-none absolute left-[3%] top-[47.5%] flex h-[13%] w-[59%] items-center bg-[#102446] pl-[3%] text-[3cqw] font-semibold text-[#85cfc5] shadow-[0_0_1.6cqw_0.8cqw_#102446]">
+            {t('welcomeResume', lang)}
+          </div>
+        )}
+        {!highlights && time >= endCard && (
           <a
             href={academy}
             target="_blank"
@@ -121,7 +130,7 @@ export function WelcomeVideo({ lang, onComplete, children }: {
       </div>
       {lang === 'en' && (
         <p className="min-h-10 text-center text-sm text-[var(--color-text-secondary)]">
-          {shots[index].caption}
+          {shot.caption}
         </p>
       )}
       <div className="flex items-center gap-3 text-xs text-[var(--color-text-secondary)]">
@@ -157,9 +166,11 @@ export function WelcomeVideo({ lang, onComplete, children }: {
       </div>
       <div className="flex flex-col gap-4 p-5">
         {failed
-          ? <p className="text-sm text-text-secondary">{t('onboardingBody', lang)}</p>
-          : <WelcomeGuide lang={lang} index={index} review={review} />}
-        <div className="grid gap-2">{children}</div>
+          ? !highlights && <p className="text-sm text-text-secondary">{t('onboardingBody', lang)}</p>
+          : <WelcomeGuide lang={lang} index={index} review={review} shot={shot} />}
+        <div className="grid min-h-20 content-center gap-2">
+          {(!highlights || failed || shot.id === 'start') && children}
+        </div>
       </div>
     </div>
   )
