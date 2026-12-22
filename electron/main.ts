@@ -1,4 +1,6 @@
 import { registerVoiceShortcut } from './voiceShortcut'
+import { registerDesktopTray } from './desktopTray'
+import { registerGlobalVoice } from './globalVoice'
 import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell } from 'electron'
 import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
 import { LocalEngineManager } from './engine/manager'
@@ -43,6 +45,8 @@ if (hasSingleInstanceLock) {
 }
 const engineManager = hasSingleInstanceLock ? new LocalEngineManager() : null
 let mainWindow: BrowserWindow | null = null
+let desktopTray: ReturnType<typeof registerDesktopTray> | undefined
+let globalVoice: ReturnType<typeof registerGlobalVoice> | undefined
 // Remote-SSH login prompts (password, passphrase, one-time code, unknown host
 // key) are shown by the renderer; answers go straight back to ssh.
 const sshPrompts = new SshPromptBroker({
@@ -143,6 +147,10 @@ function createWindow() {
     }
   })
   win.webContents.on('render-process-gone', (_event, details) => {
+    desktopTray?.reset()
+    // A hidden crashed window must remain reachable after its tray disappears.
+    if (mainWindow === win && win.isVisible?.() === false) win.show()
+    globalVoice?.rendererUnavailable()
     logDesktopEvent('renderer.process_gone', { window_id: win.id, reason: details.reason, exit_code: details.exitCode }, undefined, 'CRITICAL')
   })
   win.webContents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
@@ -152,7 +160,10 @@ function createWindow() {
   win.on('responsive', () => logDesktopEvent('renderer.responsive', { window_id: win.id }))
   win.on('session-end', () => diagnostics?.markCleanShutdown())
   // A reloaded renderer has lost its prompt dialog; cancel instead of waiting.
-  win.webContents.on('did-start-loading', () => sshPrompts.cancelAll())
+  win.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) desktopTray?.reset()
+  })
+  win.webContents.on('did-start-loading', () => { sshPrompts.cancelAll(); globalVoice?.rendererUnavailable() })
 
   // Load failures are also reported through did-fail-load; never let the
   // returned promise become an unhandled rejection.
@@ -162,8 +173,11 @@ function createWindow() {
   void loading?.catch((error) => logDesktopEvent('renderer.load_rejected', { window_id: win.id }, error, 'ERROR'))
 
   mainWindow = win
+  win.on('close', event => {
+    if (desktopTray?.close(win)) event.preventDefault()
+  })
   win.on('closed', () => {
-    if (mainWindow === win) mainWindow = null
+    if (mainWindow === win) { mainWindow = null; desktopTray?.reset(); globalVoice?.windowClosed() }
   })
 }
 
@@ -202,6 +216,13 @@ function initializeApp() {
   const requireTrustedMainFrame = (event: IpcMainInvokeEvent, label: string) => {
     if (!isTrustedMainFrame(event)) throw new Error(`Invalid ${label} sender`)
   }
+
+  ipcMain.handle('window:reveal', event => {
+    if (!isTrustedMainFrame(event) || !mainWindow || mainWindow.isDestroyed()) return
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  })
 
   let received = 0
   let dropped = 0
@@ -395,6 +416,8 @@ function initializeApp() {
     await engineManager.bootstrapLocalEngine().catch((error) => logDesktopEvent('engine.prewarm_failed', {}, error))
   })()
   createWindow()
+  globalVoice = registerGlobalVoice(() => mainWindow)
+  desktopTray = registerDesktopTray(() => mainWindow, () => globalVoice?.cancel())
   // Renderer carries the "include prereleases" preference; on first boot we
   // default to stable-only and let the renderer re-trigger via IPC after it
   // has hydrated its persisted setting.
@@ -424,6 +447,7 @@ if (!hasSingleInstanceLock) {
   })
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (!mainWindow) createWindow()
+    else { mainWindow.show(); mainWindow.focus() }
   })
 }

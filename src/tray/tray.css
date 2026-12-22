@@ -1,0 +1,57 @@
+* { box-sizing: border-box }
+body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; user-select: none }
+main {
+  --surface: #fbfbfe; --input: white; --line: #dedfe8; --muted: #646a7c; --accent: #505cc3; --warn: #985609; --green: #187759; --red: #b62b45;
+  color: #222535; background: var(--surface); border: 1px solid var(--line); border-radius: 15px; padding: 9px;
+}
+main.dark {
+  --surface: #222431; --input: #2c3041; --line: #41455a; --muted: #b4bbcc; --accent: #acb6ff; --warn: #ffc46c; --green: #6fdfb4; --red: #ff97ab;
+  color: #f3f4fa; color-scheme: dark;
+}
+button, textarea { font: inherit; color: inherit; border: none; background: transparent }
+button, header, footer, .voice, .composer div, .label { display: flex; align-items: center; gap: 8px }
+button { cursor: pointer; border-radius: 9px; padding: 7px 9px; text-align: left; white-space: nowrap }
+button:hover:not(:disabled) { background-color: color-mix(in srgb, var(--accent) 11%, transparent) }
+button:disabled { opacity: .55; cursor: default }
+button:focus-visible { outline: 2px solid var(--accent) }
+svg { flex: none; width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round }
+small, .label { color: var(--muted); font-size: 12px }
+strong { font-size: 17px; letter-spacing: .3px }
+header { padding: 5px 5px 12px 9px }
+header img { width: 23px }
+header button, .voice button, footer button, .composer button { font-size: 13px; gap: 5px; padding: 6px 8px }
+header button svg, footer svg, .composer svg { width: 16px; height: 16px }
+header button, .ask small, .label span { margin-left: auto }
+header small::before, .row i { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin: 0 5px 2px 0; background: #28ad7b }
+header .offline::before { background: #9296a2 }
+.ask, .composer { margin: 0 6px 5px; width: calc(100% - 12px); padding: 12px; gap: 10px; border-radius: 11px; background: var(--input); box-shadow: 0 1px 3px #1e265211, 0 0 0 1px var(--line) }
+.ask svg, .running, footer button[aria-pressed=true] { color: var(--accent) }
+.composer { padding: 9px; box-shadow: 0 0 0 1.5px var(--accent) }
+textarea { resize: none; width: 100%; height: 60px; outline: none }
+.composer small, footer button:first-child { margin-right: auto }
+button.send, button.send:hover:not(:disabled) { background: #535fc5; color: white }
+.error { color: var(--red); display: block; padding: 6px 10px }
+.voice { padding: 10px 12px; min-height: 55px; gap: 10px }
+.voice > span { flex: 1 }
+.voice > svg, footer, .stopped { color: var(--muted) }
+.voice small, .title small { display: block; margin-top: 2px }
+kbd { border: 1px solid var(--line); background: var(--input); border-radius: 5px; padding: 1px 4px; margin-left: 2px; color: var(--muted); font-family: inherit; font-size: 12px }
+button[role=switch] { width: 32px; padding: 2px; background: #9499ac; border-radius: 11px }
+button[role=switch]::after { content: ""; width: 15px; height: 15px; border-radius: 100%; background: white; box-shadow: 0 1px 3px #171b2e36 }
+button[role=switch][aria-checked=true] { background: #5763cf; justify-content: flex-end }
+button[role=switch]:hover:not(:disabled) { background-color: #737ac2 }
+hr { margin: 2px 7px; border: none; border-top: 1px solid var(--line) }
+.label { padding: 10px 12px 5px; font-weight: 550 }
+.tasks { max-height: 189px; overflow-y: auto; scrollbar-width: thin }
+.empty { display: block; text-align: center; padding: 20px 0 25px }
+.row { width: 100%; padding: 10px 11px; gap: 10px }
+.row i { background: #607eef; margin: 0; flex: none }
+.title { min-width: 0; text-overflow: ellipsis; overflow: hidden; flex: 1 }
+.row > svg:last-child { width: 15px; color: var(--muted) }
+.badge, .tag, footer button[aria-pressed=true] { background: color-mix(in srgb, currentColor 11%, transparent) }
+.badge { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; flex: none }
+.waiting { color: var(--warn) }
+.done { color: var(--green) }
+.failed { color: var(--red) }
+.tag { font-size: 12px; border-radius: 7px; padding: 3px 7px }
+footer { gap: 2px; padding: 5px 4px 0 }

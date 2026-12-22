@@ -8,3 +8,4 @@ bundled-engine/
 .cursor/
 coverage/
 .gstack/
+electron/native/build/

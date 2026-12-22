@@ -9,6 +9,7 @@ const electronMock = vi.hoisted(() => {
     static getFocusedWindow = vi.fn(() => windows.at(-1) ?? null)
 
     isMinimized = vi.fn(() => true)
+    isDestroyed = vi.fn(() => false)
     restore = vi.fn()
     show = vi.fn()
     focus = vi.fn()
@@ -22,6 +23,7 @@ const electronMock = vi.hoisted(() => {
       on: vi.fn(),
       send: vi.fn(),
       isDestroyed: vi.fn(() => false),
+      setBackgroundThrottling: vi.fn(),
     }
 
     constructor() {

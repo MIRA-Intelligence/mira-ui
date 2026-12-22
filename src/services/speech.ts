@@ -81,6 +81,8 @@ const BYTES_PER_MS = 32
 const MAX_LEAD_MS = 1600
 const CONNECT_TIMEOUT_MS = 15_000
 const MAX_CAPTURE_MS = 300_000
+let activeCapture: SpeechCapture | null = null
+export function speechCaptureActive() { return activeCapture !== null }
 
 export class SpeechCapture {
   private stream?: MediaStream
@@ -106,9 +108,11 @@ export class SpeechCapture {
   async start() {
     const unavailable = speechInputUnavailableReason()
     if (unavailable) throw new SpeechInputUnavailableError(unavailable)
-    const ctx = new AudioContext()
-    this.context = ctx
+    if (activeCapture && activeCapture !== this) throw new Error('A voice recording is already active')
+    activeCapture = this
     try {
+      const ctx = new AudioContext()
+      this.context = ctx
       await Promise.all([
         navigator.mediaDevices.getUserMedia({
           audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
@@ -143,7 +147,8 @@ export class SpeechCapture {
   }
 
   connect() {
-    if (!this.node || this.socket || this.state !== 'capturing') return
+    if (this.socket || this.state === 'disposed' || this.state === 'ending') return
+    if (!this.node && this.state !== 'draining') return
     let ws: WebSocket
     try {
       const wsUrl = speechEndpoint(this.root, '/stream').replace(/^http/, 'ws')
@@ -263,7 +268,7 @@ export class SpeechCapture {
       return
     }
     if (this.state !== 'capturing') return
-    if (!this.node || !this.socket) return this.dispose()
+    if (!this.node) return this.dispose()
     this.state = 'flushing'
     this.flushTimer = setTimeout(() => this.fail(), 2000)
     this.node.port.postMessage('flush')
@@ -276,6 +281,7 @@ export class SpeechCapture {
   }
 
   dispose() {
+    if (activeCapture === this) activeCapture = null
     if (this.state === 'disposed') return
     this.state = 'disposed'
     clearTimeout(this.timer)

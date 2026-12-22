@@ -41,6 +41,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useRemoteSshStore } from '@/stores/remoteSshStore'
 import { IDLE_REMOTE_SSH_STATUS } from '@/services/remoteSsh'
 import { useAccountStore } from '@/stores/accountStore'
+import { useGlobalVoiceStore } from '@/stores/globalVoiceStore'
 
 const initialSettingsState = useSettingsStore.getState()
 const initialProjectState = useProjectStore.getState()
@@ -83,6 +84,7 @@ describe('SettingsModal remote runtime config', () => {
     useSettingsStore.setState(initialSettingsState, true)
     useProjectStore.setState(initialProjectState, true)
     useAgentStore.setState(initialAgentState, true)
+    useGlobalVoiceStore.setState({ registration: { enabled: false } })
     useProjectStore.setState({
       loadProjects: vi.fn().mockResolvedValue(undefined),
       resetWorkspaceState: vi.fn(),
@@ -164,6 +166,79 @@ describe('SettingsModal remote runtime config', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(useSettingsStore.getState().voiceMode).toBe('hold')
     expect(useSettingsStore.getState().voiceShortcut).toEqual({ kind: 'disabled' })
+  })
+
+  it('offers F8 on Windows while explaining why an existing right Alt binding may not work', () => {
+    window.electronAPI = { platform: 'win32' } as never
+    useSettingsStore.setState({ voiceMode: 'hold', voiceShortcut: { kind: 'right_option' } })
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+    render(<SettingsModal />)
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    expect(screen.getByText(/Some Windows layouts use right Alt as AltGr/)).toBeVisible()
+    expect(screen.getByRole('option', { name: 'F8 (recommended)' })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Hold-to-talk shortcut'), { target: { value: 'f8' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(useSettingsStore.getState().voiceShortcut).toEqual({ kind: 'f8' })
+  })
+
+  it('saves tray preferences independently and preserves a simultaneous quiet-mode change', () => {
+    const configure = vi.fn()
+    window.electronAPI = { platform: 'win32', updateTray: vi.fn(), configureGlobalVoice: configure } as never
+    vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+    render(<SettingsModal />)
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Keep running after closing the main window' }))
+    expect(useSettingsStore.getState().tray.background).toBe(false)
+    act(() => useSettingsStore.getState().setTray({ quiet: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(useSettingsStore.getState().tray).toMatchObject({ background: true, quiet: true, visible: true })
+    expect(configure).not.toHaveBeenCalled()
+    delete window.electronAPI
+  })
+
+  it('keeps global voice off until Save and registers the selected hold shortcut', async () => {
+    const configure = vi.fn().mockResolvedValue({ enabled: true })
+    window.electronAPI = { platform: 'win32', configureGlobalVoice: configure } as never
+    vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+    render(<SettingsModal />)
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    const toggle = () => screen.getByRole('switch', { name: 'Global voice shortcut' })
+    expect(toggle()).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(toggle())
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(configure).not.toHaveBeenCalled()
+    expect(useSettingsStore.getState().globalVoiceEnabled).toBe(false)
+    act(() => useSettingsStore.getState().openSettings())
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    fireEvent.click(toggle())
+    fireEvent.change(screen.getByLabelText('Global shortcut'), { target: { value: 'Alt+Shift+Space' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(useSettingsStore.getState().settingsOpen).toBe(false))
+    expect(configure).toHaveBeenCalledWith({ enabled: true, shortcut: 'Alt+Shift+Space' })
+    expect(useSettingsStore.getState().globalVoiceEnabled).toBe(true)
+    expect(useSettingsStore.getState().globalVoiceShortcut).toBe('Alt+Shift+Space')
+    delete window.electronAPI
+  })
+
+  it('leaves settings open and the preference off when registration requires permission', async () => {
+    const permission = vi.fn().mockResolvedValue('required')
+    window.electronAPI = { platform: 'darwin', globalVoicePermission: permission,
+      configureGlobalVoice: vi.fn().mockResolvedValue({ enabled: false, error: 'permission_required' }) } as never
+    vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+    render(<SettingsModal />)
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Global voice shortcut' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByText('Allow MIRA Input Monitoring permission before saving.')).toBeInTheDocument())
+    expect(useSettingsStore.getState().globalVoiceEnabled).toBe(false)
+    expect(useSettingsStore.getState().settingsOpen).toBe(true)
+    expect(permission).not.toHaveBeenCalledWith(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Grant permission' }))
+    expect(permission).toHaveBeenCalledWith(true)
+    delete window.electronAPI
   })
 
   it('preserves Vault input and an in-flight write while other tabs are open', async () => {

@@ -15,7 +15,6 @@ import type {
   AutomationGoalLogic,
   AutomationGoalOperator,
   LiteratureSource,
-  PipelineStage,
   WorkflowModuleType,
   WorkflowRun,
   WorkflowRunStatus,
@@ -29,6 +28,7 @@ import {
 import { importWorkflowArtifact } from '@/services/api'
 import { wsClient } from '@/services/websocket'
 import {
+  MODULE_STAGE,
   buildWorkflowCandidates,
   resolveWorkflowCandidate,
   type WorkflowCandidateItem,
@@ -173,13 +173,6 @@ function moduleGoalPlaceholder(type: WorkflowModuleType, lang: 'zh' | 'en'): str
 const NEXT_MODULE: Partial<Record<WorkflowModuleType, WorkflowModuleType>> = {
   initiation: 'experiment',
   experiment: 'delivery',
-}
-
-const MODULE_STAGE: Record<WorkflowModuleType, PipelineStage> = {
-  initiation: 'research',
-  planning: 'plan',
-  experiment: 'experiment',
-  delivery: 'result',
 }
 
 function RunControls({

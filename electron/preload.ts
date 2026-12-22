@@ -1,7 +1,26 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
+import type { GlobalVoiceCommand } from '../src/lib/globalVoiceShortcut'
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  updateTray: (state: unknown) => ipcRenderer.send('tray:state', state),
+  replyTray: (reply: unknown) => ipcRenderer.send('tray:reply', reply),
+  onTrayCommand: (listener: (request: unknown) => void) => {
+    const wrapped = (_event: IpcRendererEvent, request: unknown) => listener(request)
+    ipcRenderer.on('tray:command', wrapped)
+    return () => ipcRenderer.removeListener('tray:command', wrapped)
+  },
+  configureGlobalVoice: (options: unknown) => ipcRenderer.invoke('voice:global-configure', options),
+  updateGlobalVoiceState: (state: unknown) => ipcRenderer.send('voice:global-state', state),
+  revealMainWindow: () => ipcRenderer.invoke('window:reveal'),
+  globalVoicePermission: (request: boolean) => ipcRenderer.invoke('voice:global-permission', request),
+  onGlobalVoiceCommand: (listener: (command: GlobalVoiceCommand) => void) => {
+    const wrapped = (_event: IpcRendererEvent, command: unknown) => {
+      if (command === 'start' || command === 'stop' || command === 'cancel' || command === 'limit') listener(command)
+    }
+    ipcRenderer.on('voice:global-command', wrapped)
+    return () => ipcRenderer.removeListener('voice:global-command', wrapped)
+  },
   voiceFnAvailable: () => ipcRenderer.invoke('voice:fn-available'),
   onVoiceFn: (listener: (event: 'down' | 'up' | 'chord' | 'blur') => void) => {
     const wrapped = (_event: IpcRendererEvent, value: unknown) => {

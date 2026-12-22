@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HoldShortcut, normalizeVoiceShortcut, validVoiceCodes } from './voiceShortcut'
+import { HoldShortcut, defaultVoiceShortcut, normalizeVoiceShortcut, validVoiceCodes, voiceShortcutCodes } from './voiceShortcut'
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
@@ -8,6 +8,19 @@ function setup(codes = ['AltRight']) {
   return { keys: new HoldShortcut(codes, actions), actions }
 }
 describe('foreground hold shortcut', () => {
+  it('uses F8 on Windows so AltGr typing cannot block the default voice shortcut', () => {
+    const shortcut = defaultVoiceShortcut('Win32')
+    expect(shortcut).toEqual({ kind: 'f8' })
+    expect(defaultVoiceShortcut('MacIntel')).toEqual({ kind: 'right_option' })
+    expect(normalizeVoiceShortcut(shortcut)).toEqual(shortcut)
+    const { keys, actions } = setup(voiceShortcutCodes(shortcut))
+    keys.keyDown('ControlLeft'); keys.keyDown('AltRight'); vi.advanceTimersByTime(300)
+    keys.keyUp('AltRight'); keys.keyUp('ControlLeft')
+    expect(actions.start).not.toHaveBeenCalled()
+    keys.keyDown('F8'); vi.advanceTimersByTime(250); keys.keyUp('F8')
+    expect(actions.start).toHaveBeenCalledTimes(1)
+    expect(actions.finish).toHaveBeenCalledTimes(1)
+  })
   it('distinguishes right Option, ignores repeat and completes only on release', () => {
     const { keys, actions } = setup()
     keys.keyDown('AltLeft'); vi.advanceTimersByTime(300); keys.keyUp('AltLeft')
