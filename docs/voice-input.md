@@ -17,6 +17,8 @@ Browser capture requires trusted HTTPS or localhost. Plain HTTP on a LAN IP disa
 
 The composer starts at 88 px, grows to 240 px, and retains manual resizing. Skills, knowledge, privacy and reasoning effort are below the draft; narrow panels fold knowledge and reasoning into More. One primary button shows Send, Stop or a stopping indicator. While a task runs with a draft present, a secondary Stop task action remains in the task status row. Existing chat steer/queue/interrupt and project routing remain in effect.
 
+Composer tools use icons with hover descriptions. In private mode, the shield also shows a text label when the composer is at least 420 px wide. Skills use the same lightning icon as the top toolbar. The microphone button has a 100 px minimum width and expands for longer labels. Idle tips rotate every eight seconds without changing the composer height. Hovering, recording, stopping a task or hiding the page pauses rotation. Reduced-motion preferences disable the slide animation.
+
 ## Building and verification
 
 `npm run build:desktop` builds both the renderer and Electron code. On macOS it also compiles `electron/native/voice-fn.mm` with Xcode Command Line Tools and the `node-api-headers` development dependency. The ABI-stable Node-API module includes arm64 and x86_64 and is unpacked from ASAR by both standalone and bundle packaging. Non-Mac builds skip this module; missing modules disable the Fn option.

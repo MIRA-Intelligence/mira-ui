@@ -107,7 +107,8 @@ describe('AgentPanel keyboard behavior', () => {
     expect(control?.querySelector('span[aria-hidden="true"]')).toBeNull()
     fireEvent.change(picker, { target: { value: 'ultra' } })
     await waitFor(() => expect(picker).toHaveValue('ultra'))
-    expect(control?.querySelector('span[aria-hidden="true"]')).toHaveTextContent('ultra')
+    expect(control).toHaveAttribute('title', expect.stringContaining('Reasoning effort · ultra'))
+    expect(control?.querySelector('span[aria-hidden="true"]')).toBeNull()
     expect(save).toHaveBeenNthCalledWith(1, { runtime: { reasoning_effort: 'ultra' } }, apiUrl, expect.any(AbortSignal))
     fireEvent.change(picker, { target: { value: '' } })
     await waitFor(() => expect(picker).toHaveValue(''))
@@ -1153,7 +1154,7 @@ describe('AgentPanel knowledge bases', () => {
     useProjectStore.setState({ selectedTaskId: 'PRJ-0001', mode: 'manual', agentProfile: 'research' })
     render(<AgentPanel />)
 
-    expect(screen.getByRole('button', { name: 'Knowledge' })).toHaveTextContent('1')
+    expect(screen.getByRole('button', { name: 'Knowledge' })).toHaveAttribute('title', 'Knowledge · Specs')
     const textarea = screen.getByRole('textbox')
     fireEvent.change(textarea, { target: { value: 'hello' } })
     fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter', shiftKey: false })

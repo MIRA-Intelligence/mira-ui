@@ -385,7 +385,7 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
           e.preventDefault(); gesture.current = { kind: 'space' }; void start()
         }}
         onKeyUp={e => { if (e.code === 'Space' && gesture.current?.kind === 'space') { e.preventDefault(); finish() } }}
-        className={cn('flex h-11 w-[124px] touch-none select-none items-center justify-center gap-1.5 rounded-lg border text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+        className={cn('flex h-11 min-w-[100px] touch-none select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
           busy ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/10 text-[var(--color-accent)]' : 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]', outside && 'border-red-500 text-red-500')}>
         <svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
           {busy && voiceMode === 'toggle' ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" /> : <><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" /></>}
