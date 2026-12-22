@@ -2,7 +2,20 @@
 
 Enable **Settings → General → Global voice shortcut** (off by default).
 The default is **⌘⇧Space** on macOS and **Ctrl+Shift+Space** on Windows.
-Two alternate chords are available if another application owns the shortcut.
+Two alternate chords and **Custom** are available if another application owns
+the shortcut. Choose Custom, press a key combination, release it and **Save**.
+Press Escape or click away from the app to cancel key recording. The old binding
+stays saved until the new one is successfully registered. Existing preferences
+are preserved on upgrade.
+
+Custom global shortcuts support F1–F12 (F12 is reserved on Windows), or Control,
+Command (macOS), Alt/Option and Shift with a letter, number, Space or function
+key. Modifier-only shortcuts and Fn are not supported. Left and right modifiers
+both activate the same global shortcut. System/editing shortcuts, Windows AltGr
+combinations and an identical foreground voice binding are rejected. Global
+activation is temporarily suspended while recording either voice shortcut;
+recording keys never starts a voice task. OS/other-app conflicts are checked on
+Save, preserving the previous binding on failure.
 On macOS, grant **Privacy & Security → Input Monitoring** to the installed MIRA
 application and restart if macOS requests it. The existing microphone permission,
 MIRA account, available credits and speech pricing consent still apply.
@@ -69,6 +82,11 @@ or the minimized taskbar window on Windows.
 Automated tests cover registration conflicts, permission checks, key repeat and
 release, cancellation, capture before ASR startup, delayed microphone permission,
 consent, account/engine changes, background chat creation and completion routing.
+They also cover custom key recording, cancellation/blur, foreground conflicts,
+persisted custom preferences, native key resolution and safe rearming after
+editing. `node scripts/test-voice-native.cjs` verifies the built native module
+without requesting permission or calling ASR; the Voice native workflow runs
+this on macOS and Windows.
 
 Before release, test the installed signed application on each OS: enable the
 feature and background mode, grant permissions, close its main window, hold the shortcut in another

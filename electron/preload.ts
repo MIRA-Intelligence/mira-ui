@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('tray:command', wrapped)
   },
   configureGlobalVoice: (options: unknown) => ipcRenderer.invoke('voice:global-configure', options),
+  setGlobalVoiceShortcutEditing: (editing: boolean) => ipcRenderer.invoke('voice:global-editing', editing),
   updateGlobalVoiceState: (state: unknown) => ipcRenderer.send('voice:global-state', state),
   revealMainWindow: () => ipcRenderer.invoke('window:reveal'),
   globalVoicePermission: (request: boolean) => ipcRenderer.invoke('voice:global-permission', request),

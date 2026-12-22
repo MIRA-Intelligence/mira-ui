@@ -80,7 +80,7 @@ export class GlobalVoiceController {
   }
 
   press() {
-    if (this.disposed || useGlobalVoiceStore.getState().paused || !useSettingsStore.getState().globalVoiceEnabled) return
+    if (this.disposed || useGlobalVoiceStore.getState().paused || useGlobalVoiceStore.getState().shortcutRecording || !useSettingsStore.getState().globalVoiceEnabled) return
     if (useGlobalVoiceStore.getState().consent) { this.reveal(); return }
     if (this.run) return
     void this.start()
