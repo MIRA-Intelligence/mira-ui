@@ -12,7 +12,6 @@ jobs:
       MIRA_UI_BUNDLE_VERSION: 0.6.2-dev.20261222.2
       MIRA_ENGINE_RELEASE_TAG: local-1af9e344f8fd
       SETUPTOOLS_SCM_PRETEND_VERSION: 0.6.2.dev2026122202
-      npm_config_devdir: ${{ runner.temp }}/node-gyp-cache
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -31,6 +30,8 @@ jobs:
           node-version: '22'
           architecture: x64
           cache: npm
+      - name: Set native build cache
+        run: '"npm_config_devdir=$env:RUNNER_TEMP/node-gyp-cache" >> $env:GITHUB_ENV'
       - name: Install UI dependencies
         run: npm ci --no-audit --no-fund
       - name: Verify voice controls
