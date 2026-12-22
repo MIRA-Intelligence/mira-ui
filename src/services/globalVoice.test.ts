@@ -1,3 +1,4 @@
+import { clearComposerDrafts, draftKey, draftScope, readDraft } from '@/stores/composerDrafts'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { GlobalVoiceController } from './globalVoice'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -42,6 +43,7 @@ const cap = { available: true, reason: null, available_units: 100000, units_per_
 let controller: GlobalVoiceController
 const tick = async () => { for (let n = 0; n < 8; n++) await Promise.resolve() }
 beforeEach(() => {
+  clearComposerDrafts()
   resetStores.forEach(reset => reset())
   installLocalStorage()
   localStorage.setItem('mira:speech:consent', 'v1')
@@ -88,7 +90,8 @@ it('retains text as a draft after recognition failure and never sends it', async
   fake.captures[0].emit({ type: 'partial', text: '尚未说完' })
   fake.captures[0].emit({ type: 'disconnected' })
   expect(fake.send).not.toHaveBeenCalled()
-  expect(useUiStore.getState().agentDraftPrompt).toBe('尚未说完')
+  expect(readDraft(draftKey(draftScope(), 'normal', useChatStore.getState().activeChatId!))).toBe('尚未说完')
+  expect(useChatStore.getState().chats[0].title).toBe('')
   expect(useChatStore.getState().chats).toHaveLength(1)
   expect(fake.captures[0].dispose).toHaveBeenCalled()
 })
@@ -166,7 +169,7 @@ it('keeps duration-limit text as a draft instead of executing an unfinished inst
   fake.captures[0].emit({ type: 'limit', reason: 'duration_limit' })
   controller.release(); fake.captures[0].emit({ type: 'closed', status: 'completed' })
   expect(fake.send).not.toHaveBeenCalled()
-  expect(useUiStore.getState().agentDraftPrompt).toBe('未完成的指令')
+  expect(readDraft(draftKey(draftScope(), 'normal', useChatStore.getState().activeChatId!))).toBe('未完成的指令')
 })
 
 it('does not steal focus or select background voice chats during do not disturb', async () => {

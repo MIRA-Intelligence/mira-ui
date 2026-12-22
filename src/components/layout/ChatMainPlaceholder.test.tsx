@@ -1,3 +1,4 @@
+import { writeDraft, clearComposerDrafts, draftKey, draftScope, readDraft } from '@/stores/composerDrafts'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/services/api'
@@ -13,9 +14,10 @@ const FOLDER = '/home/u/.mira/workspace/chats/chat-1'
 
 describe('ChatMainPlaceholder home page', () => {
   beforeEach(() => {
+    clearComposerDrafts()
     vi.restoreAllMocks()
     useSettingsStore.setState({ language: 'en' })
-    useUiStore.setState({ chatCenterPreviewFile: null, agentDraftPrompt: null, chatFilesRevision: 0 })
+    useUiStore.setState({ chatCenterPreviewFile: null, chatFilesRevision: 0 })
     useProjectStore.setState({ appMode: 'normal', tasks: [] })
     useChatStore.setState({ activeChatId: 'chat-1', chats: [
       { id: 'chat-1', title: '', createdAt: 1, updatedAt: 5 },
@@ -60,9 +62,26 @@ describe('ChatMainPlaceholder home page', () => {
       target: { files: [new File(['nii'], 'scan.nii')] },
     })
     await waitFor(() => expect(upload).toHaveBeenCalledWith(FOLDER, expect.any(Array)))
-    await waitFor(() => expect(useUiStore.getState().agentDraftPrompt)
+    await waitFor(() => expect(readDraft(draftKey(draftScope(), 'normal', useChatStore.getState().activeChatId!)))
       .toBe('Please analyze the files I just uploaded: scan.nii'))
     expect(useUiStore.getState().chatFilesRevision).toBe(1)
+  })
+
+  it('appends a late upload suggestion only to the original chat', async () => {
+    const first = draftKey(draftScope(), 'normal', 'chat-1')
+    const next = draftKey(draftScope(), 'normal', 'old')
+    writeDraft(first, 'my draft')
+    writeDraft(next, 'another draft')
+    vi.spyOn(api, 'uploadToFolder').mockImplementation(async () => {
+      useChatStore.setState({ activeChatId: 'old' })
+      return []
+    })
+    const { container } = render(<ChatMainPlaceholder />)
+    fireEvent.change(container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(['data'], 'private.csv')] },
+    })
+    await waitFor(() => expect(readDraft(first)).toBe('my draft\nPlease analyze the files I just uploaded: private.csv'))
+    expect(readDraft(next)).toBe('another draft')
   })
 
   it('starts a chat first when uploading with none selected', async () => {

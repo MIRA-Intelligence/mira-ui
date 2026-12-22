@@ -1,3 +1,4 @@
+import { draftKey, draftScope, writeDraft } from '@/stores/composerDrafts'
 import { useAccountStore } from '@/stores/accountStore'
 import { useAgentStore } from '@/stores/agentStore'
 import { useChatStore } from '@/stores/chatStore'
@@ -58,8 +59,8 @@ export class GlobalVoiceController {
   private recover(run: Run) {
     if (!run.text.trim() || run.context !== contextKey()) return
     useChatStore.getState().createChat({ id: run.id })
-    useChatStore.getState().touchChat(run.id, run.text)
-    useUiStore.getState().setAgentDraftPrompt(run.text)
+    // An unsent transcript must not become a synced chat title.
+    writeDraft(draftKey(draftScope(), 'normal', run.id), run.text)
     this.reveal(run.id)
   }
   private refresh(run: Run, interrupted = false) {

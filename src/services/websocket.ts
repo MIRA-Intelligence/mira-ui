@@ -81,7 +81,8 @@ class WebSocketClient {
     }
   }
 
-  send(msg: WsMessage): void {
+  // Return false when the transport will neither send nor queue the message.
+  send(msg: WsMessage): boolean | void {
     const requestId = msg.request_id || createUuid()
     const frame = JSON.stringify({ ...msg, request_id: requestId })
     if (this.ws?.readyState === WebSocket.OPEN) {
@@ -89,7 +90,7 @@ class WebSocketClient {
       this.ws.send(frame)
       return
     }
-    if (!this.shouldReconnect) return
+    if (!this.shouldReconnect) return false
     recordDiagnostic('websocket.queued', { operation: msg.type, request_id: requestId })
     this.outbox.push(frame)
     if (this.outbox.length > MAX_QUEUED_MESSAGES) this.outbox.shift()
