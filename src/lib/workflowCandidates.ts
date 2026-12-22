@@ -1,4 +1,11 @@
-import type { WorkflowInteraction, WorkflowModuleType, WorkflowRun } from '@/types'
+import type { PipelineStage, WorkflowInteraction, WorkflowModuleType, WorkflowRun } from '@/types'
+
+export const MODULE_STAGE: Record<WorkflowModuleType, PipelineStage> = {
+  initiation: 'research',
+  planning: 'plan',
+  experiment: 'experiment',
+  delivery: 'result',
+}
 
 export type WorkflowCandidateKind = 'choice' | 'artifact' | 'run' | 'experiment'
 

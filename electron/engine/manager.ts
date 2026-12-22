@@ -13,7 +13,10 @@ const execFileAsync = promisify(execFile)
 export type LocalEnginePhase = 'idle' | 'checking' | 'installing' | 'updating' | 'repairing' | 'starting' | 'ready' | 'error'
 export type LocalEngineOperation = 'bootstrap' | 'install' | 'update' | 'repair' | 'start' | null
 
+type MacUpdateTarget = { executable: string; manifest: EngineManifest }
+
 type EngineManifest = {
+  checkedLaunchdUpdate?: boolean
   schema?: number
   kind?: string
   sha256?: string
@@ -54,6 +57,9 @@ type EngineStatusPayload = {
   running?: boolean
   port?: number
   log_file?: string
+  state?: string
+  last_launchctl_error?: string
+  config_path?: string
   service_mode?: string
   engine_executable?: string | null
   engine_manifest_path?: string | null
@@ -823,7 +829,29 @@ export class LocalEngineManager {
     return this.runCommand(['doctor', '--export'])
   }
 
+  // A launchd restart reuses its registered binary and environment, even
+  // when this command comes from a newly installed copy of MIRA.
+  private async updateStaleMacService(): Promise<EngineCommandResult | null> {
+    if (process.platform !== 'darwin') return null
+    const executable = await resolveExecutable()
+    const manifest = await readEngineManifest(executable)
+    if (await this.macRegistration(executable, manifest) !== 'stale') return null
+
+    // Installing the corrected LaunchAgent already starts the new service.
+    const state = await this.bootstrapLocalEngine()
+    const ok = state.phase === 'ready'
+    return {
+      ok, code: ok ? 0 : 1, executablePath: executable,
+      command: state.lastCommand ?? [], stdout: ok ? state.message : '',
+      stderr: ok ? '' : state.error || state.message,
+    }
+  }
+
   async start(): Promise<EngineCommandResult> {
+    return (await this.updateStaleMacService()) ?? this.startRegisteredService()
+  }
+
+  private async startRegisteredService(): Promise<EngineCommandResult> {
     if (process.platform === 'win32') {
       return this.runCommandElevated(this.commandWithHome('start'), { timeoutMs: REPAIR_TIMEOUT_MS })
     }
@@ -841,7 +869,7 @@ export class LocalEngineManager {
     if (process.platform === 'win32') {
       return this.runCommandElevated(this.commandWithHome('restart'), { timeoutMs: REPAIR_TIMEOUT_MS })
     }
-    return this.runCommand(['restart'])
+    return (await this.updateStaleMacService()) ?? this.runCommand(['restart'])
   }
 
   private installServiceArgs(port = DEFAULT_PORT): string[] {
@@ -862,11 +890,13 @@ export class LocalEngineManager {
     return [command, '--home', app.getPath('home')]
   }
 
-  async installService(port = DEFAULT_PORT): Promise<EngineCommandResult> {
+  async installService(port = DEFAULT_PORT, checkedUpdate = false): Promise<EngineCommandResult> {
     if (process.platform === 'win32') {
       return this.runCommandElevated(this.installServiceArgs(port), { timeoutMs: REPAIR_TIMEOUT_MS })
     }
-    return this.runCommand(this.installServiceArgs(port))
+    const args = this.installServiceArgs(port)
+    if (checkedUpdate && process.platform === 'darwin') args.push('--checked-update')
+    return this.runCommand(args)
   }
 
   async upgrade(packageName?: unknown): Promise<EngineCommandResult> {
@@ -941,6 +971,9 @@ export class LocalEngineManager {
     // Dev / test build with no bundled manifest — accept the live engine.
     if (!expectedSha) return true
 
+    if (process.platform === 'darwin' && bundledExecutablePath && probe.engineExecutable
+      && path.resolve(probe.engineExecutable) !== path.resolve(bundledExecutablePath)) return false
+
     // Authoritative path: only engines that snapshot their identity at
     // startup expose engine_sha256_at_boot. ``engine_sha256`` on its own is
     // unreliable because a DMG re-install overwrites the manifest file in
@@ -979,12 +1012,32 @@ export class LocalEngineManager {
     return { ok: false, version: null, ...this.diagnoseBootstrapFailure(logTail, port, portHolder) }
   }
 
+  private async macRegistration(executable: string | null, manifest: EngineManifest | null): Promise<'unknown' | 'current' | 'stale'> {
+    if (process.platform !== 'darwin' || !manifest?.sha256 || !executable) return 'unknown'
+    // Keep the normal startup path free of the packaged status subprocess.
+    // This is registration metadata only. The boot SHA still comes from /version.
+    try {
+      const stateFile = path.join(this.miraHomeDir(), 'runtime', 'agent-service-state.json')
+      const saved = JSON.parse(await readFile(stateFile, 'utf8')) as EngineStatusPayload
+      if (saved?.service_mode !== 'launchd' || saved.installed !== true) return 'unknown'
+      return this.serviceMatchesBundledEngine(saved, executable, manifest) ? 'current' : 'stale'
+    } catch {
+      return 'unknown'
+    }
+  }
+
   private serviceMatchesBundledEngine(
     payload: EngineStatusPayload | null,
     executablePath: string | null,
     manifest: EngineManifest | null,
   ): boolean {
     if (!payload?.installed) return true
+    if (process.platform === 'darwin' && manifest?.sha256 && executablePath) {
+      if (payload.config_path && path.resolve(payload.config_path) !== path.resolve(this.configPath())) return false
+      for (const registered of [payload.engine_executable, payload.launchd_program]) {
+        if (registered && path.resolve(registered) !== path.resolve(executablePath)) return false
+      }
+    }
 
     const expectedSha = typeof manifest?.sha256 === 'string' ? manifest.sha256 : null
     const installedSha = typeof payload.engine_manifest?.sha256 === 'string'
@@ -1014,8 +1067,9 @@ export class LocalEngineManager {
 
   private async runInstallServiceWithRetry(
     port: number,
+    checkedUpdate = false,
   ): Promise<EngineCommandResult> {
-    const runOnce = () => this.installService(port)
+    const runOnce = () => checkedUpdate ? this.installService(port, true) : this.installService(port)
 
     let attempt = await runOnce()
     // Race window: when the previous engine has active aiohttp/WebSocket
@@ -1038,7 +1092,29 @@ export class LocalEngineManager {
   private async reinstallBundledEngineService(
     port: number,
     logPath?: string | null,
-  ): Promise<EngineBootstrapState | null> {
+    target?: MacUpdateTarget,
+  ): Promise<EngineBootstrapState> {
+    const checked = target?.manifest.checkedLaunchdUpdate === true
+    const finishUpdate = async (version: string | null, message: string) => {
+      // A healthy response may still belong to the previous process. Never
+      // publish a transient ready state before verifying both identities.
+      if (target) {
+        const live = await this.probeHealth(port)
+        if (!live.ok || !this.liveEngineMatchesBundle(live, target.executable, target.manifest)
+          || await this.macRegistration(target.executable, target.manifest) !== 'current') {
+          const error = 'Local MIRA Engine still differs from the installed bundle or its configuration.'
+          return this.setState({ phase: 'error', operation: 'update', message: error, error })
+        }
+        version = live.version
+      }
+      this.clearWindowsBootstrapFailures()
+      return this.setState({
+        phase: 'ready', operation: null, message, version, error: null,
+        serviceInstalled: true, serviceRunning: true,
+        healthUrl: `http://${DEFAULT_HOST}:${port}/health`,
+      })
+    }
+
     this.setState({
       phase: 'updating',
       operation: 'update',
@@ -1046,8 +1122,12 @@ export class LocalEngineManager {
       error: null,
     })
 
-    const install = await this.runInstallServiceWithRetry(port)
+    const install = await this.runInstallServiceWithRetry(port, checked)
     if (!install.ok) {
+      if (checked && !/Bootstrap failed: 5/i.test(`${install.stderr}\n${install.stdout}`)) {
+        const error = install.stderr || install.stdout || 'Local engine service update failed.'
+        return this.setState({ phase: 'error', operation: 'update', message: error, error })
+      }
       const executablePath = install.executablePath ?? await resolveExecutable()
       const manifest = await readEngineManifest(executablePath)
       const status = await this.status()
@@ -1058,17 +1138,7 @@ export class LocalEngineManager {
       ) {
         const health = await this.waitForHealth(port, logPath)
         if (health.ok) {
-          return this.setState({
-            phase: 'ready',
-            operation: null,
-            message: health.message,
-            executablePath,
-            serviceInstalled: true,
-            serviceRunning: true,
-            version: health.version,
-            healthUrl: `http://${DEFAULT_HOST}:${port}/health`,
-            error: null,
-          })
+          return finishUpdate(health.version, health.message)
         }
       }
       const failureDetail = await this.commandFailureDetail(
@@ -1107,7 +1177,7 @@ export class LocalEngineManager {
     // up on its own.
     let health = await this.waitForHealth(port, logPath)
     if (!health.ok) {
-      const start = await this.start()
+      const start = await this.startRegisteredService()
       if (!start.ok) {
         this.recordWindowsBootstrapFailure()
         return this.setState({
@@ -1138,17 +1208,7 @@ export class LocalEngineManager {
       })
     }
 
-    this.clearWindowsBootstrapFailures()
-    return this.setState({
-      phase: 'ready',
-      operation: null,
-      message: health.message,
-      serviceInstalled: true,
-      serviceRunning: true,
-      version: health.version,
-      healthUrl: `http://${DEFAULT_HOST}:${port}/health`,
-      error: null,
-    })
+    return finishUpdate(health.version, health.message)
   }
 
   async repairLocalEngineService(): Promise<EngineBootstrapState> {
@@ -1226,7 +1286,7 @@ export class LocalEngineManager {
       })
     }
 
-    const start = await this.start()
+    const start = await this.startRegisteredService()
     if (!start.ok) {
       this.recordWindowsBootstrapFailure()
       return this.setState({
@@ -1315,7 +1375,28 @@ export class LocalEngineManager {
       const fastExecutablePath = await resolveExecutable()
       const bundledManifest = await readEngineManifest(fastExecutablePath)
 
-      let cachedStatus: { result: EngineCommandResult; payload: EngineStatusPayload | null } | null = null
+      const macTarget = process.platform === 'darwin' && fastExecutablePath && bundledManifest?.sha256
+        ? { executable: fastExecutablePath, manifest: bundledManifest } : undefined
+      if (macTarget && await this.macRegistration(fastExecutablePath, bundledManifest) === 'stale') {
+        this.setState({
+          phase: 'checking', operation: 'update', executablePath: fastExecutablePath,
+          message: 'Checking local engine service ownership...', error: null,
+        })
+        if (macTarget.manifest.checkedLaunchdUpdate === true) {
+          return this.reinstallBundledEngineService(DEFAULT_PORT, null, macTarget)
+        }
+        // Older engines cannot check ownership inside the installer.
+        const status = await this.status()
+        if (!status.result.ok || !status.payload || status.payload.state === 'conflict') {
+          const message = status.payload?.last_launchctl_error
+            || status.result.stderr || 'Cannot verify local MIRA Engine service ownership.'
+          return this.setState({ phase: 'error', operation: 'update', message, error: message })
+        }
+        return this.reinstallBundledEngineService(DEFAULT_PORT, status.payload.log_file, macTarget)
+      }
+      // A legacy installer may report only status metadata, without writing
+      // a local launchd state file. Preserve its existing recovery path.
+      const checkedTarget = macTarget?.manifest.checkedLaunchdUpdate === true ? macTarget : undefined
       const fastHealth = await this.probeHealth(DEFAULT_PORT)
       if (fastHealth.ok) {
         if (this.liveEngineMatchesBundle(fastHealth, fastExecutablePath, bundledManifest)) {
@@ -1334,16 +1415,15 @@ export class LocalEngineManager {
             })
           }
 
-          cachedStatus = await this.status()
+          const cachedStatus = await this.status()
           if (
             !cachedStatus.result.ok
             || this.requiresWindowsServiceInstall(cachedStatus.payload)
           ) {
-            const updated = await this.reinstallBundledEngineService(
+            return this.reinstallBundledEngineService(
               DEFAULT_PORT,
               cachedStatus.payload?.log_file,
             )
-            if (updated) return updated
           } else {
             this.clearWindowsBootstrapFailures()
             return this.setState({
@@ -1363,14 +1443,14 @@ export class LocalEngineManager {
         // bundle. Trigger the reinstall directly — the slow status path's
         // SHA check reads from the engine state file rather than the live
         // process, so trusting it here would silently skip the swap.
-        const updated = await this.reinstallBundledEngineService(
-          DEFAULT_PORT,
-          null,
-        )
-        if (updated) return updated
+        return this.reinstallBundledEngineService(DEFAULT_PORT, null, checkedTarget)
       }
 
-      const status = cachedStatus ?? await this.status()
+      const status = await this.status()
+      if (process.platform === 'darwin' && status.payload?.state === 'conflict') {
+        const message = status.payload.last_launchctl_error || 'Local MIRA Engine belongs to another configuration.'
+        return this.setState({ phase: 'error', operation: 'bootstrap', message, error: message })
+      }
       if (!status.result.ok && !status.result.executablePath) {
         return this.setState({
           phase: 'error',
@@ -1411,8 +1491,7 @@ export class LocalEngineManager {
         this.requiresWindowsServiceInstall(status.payload)
         || !this.serviceMatchesBundledEngine(status.payload, fastExecutablePath, bundledManifest)
       ) {
-        const updated = await this.reinstallBundledEngineService(port, status.payload?.log_file)
-        if (updated) return updated
+        return this.reinstallBundledEngineService(port, status.payload?.log_file, checkedTarget)
       }
 
       if (!serviceInstalled) {
@@ -1455,7 +1534,7 @@ export class LocalEngineManager {
           serviceInstalled,
           serviceRunning: false,
         })
-        const started = await this.start()
+        const started = await this.startRegisteredService()
         if (!started.ok) {
           this.recordWindowsBootstrapFailure()
           return this.setState({

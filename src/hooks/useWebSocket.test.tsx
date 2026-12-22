@@ -100,6 +100,22 @@ describe('useWebSocket', () => {
     })
   })
 
+  it('reads a prewarmed update immediately without waiting for the first timer', async () => {
+    vi.mocked(bootstrapLocalEngine).mockReturnValueOnce(new Promise(() => {}))
+    vi.mocked(getBootstrapState).mockResolvedValueOnce({
+      phase: 'checking', operation: 'update', message: 'Checking ownership',
+      executablePath: '/tmp/mira-engine', version: null, healthUrl: 'http://127.0.0.1:18790/health',
+      serviceInstalled: true, serviceRunning: null, lastCommand: null, error: null,
+    })
+    const view = render(<HookHarness />)
+    await act(async () => {})
+    expect(getBootstrapState).toHaveBeenCalledOnce()
+    expect(useSettingsStore.getState()).toMatchObject({
+      localEnginePhase: 'checking', localEngineOperation: 'update',
+    })
+    view.unmount()
+  })
+
   it('connects websocket after local engine moves from setup_required to compatible', async () => {
     vi.mocked(probeEngineCompatibility).mockResolvedValue({
       status: 'setup_required',

@@ -11,6 +11,7 @@ import {
   uploadToFolder,
 } from '@/services/api'
 import type { ProjectFileInfo } from '@/types'
+import { appendDraftPrompt, draftKey, draftScope } from '@/stores/composerDrafts'
 import { useChatStore } from '@/stores/chatStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -46,7 +47,6 @@ export function ChatMainPlaceholder() {
   const lang = useSettingsStore((s) => s.language)
   const previewFile = useUiStore((s) => s.chatCenterPreviewFile)
   const setChatCenterPreviewFile = useUiStore((s) => s.setChatCenterPreviewFile)
-  const setAgentDraftPrompt = useUiStore((s) => s.setAgentDraftPrompt)
   const focusQuickChatWorkbench = useUiStore((s) => s.focusQuickChatWorkbench)
   const [createProjectOpen, setCreateProjectOpen] = useState(false)
   const pushSystemMessage = useUiStore((s) => s.pushSystemMessage)
@@ -101,6 +101,8 @@ export function ChatMainPlaceholder() {
     e.target.value = ''
     if (files.length === 0) return
     const chatId = useChatStore.getState().activeChatId ?? createChat()
+    const scope = draftScope()
+    const target = draftKey(scope, 'normal', chatId)
     setUploading(true)
     try {
       const workdir = await fetchChatWorkdir(chatId)
@@ -109,7 +111,9 @@ export function ChatMainPlaceholder() {
       bumpChatFiles()
       pushSystemMessage(t('uploadedSuccessfully', lang), { severity: 'success' })
       const names = (uploaded.length ? uploaded : files).map((file) => file.name).join(', ')
-      setAgentDraftPrompt(t('chatHomeAnalyzeUploaded', lang, { names }))
+      if (scope === draftScope() && useChatStore.getState().chats.some(chat => chat.id === chatId)) {
+        appendDraftPrompt(target, t('chatHomeAnalyzeUploaded', lang, { names }))
+      }
     } catch (err: unknown) {
       pushSystemMessage(err instanceof Error ? err.message : t('uploadFailed', lang), { severity: 'error' })
     } finally {
@@ -118,8 +122,8 @@ export function ChatMainPlaceholder() {
   }
 
   const usePrompt = (key: (typeof PROMPT_KEYS)[number]) => {
-    if (!useChatStore.getState().activeChatId) createChat()
-    setAgentDraftPrompt(t(key, lang))
+    const id = useChatStore.getState().activeChatId ?? createChat()
+    appendDraftPrompt(draftKey(draftScope(), 'normal', id), t(key, lang))
     focusQuickChatWorkbench()
   }
 

@@ -11,7 +11,18 @@ interface ImportMeta {
 
 interface Window {
   electronAPI?: {
+    updateTray?: (state: import('./lib/desktopTray').TrayState) => void
+    onTrayCommand?: (listener: (request: import('./lib/desktopTray').TrayRequest) => void) => () => void
+    replyTray?: (reply: import('./lib/desktopTray').TrayReply) => void
+    configureGlobalVoice?: (options: { enabled: boolean; shortcut: import('./lib/globalVoiceShortcut').GlobalVoiceShortcut }) => Promise<import('./lib/globalVoiceShortcut').GlobalVoiceRegistration>
+    updateGlobalVoiceState?: (state: import('./lib/globalVoiceShortcut').GlobalVoiceHud) => void
+    revealMainWindow?: () => Promise<void>
+    globalVoicePermission?: (request: boolean) => Promise<'granted' | 'required' | 'unavailable'>
+    onGlobalVoiceCommand?: (listener: (command: import('./lib/globalVoiceShortcut').GlobalVoiceCommand) => void) => () => void
+    voiceFnAvailable?: () => Promise<boolean>
+    onVoiceFn?: (listener: (event: 'down' | 'up' | 'chord' | 'blur') => void) => () => void
     platform: string
+    systemLanguage?: string
     recordDiagnostic?: (record: import('./lib/diagnosticPrivacy').DiagnosticEvent) => void
     exportDiagnostics?: (options?: { includeLocalEngine?: boolean }) => Promise<string | null>
     bootstrapLocalEngine?: (options?: { force?: boolean }) => Promise<{

@@ -104,8 +104,6 @@ interface UiState {
   workbenchTab: WorkbenchTab
   /** Chat-mode center pane: file preview (normal mode only). */
   chatCenterPreviewFile: ProjectFileEntry | null
-  /** One-shot prompt seed for the agent composer (chat mode home chips). */
-  agentDraftPrompt: string | null
   promotion: PromotionRequest | null
   pendingModuleStart: ModuleStartRequest | null
   skillsPluginsOpen: boolean
@@ -137,7 +135,6 @@ interface UiState {
   persistPanelWidths: () => void
   setWorkbenchTab: (tab: WorkbenchTab) => void
   setChatCenterPreviewFile: (file: ProjectFileEntry | null) => void
-  setAgentDraftPrompt: (text: string | null) => void
   openPromotion: (chatId: string, moduleType: StartableModuleType) => void
   closePromotion: () => void
   requestModuleStart: (request: ModuleStartRequest) => void
@@ -177,7 +174,6 @@ export const useUiStore = create<UiState>((set, get) => ({
   resourcePanelWidth: loadWidth(RESOURCE_PANEL_WIDTH_KEY, RESOURCE_PANEL_WIDTH),
   workbenchTab: loadWorkbenchTab(),
   chatCenterPreviewFile: null,
-  agentDraftPrompt: null,
   promotion: null,
   pendingModuleStart: null,
   skillsPluginsOpen: false,
@@ -234,7 +230,6 @@ export const useUiStore = create<UiState>((set, get) => ({
       ...(file ? { chatCenterAuto: false, chatCenterCollapsed: false } : {}),
     }),
   bumpChatFiles: () => set((s) => ({ chatFilesRevision: s.chatFilesRevision + 1 })),
-  setAgentDraftPrompt: (text) => set({ agentDraftPrompt: text }),
   openPromotion: (chatId, moduleType) => set({ promotion: { chatId, moduleType } }),
   closePromotion: () => set({ promotion: null }),
   requestModuleStart: (request) => set({ pendingModuleStart: request }),

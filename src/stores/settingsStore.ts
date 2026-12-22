@@ -1,11 +1,23 @@
+import { trayPreferences, type TrayPreferences } from '@/lib/desktopTray'
+import { DEFAULT_GLOBAL_VOICE_SHORTCUT, normalizeGlobalVoiceShortcut, type GlobalVoiceShortcut } from '@/lib/globalVoiceShortcut'
 import { create } from 'zustand'
+import { DEFAULT_VOICE_SHORTCUT, normalizeVoiceShortcut, type VoiceMode, type VoiceShortcut } from '@/lib/voiceShortcut'
 import type { LocalEngineOperation, LocalEnginePhase } from '@/services/desktop'
 import type { RuntimeConfigPayload, RuntimeSetupCode } from '@/services/runtimeConfig'
 import { serverOrigin, teamServerEndpoints } from '@/lib/teamServerUrl'
 
-export type SettingsTab = 'connection' | 'general' | 'vault' | 'privacy' | 'mesh' | 'account' | 'updates' | 'support'
+export type SettingsTab = 'connection' | 'general' | 'literature' | 'vault' | 'privacy' | 'mesh' | 'account' | 'updates' | 'support'
 export type Theme = 'dark' | 'light'
 export type Language = 'en' | 'zh'
+export type LanguagePreference = Language | 'system'
+
+export function resolveLanguage(preference: LanguagePreference): Language {
+  if (preference !== 'system') return preference
+  const desktop = typeof window !== 'undefined' && window.electronAPI?.systemLanguage
+  const browser = typeof navigator !== 'undefined' && (navigator.language || navigator.languages?.[0])
+  return /^zh(?:[-_]|$)/i.test(desktop || browser || '') ? 'zh' : 'en'
+}
+
 export type EngineStatus = 'unknown' | 'compatible' | 'incompatible' | 'unreachable' | 'setup_required'
 // remoteManual (direct http/ws URLs) is deprecated in favour of remoteSsh.
 // teamServer: a Mira Server (sign in; all traffic goes through the server).
@@ -89,6 +101,7 @@ interface SettingsState {
   workspacePath: string
   theme: Theme
   language: Language
+  languagePreference: LanguagePreference
   deploymentMode: DeploymentMode
   apiUrl: string
   wsUrl: string
@@ -105,9 +118,16 @@ interface SettingsState {
   serverUsername: string
   showProgressMessages: boolean
   showToolCallHistory: boolean
+  autoProfileEnabled: boolean
   // Stream assistant replies token-by-token. Default on for responsiveness.
   streamResponses: boolean
   sendShortcut: SendShortcut
+  voiceMode: VoiceMode
+  voiceShortcut: VoiceShortcut
+  tray: TrayPreferences
+  setTray: (value: Partial<TrayPreferences>) => void
+  globalVoiceEnabled: boolean
+  globalVoiceShortcut: GlobalVoiceShortcut
   // Opt-in: when true, the auto-update check considers prereleases (rcN /
   // betaN) alongside stable releases. Defaults to false so casual users only
   // see ".0" upgrades.
@@ -134,7 +154,7 @@ interface SettingsState {
 
   setWorkspacePath: (p: string) => void
   setTheme: (t: Theme) => void
-  setLanguage: (l: Language) => void
+  setLanguage: (preference: LanguagePreference) => void
   setDeploymentMode: (mode: DeploymentMode) => void
   setApiUrl: (u: string) => void
   setWsUrl: (u: string) => void
@@ -149,7 +169,12 @@ interface SettingsState {
   setEngineAuthRejected: (rejected: boolean) => void
   setShowProgressMessages: (v: boolean) => void
   setShowToolCallHistory: (v: boolean) => void
+  setAutoProfileEnabled: (v: boolean) => void
   setStreamResponses: (v: boolean) => void
+  setVoiceMode: (v: VoiceMode) => void
+  setVoiceShortcut: (v: VoiceShortcut) => void
+  setGlobalVoiceEnabled: (v: boolean) => void
+  setGlobalVoiceShortcut: (v: GlobalVoiceShortcut) => void
   setSendShortcut: (v: SendShortcut) => void
   setReceivePrereleases: (v: boolean) => void
   setEngineBootstrap: (payload: {
@@ -240,7 +265,7 @@ function sanitizeEngineTokens(value: unknown): Record<string, string> {
   return tokens
 }
 
-function engineProfileKey(mode: DeploymentMode, apiUrl: string, sshHost?: string | null): string {
+export function engineProfileKey(mode: DeploymentMode, apiUrl: string, sshHost?: string | null): string {
   if (mode === 'localBundle') return 'localBundle'
   if (mode === 'remoteSsh') return `ssh:${(sshHost ?? '').trim()}`
   if (mode === 'teamServer') return `server:${teamServerOriginOf(apiUrl) ?? ''}`
@@ -415,8 +440,8 @@ function loadPersisted(): Partial<SettingsState> {
     if (parsed.theme === 'dark' || parsed.theme === 'light') {
       sanitized.theme = parsed.theme
     }
-    if (parsed.language === 'en' || parsed.language === 'zh') {
-      sanitized.language = parsed.language
+    if (parsed.language === 'en' || parsed.language === 'zh' || parsed.language === 'system') {
+      sanitized.languagePreference = parsed.language
     }
     if (isDeploymentMode(parsed.deploymentMode)) {
       sanitized.deploymentMode = parsed.deploymentMode
@@ -450,12 +475,20 @@ function loadPersisted(): Partial<SettingsState> {
     if (typeof parsed.showToolCallHistory === 'boolean') {
       sanitized.showToolCallHistory = parsed.showToolCallHistory
     }
+    if (typeof parsed.autoProfileEnabled === 'boolean') {
+      sanitized.autoProfileEnabled = parsed.autoProfileEnabled
+    }
     if (typeof parsed.streamResponses === 'boolean') {
       sanitized.streamResponses = parsed.streamResponses
     }
     if (parsed.sendShortcut === 'enter' || parsed.sendShortcut === 'shift_enter') {
       sanitized.sendShortcut = parsed.sendShortcut
     }
+    if (parsed.voiceMode === 'hold' || parsed.voiceMode === 'toggle') sanitized.voiceMode = parsed.voiceMode
+    if (typeof parsed.globalVoiceEnabled === 'boolean') sanitized.globalVoiceEnabled = parsed.globalVoiceEnabled
+    sanitized.tray = trayPreferences(parsed.tray, sanitized.globalVoiceEnabled === true)
+    if (parsed.globalVoiceShortcut) sanitized.globalVoiceShortcut = normalizeGlobalVoiceShortcut(parsed.globalVoiceShortcut)
+    if (parsed.voiceShortcut) sanitized.voiceShortcut = normalizeVoiceShortcut(parsed.voiceShortcut)
     if (typeof parsed.receivePrereleases === 'boolean') {
       sanitized.receivePrereleases = parsed.receivePrereleases
     }
@@ -474,7 +507,7 @@ function persist(state: SettingsState) {
     activeEngineKey,
     engineTokens,
     theme,
-    language,
+    languagePreference,
     deploymentMode,
     apiUrl,
     wsUrl,
@@ -484,8 +517,14 @@ function persist(state: SettingsState) {
     serverUsername,
     showProgressMessages,
     showToolCallHistory,
+    autoProfileEnabled,
     streamResponses,
     sendShortcut,
+    voiceMode,
+    voiceShortcut,
+    tray,
+    globalVoiceEnabled,
+    globalVoiceShortcut,
     receivePrereleases,
   } = state
   const profiles = profilesWithCurrent(state)
@@ -496,7 +535,7 @@ function persist(state: SettingsState) {
       engineTokens,
       workspacePath,
       theme,
-      language,
+      language: languagePreference,
       deploymentMode,
       apiUrl,
       wsUrl,
@@ -506,8 +545,14 @@ function persist(state: SettingsState) {
       serverUsername,
       showProgressMessages,
       showToolCallHistory,
+      autoProfileEnabled,
       streamResponses,
       sendShortcut,
+      voiceMode,
+      voiceShortcut,
+      tray,
+      globalVoiceEnabled,
+      globalVoiceShortcut,
       receivePrereleases,
     }))
   } catch {
@@ -550,7 +595,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   engineAuthRejected: false,
   workspacePath: seededInitialProfile.workspacePath,
   theme: (saved.theme as Theme) ?? DEFAULT_THEME,
-  language: (saved.language as Language) ?? 'en',
+  languagePreference: saved.languagePreference ?? 'system',
+  language: resolveLanguage(saved.languagePreference ?? 'system'),
   deploymentMode: initialDeploymentMode,
   apiUrl: seededInitialProfile.apiUrl,
   wsUrl: seededInitialProfile.wsUrl,
@@ -561,8 +607,15 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   serverUsername: saved.serverUsername ?? '',
   showProgressMessages: saved.showProgressMessages ?? true,
   showToolCallHistory: saved.showToolCallHistory ?? DEFAULT_SHOW_TOOL_CALL_HISTORY,
+  autoProfileEnabled: saved.autoProfileEnabled ?? true,
   streamResponses: saved.streamResponses ?? true,
   sendShortcut: saved.sendShortcut ?? 'enter',
+  voiceMode: saved.voiceMode ?? 'toggle',
+  voiceShortcut: saved.voiceShortcut ?? DEFAULT_VOICE_SHORTCUT,
+  tray: saved.tray ?? trayPreferences(null, false),
+  setTray: (patch) => { set({ tray: { ...get().tray, ...patch } }); persist(get()) },
+  globalVoiceEnabled: saved.globalVoiceEnabled ?? false,
+  globalVoiceShortcut: saved.globalVoiceShortcut ?? DEFAULT_GLOBAL_VOICE_SHORTCUT,
   receivePrereleases: saved.receivePrereleases ?? false,
   settingsOpen: false,
   settingsTab: 'connection',
@@ -599,7 +652,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     persist(get())
   },
   setTheme: (t) => { set({ theme: t }); persist(get()); applyTheme(t) },
-  setLanguage: (l) => { set({ language: l }); persist(get()) },
+  setLanguage: (preference) => {
+    set({ languagePreference: preference, language: resolveLanguage(preference) })
+    persist(get())
+  },
   setDeploymentMode: (mode) => {
     set((state) => {
       if (state.deploymentMode === mode) {
@@ -825,7 +881,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   )),
   setShowProgressMessages: (v) => { set({ showProgressMessages: v }); persist(get()) },
   setShowToolCallHistory: (v) => { set({ showToolCallHistory: v }); persist(get()) },
+  setAutoProfileEnabled: (v) => { set({ autoProfileEnabled: v }); persist(get()) },
   setStreamResponses: (v) => { set({ streamResponses: v }); persist(get()) },
+  setGlobalVoiceEnabled: (v) => { set({ globalVoiceEnabled: v }); persist(get()) },
+  setGlobalVoiceShortcut: (v) => { set({ globalVoiceShortcut: normalizeGlobalVoiceShortcut(v) }); persist(get()) },
+  setVoiceMode: (v) => { set({ voiceMode: v }); persist(get()) },
+  setVoiceShortcut: (v) => { set({ voiceShortcut: normalizeVoiceShortcut(v) }); persist(get()) },
   setSendShortcut: (v) => { set({ sendShortcut: v }); persist(get()) },
   setReceivePrereleases: (v) => { set({ receivePrereleases: v }); persist(get()) },
   setEngineBootstrap: ({ status, message, version, uptimeSeconds, setupCode }) => {

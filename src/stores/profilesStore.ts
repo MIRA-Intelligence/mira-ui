@@ -37,6 +37,9 @@ interface ProfilesState {
   templates: { zh: string; en: string }
   loaded: boolean
   supported: boolean
+  supportsAutoProfiles: boolean
+  sessionAuto: boolean
+  builtinDescriptions: Record<string, string>
   modalOpen: boolean
   editingSlug: string | null
 
@@ -57,6 +60,9 @@ const initialState = {
   templates: FALLBACK_TEMPLATES,
   loaded: false,
   supported: true,
+  supportsAutoProfiles: true,
+  sessionAuto: false,
+  builtinDescriptions: {},
   modalOpen: false,
   editingSlug: null,
 }
@@ -76,7 +82,7 @@ export const useProfilesStore = create<ProfilesState>((set, get) => ({
       // A reconnect, engine switch or completed edit supersedes an older list.
       if (signal?.aborted || revision !== listRevision) return
       if (payload === null) {
-        set({ customProfiles: [], templates: FALLBACK_TEMPLATES, loaded: true, supported: false })
+        set({ customProfiles: [], templates: FALLBACK_TEMPLATES, loaded: true, supported: false, supportsAutoProfiles: false, sessionAuto: false, builtinDescriptions: {} })
         return
       }
       if (!Array.isArray(payload.custom)) return
@@ -85,6 +91,11 @@ export const useProfilesStore = create<ProfilesState>((set, get) => ({
         templates: payload.templates?.zh && payload.templates?.en ? payload.templates : FALLBACK_TEMPLATES,
         loaded: true,
         supported: true,
+        sessionAuto: payload.auto_profile_scope === 'session',
+        builtinDescriptions: payload.builtin_descriptions ?? {},
+        supportsAutoProfiles: Array.isArray(payload.builtin) && payload.builtin.includes('normal')
+          && (payload.builtin.includes('auto') || (Array.isArray(payload.auto_profiles)
+            && payload.auto_profiles.includes('normal') && payload.auto_profiles.includes('research'))),
       })
     } catch {
       // Keep existing profiles on transient network errors.

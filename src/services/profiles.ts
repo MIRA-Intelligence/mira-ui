@@ -14,6 +14,9 @@ export interface CustomProfile {
 
 export interface ProfilesListPayload {
   builtin: string[]
+  auto_profiles?: string[]
+  auto_profile_scope?: 'session'
+  builtin_descriptions?: Record<string, string>
   custom: CustomProfile[]
   templates: {
     zh: string
@@ -24,7 +27,7 @@ export interface ProfilesListPayload {
 export interface SaveCustomProfileInput {
   name: string
   content: string
-  description?: string
+  description: string
   slug?: string
 }
 

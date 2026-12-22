@@ -87,6 +87,10 @@ describe('Unified Profile switcher & Custom AGENTS.md modal', () => {
     await act(async () => useProfilesStore.getState().load())
     expect(nameInput).toHaveValue('放射科审稿')
     expect(contentInput).toHaveValue('# 放射科审稿\n检查统计学假设与外部验证集。')
+    const description = screen.getByTestId('custom-profile-description-input')
+    fireEvent.change(description, { target: { value: '    ' } })
+    expect(screen.getByTestId('custom-profile-save-btn')).toBeDisabled()
+    fireEvent.change(description, { target: { value: '审核医学影像论文' } })
     fireEvent.click(screen.getByTestId('custom-profile-save-btn'))
 
     await waitFor(() => {
@@ -118,6 +122,7 @@ describe('Unified Profile switcher & Custom AGENTS.md modal', () => {
     render(<PipelineProgress />)
     fireEvent.click(screen.getByTestId('add-custom-profile-btn'))
     fireEvent.change(screen.getByTestId('custom-profile-name-input'), { target: { value: 'New' } })
+    fireEvent.change(screen.getByTestId('custom-profile-description-input'), { target: { value: 'Review' } })
     fireEvent.click(screen.getByTestId('custom-profile-save-btn'))
     await waitFor(() => expect(screen.queryByTestId('custom-profile-modal')).toBeNull())
     await act(async () => finish(Response.json({ custom: [existing] })))

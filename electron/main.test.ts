@@ -9,6 +9,7 @@ const electronMock = vi.hoisted(() => {
     static getFocusedWindow = vi.fn(() => windows.at(-1) ?? null)
 
     isMinimized = vi.fn(() => true)
+    isDestroyed = vi.fn(() => false)
     restore = vi.fn()
     show = vi.fn()
     focus = vi.fn()
@@ -16,10 +17,13 @@ const electronMock = vi.hoisted(() => {
     loadFile = vi.fn()
     on = vi.fn()
     webContents = {
+      session: { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() },
+      getURL: vi.fn(() => 'file:///mira/index.html'),
       setWindowOpenHandler: vi.fn(),
       on: vi.fn(),
       send: vi.fn(),
       isDestroyed: vi.fn(() => false),
+      setBackgroundThrottling: vi.fn(),
     }
 
     constructor() {
@@ -35,10 +39,12 @@ const electronMock = vi.hoisted(() => {
       requestSingleInstanceLock: vi.fn(() => electronMock.hasLock),
       quit: vi.fn(),
       on: vi.fn((event: string, handler: (...args: unknown[]) => void) => {
-        handlers.set(event, handler)
+        const previous = handlers.get(event)
+        handlers.set(event, previous ? (...args) => { previous(...args); handler(...args) } : handler)
       }),
       whenReady: vi.fn(() => new Promise<void>(() => {})),
       isReady: vi.fn(() => true),
+      getPreferredSystemLanguages: vi.fn(() => ['zh-Hans-CN']),
       exit: vi.fn(),
     },
     BrowserWindow: MockBrowserWindow,

@@ -1,3 +1,5 @@
+import { deleteSessionDrafts, draftScope } from './composerDrafts'
+import { profileForRequest } from '@/lib/profileChoice'
 import { create } from 'zustand'
 import { newChatSessionId } from '@/lib/sessions'
 import { useProjectStore } from '@/stores/projectStore'
@@ -8,7 +10,7 @@ import {
   type RemoteChat,
 } from '@/services/api'
 import { useUiStore } from '@/stores/uiStore'
-import { isValidAgentProfile, type AgentProfile } from '@/types'
+import { isValidAgentProfile, manualProfile, type AgentProfile, type ManualAgentProfile } from '@/types'
 
 /**
  * A lightweight Quick Chat conversation (basic loop). Unlike a research
@@ -24,6 +26,7 @@ export interface ChatThread {
   updatedAt: number
   /** Optional profile for Quick Chat (e.g. `'team'` enables 3-role IM group chat). */
   agentProfile?: AgentProfile
+  manualAgentProfile?: ManualAgentProfile
 }
 
 const STORAGE_PREFIX = 'mira.chats:'
@@ -75,7 +78,7 @@ interface ChatState {
 
   loadForWorkspace: (workspaceKey: string) => void
   replaceFromRemote: (chats: RemoteChat[]) => void
-  createChat: (options?: { agentProfile?: AgentProfile }) => string
+  createChat: (options?: { agentProfile?: AgentProfile; id?: string; activate?: boolean }) => string
   selectChat: (id: string) => void
   setChatProfile: (id: string, profile: AgentProfile | undefined) => void
   renameChat: (id: string, title: string) => void
@@ -101,7 +104,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const existingProfiles = new Map(
         state.chats
           .filter((c) => c.agentProfile)
-          .map((c) => [c.id, c.agentProfile]),
+          .map((c) => [c.id, { agentProfile: c.agentProfile, manualAgentProfile: c.manualAgentProfile }]),
       )
       const chats = remoteChats
         .map((chat): ChatThread => ({
@@ -109,7 +112,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           title: chat.title,
           createdAt: Date.parse(chat.created_at) || Date.now(),
           updatedAt: Date.parse(chat.updated_at) || Date.now(),
-          ...(existingProfiles.get(chat.id) ? { agentProfile: existingProfiles.get(chat.id) } : {}),
+          ...existingProfiles.get(chat.id),
         }))
         .sort((a, b) => b.updatedAt - a.updatedAt)
       writeChats(state.workspaceKey, chats)
@@ -121,7 +124,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   createChat: (options) => {
-    const id = newChatSessionId()
+    const id = options?.id ?? newChatSessionId()
     const now = Date.now()
     const chat: ChatThread = {
       id,
@@ -130,12 +133,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
       updatedAt: now,
       // Newly created chats start with the switcher's visible default. Only
       // restored legacy threads need to infer a missing profile from history.
-      agentProfile: options?.agentProfile ?? 'research',
+      agentProfile: profileForRequest(options?.agentProfile ?? 'auto'),
     }
     set((s) => {
       const chats = [chat, ...s.chats]
       writeChats(s.workspaceKey, chats)
-      return { chats, activeChatId: id }
+      return { chats, ...(options?.activate !== false && { activeChatId: id }) }
     })
     void importOrganizationChats([{
       id,
@@ -143,8 +146,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
       created_at: new Date(now).toISOString(),
       updated_at: new Date(now).toISOString(),
     }]).catch(() => {})
-    useProjectStore.getState().setAppMode('normal')
-    useUiStore.getState().focusQuickChatWorkbench()
+    if (options?.activate !== false) {
+      useProjectStore.getState().setAppMode('normal')
+      useUiStore.getState().focusQuickChatWorkbench()
+    }
     return id
   },
 
@@ -162,10 +167,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
         if (c.agentProfile === profile) return c
         changed = true
         if (!profile) {
-          const { agentProfile: _dropped, ...rest } = c
+          const { agentProfile: _dropped, manualAgentProfile: _saved, ...rest } = c
           return rest
         }
-        return { ...c, agentProfile: profile }
+        return {
+          ...c, agentProfile: profile,
+          manualAgentProfile: profile === 'auto' ? manualProfile(c.agentProfile) : undefined,
+        }
       })
       if (!changed) return s
       writeChats(s.workspaceKey, chats)
@@ -211,6 +219,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   // Remove without touching app mode (used when promoting a chat to a project,
   // where createProject already switches into project mode).
   removeChat: (id) => {
+    deleteSessionDrafts(draftScope(), 'normal', id)
     void clearChatLogs(id)
     void deleteOrganizationChat(id).catch(() => {})
     set((s) => {
@@ -221,23 +230,25 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   deleteChats: async (ids, options = {}) => {
+    const scope = draftScope()
     const workspace = get().workspaceKey
     const targets = [...new Set(ids)].filter((id) => get().chats.some((chat) => chat.id === id))
     const deleted: string[] = []
     const failed: string[] = []
     for (const id of targets) {
-      if (get().workspaceKey !== workspace) {
+      if (draftScope() !== scope) {
         failed.push(id)
         continue
       }
       try {
         await deleteOrganizationChat(id, options)
+        deleteSessionDrafts(scope, 'normal', id)
         deleted.push(id)
       } catch {
         failed.push(id)
       }
     }
-    if (get().workspaceKey === workspace) {
+    if (draftScope() === scope) {
       const activeDeleted = deleted.includes(get().activeChatId ?? '')
       set((state) => {
         const chats = state.chats.filter((chat) => !deleted.includes(chat.id))
@@ -254,6 +265,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   deleteChat: (id) => {
+    deleteSessionDrafts(draftScope(), 'normal', id)
     const wasActive = get().activeChatId === id
     void clearChatLogs(id)
     void deleteOrganizationChat(id).catch(() => {})

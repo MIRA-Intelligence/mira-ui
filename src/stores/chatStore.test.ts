@@ -1,3 +1,4 @@
+import { draftKey, draftScope, readDraft, writeDraft } from './composerDrafts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useChatStore } from './chatStore'
@@ -40,7 +41,7 @@ describe('chatStore', () => {
     expect(useProjectStore.getState().appMode).toBe('normal')
     const stored = JSON.parse(localStorage.getItem('mira.chats:ws1') || '[]')
     expect(stored[0].id).toBe(id)
-    expect(stored[0].agentProfile).toBe('research')
+    expect(stored[0].agentProfile).toBe('auto')
   })
 
   it('loadForWorkspace reads persisted chats', () => {
@@ -117,7 +118,13 @@ describe('chatStore', () => {
       { id: 'b', title: 'B', createdAt: 2, updatedAt: 2 },
     ] })
     vi.mocked(deleteOrganizationChat).mockImplementation(async (id) => { if (id === 'b') throw new Error('offline') })
+    const first = draftKey(draftScope(), 'normal', 'a')
+    const second = draftKey(draftScope(), 'normal', 'b')
+    writeDraft(first, 'delete me')
+    writeDraft(second, 'keep me')
     const result = await useChatStore.getState().deleteChats(['a', 'b', 'a'])
+    expect(readDraft(first)).toBe('')
+    expect(readDraft(second)).toBe('keep me')
     expect(result).toEqual({ deleted: ['a'], failed: ['b'] })
     expect(deleteOrganizationChat).toHaveBeenCalledTimes(2)
     expect(useChatStore.getState().chats.map((chat) => chat.id)).toEqual(['b'])
