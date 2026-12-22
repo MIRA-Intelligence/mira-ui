@@ -3,13 +3,13 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { VoiceInput, voiceDisabledReason } from './VoiceInput'
 import { useAccountStore } from '@/stores/accountStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { usePrivacyStore } from '@/stores/privacyStore'
-import { speechInputUnavailableReason, type SpeechCapabilities } from '@/services/speech'
-const fake = vi.hoisted(() => ({ emit: null as null | ((e: any) => void), starts: 0, connects: 0, disposed: 0, autoReady: true, stops: [] as boolean[] }))
+import { privacyKey, usePrivacyStore } from '@/stores/privacyStore'
+import { speechCapabilities, speechInputUnavailableReason, type SpeechCapabilities } from '@/services/speech'
+const fake = vi.hoisted(() => ({ emit: null as null | ((e: any) => void), root: '', starts: 0, connects: 0, disposed: 0, autoReady: true, stops: [] as boolean[] }))
 vi.mock('@/services/speech', () => ({
   SpeechInputUnavailableError: class extends Error {},
   speechInputUnavailableReason: vi.fn(() => null),
-  speechUrl: () => 'http://localhost/speech',
+  speechUrl: (_base: string, _scope: string, _id: string, marked: boolean) => marked ? 'http://localhost/speech?private=true' : 'http://localhost/speech',
   waitForSpeechSettlement: vi.fn(async () => true),
   speechCapabilities: vi.fn(() =>
     Promise.resolve({
@@ -20,7 +20,7 @@ vi.mock('@/services/speech', () => ({
     }),
   ),
   SpeechCapture: class {
-    constructor(_root: string, callback: (e: any) => void) { fake.emit = callback }
+    constructor(_root: string, callback: (e: any) => void) { fake.root = _root; fake.emit = callback }
     async start() { fake.starts++; if (fake.autoReady) fake.emit?.({ type: 'listening' }) }
     connect() { fake.connects++; if (fake.autoReady) fake.emit?.({type:'ready', session_id:'test-session'}) }
     stop(cancel = false) { fake.stops.push(cancel) }
@@ -57,21 +57,18 @@ describe('voice eligibility', () => {
     expect(screen.queryByText('开始使用')).not.toBeInTheDocument()
   })
   it('gates by account and minimum second, not model', () => {
-    expect(voiceDisabledReason('signedOut', false, 10000, false, cap)).toBe(
+    expect(voiceDisabledReason('signedOut', false, 10000, cap)).toBe(
       'not_signed_in',
     )
-    expect(voiceDisabledReason('signedIn', false, 0, false, cap)).toBe(
+    expect(voiceDisabledReason('signedIn', false, 0, cap)).toBe(
       'insufficient_credits',
     )
-    expect(voiceDisabledReason('signedIn', false, 166, false, cap)).toBe(
+    expect(voiceDisabledReason('signedIn', false, 166, cap)).toBe(
       'insufficient_credits',
     )
-    expect(voiceDisabledReason('signedIn', false, 167, false, cap)).toBeNull()
-    expect(voiceDisabledReason('signedIn', true, 10000, false, cap)).toBe(
+    expect(voiceDisabledReason('signedIn', false, 167, cap)).toBeNull()
+    expect(voiceDisabledReason('signedIn', true, 10000, cap)).toBe(
       'unavailable',
-    )
-    expect(voiceDisabledReason('signedIn', false, 10000, true, cap)).toBe(
-      'private_session',
     )
   })
   for (const signedIn of [false, true])
@@ -136,6 +133,68 @@ async function ready(mode: 'hold' | 'toggle' = 'hold', extra = {}) {
 }
 const segment = (text='完整语音') => act(()=>fake.emit?.({type:'final',item_id:'a',text}))
 const closed = () => act(()=>fake.emit?.({type:'closed',status:'completed',cost_units:167}))
+it.each(['chat', 'project'] as const)('allows private %s dictation and keeps the session private', async scope => {
+  usePrivacyStore.setState({ privateSessions: { [privacyKey('one')]: true } })
+  const { cb, button } = await ready('toggle', { scope })
+  fireEvent.click(button)
+  expect(screen.getByRole('dialog')).toHaveTextContent('私密会话也使用云端语音识别')
+  expect(fake.starts).toBe(0)
+  fireEvent.click(screen.getByRole('button', { name: '同意并启用' }))
+  expect(fake.starts).toBe(0)
+  fireEvent.click(button)
+  expect(new URL(fake.root).searchParams.get('private')).toBe('true')
+  expect(new URL(fake.root).searchParams.get('private_dictation')).toBe('true')
+  await waitFor(() => expect(fake.starts).toBe(1))
+  segment('私密会话语音')
+  fireEvent.click(screen.getByRole('button', { name: '结束录音' }))
+  closed()
+  expect(cb.onInsert).toHaveBeenCalledExactlyOnceWith('私密会话语音')
+  expect(cb.onSend).not.toHaveBeenCalled()
+  expect(usePrivacyStore.getState().privateSessions[privacyKey('one')]).toBe(true)
+})
+it('asks for private consent when only the Engine remembers the privacy mark', async () => {
+  vi.mocked(speechCapabilities).mockResolvedValueOnce({ ...cap, private_session: true, price_version: '1' })
+  const { button } = await ready('toggle')
+  fireEvent.click(button)
+  fireEvent.click(screen.getByRole('button', { name: '取消' }))
+  expect(fake.starts).toBe(0)
+  expect(localStorage.getItem('mira:speech:private-consent')).toBeNull()
+})
+
+it('keeps private dictation disabled with an upgrade hint on older Engines', async () => {
+  usePrivacyStore.setState({ privateSessions: { [privacyKey('one')]: true } })
+  vi.mocked(speechCapabilities).mockResolvedValueOnce({ ...cap, available: false, reason: 'private_session' })
+  useAccountStore.setState({ phase: 'signedIn', account: { signed_in: true, stale: false, me: { balance: { units: 10000 } } } as never })
+  render(<VoiceInput sessionId="one" scope="chat" onBusy={vi.fn()} onStart={vi.fn()} onInsert={vi.fn()} />)
+  const button = screen.getByRole('button', { name: '语音输入' })
+  await waitFor(() => expect(button.parentElement).toHaveAttribute('title', expect.stringContaining('更新 MIRA Engine')))
+  expect(button).toBeDisabled()
+  expect(fake.starts).toBe(0)
+})
+
+it('interrupts an ordinary capture when privacy changes', async () => {
+  const { button, cb } = await ready('toggle')
+  fireEvent.click(button)
+  expect(fake.root).not.toContain('private_dictation')
+  segment('保留草稿')
+  act(() => usePrivacyStore.getState().notePrivate('one'))
+  expect(fake.disposed).toBe(1)
+  expect(cb.onInsert).toHaveBeenCalledExactlyOnceWith('保留草稿')
+  expect(cb.onSend).not.toHaveBeenCalled()
+})
+
+it('sends private hold-to-talk only after release and settlement', async () => {
+  localStorage.setItem('mira:speech:private-consent', '1')
+  usePrivacyStore.setState({ privateSessions: { [privacyKey('one')]: true } })
+  const { cb, button } = await ready('hold')
+  fireEvent.keyDown(button, { code: 'Space' })
+  await waitFor(() => expect(fake.starts).toBe(1))
+  segment('私密语音发送')
+  expect(cb.onSend).not.toHaveBeenCalled()
+  fireEvent.keyUp(button, { code: 'Space' })
+  closed()
+  expect(cb.onSend).toHaveBeenCalledExactlyOnceWith('私密语音发送')
+})
 it('streams click dictation into the draft and never sends automatically', async()=>{
   const {cb,button}=await ready('toggle')
   fireEvent.click(button); await waitFor(()=>expect(fake.starts).toBe(1))
