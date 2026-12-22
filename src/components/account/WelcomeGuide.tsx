@@ -52,6 +52,16 @@ export const shots = [
   },
 ] as const
 
+const workspaceShot = {
+  id: 'start', caption: 'Try these features in your workspace or explore Mira Academy.',
+  zh: ['开始体验', '工作区 › 快速对话', '试试语音提问，或到 Academy 查看教程。'],
+  en: ['Explore Mira', 'Workspace › Quick chat', 'Try asking a question by voice or visit Academy for tutorials.'],
+} as const
+
+export function welcomeShot(index: number, highlights: boolean) {
+  return highlights && shots[index].id === 'start' ? workspaceShot : shots[index]
+}
+
 export function shotAt(seconds: number) {
   return Math.min(shots.length - 1, Math.floor((seconds + 0.001) / shotSeconds))
 }
@@ -154,12 +164,13 @@ function Preview({ id, lang }: { id: typeof shots[number]['id']; lang: Language 
   }
 }
 
-export function WelcomeGuide({ lang, index, review }: {
+export function WelcomeGuide({ lang, index, review, shot }: {
+  shot: ReturnType<typeof welcomeShot>
   lang: Language
   index: number
   review: (index: number) => void
 }) {
-  const [title, location, hint] = shots[index][lang]
+  const [title, location, hint] = shot[lang]
   useEffect(() => {
     const navigate = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
@@ -200,7 +211,7 @@ export function WelcomeGuide({ lang, index, review }: {
         <p className="mt-1">{location}</p>
         <div aria-hidden className="my-3 grid h-36 select-none items-center rounded-xl bg-bg-tertiary px-4">
           <div className="rounded-lg border border-border bg-bg-primary p-3 text-text-primary shadow-sm">
-            <Preview id={shots[index].id} lang={lang} />
+            <Preview id={shot.id} lang={lang} />
           </div>
         </div>
         <p className="min-h-10">{hint}</p>

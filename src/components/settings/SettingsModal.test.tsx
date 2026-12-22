@@ -28,6 +28,7 @@ vi.mock('@/services/runtimeConfig', async (importOriginal) => {
 })
 
 import { SettingsModal } from './SettingsModal'
+import { installLocalStorage } from '@/test/localStorage'
 import { bootstrapLocalEngine, hasDesktopEngineManager } from '@/services/desktop'
 import { probeEngineCompatibility } from '@/services/engine'
 import {
@@ -136,6 +137,28 @@ describe('SettingsModal remote runtime config', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(useSettingsStore.getState().autoProfileEnabled).toBe(false)
     expect(probeEngineCompatibility).not.toHaveBeenCalled()
+  })
+
+  it('replays a previously seen Welcome video from Support without account setup', () => {
+    const storage = installLocalStorage()
+    const history = '{"v0.6.0":true,"v0.7.0":true}'
+    storage.set('mira.welcomeVideoSeen', history)
+    vi.stubGlobal('electronAPI', { platform: 'darwin' })
+    try {
+      vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
+      openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+      render(<SettingsModal />)
+      fireEvent.click(screen.getByRole('tab', { name: 'Support' }))
+      const toggle = screen.getByRole('button', { name: 'Meet Mira in 24 seconds' })
+      fireEvent.click(toggle)
+      fireEvent.ended(screen.getByLabelText('Meet Mira in 24 seconds'))
+      expect(screen.getByRole('button', { name: 'Replay' })).toBeEnabled()
+      expect(storage.get('mira.welcomeVideoSeen')).toBe(history)
+      fireEvent.click(toggle)
+      expect(screen.queryByLabelText('Meet Mira in 24 seconds')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('keeps edits while navigating and applies Save or Cancel across tabs', async () => {
