@@ -1,28 +1,36 @@
 name: Desktop Release Build
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Version to rehearse (build only, e.g. v0.4.5rc1)'
+        description: 'Rebuild signed-off source tag v0.7.0'
         required: true
         type: string
+      publish_v070:
+        description: 'Publish the six installers for the existing v0.7.0 tag after all builds pass'
+        type: boolean
+        default: false
 
 env:
-  RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+  RELEASE_TAG: v0.7.0
 
 permissions:
   contents: write
 
 jobs:
   verify-compatibility:
+    if: github.ref == 'refs/heads/ci/release-v0.7.0-vs2022' && inputs.release_tag == 'v0.7.0'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v0.7.0
+
+      - name: Verify exact approved source
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 599c2f1d8c1233d957e8362b679c7943b371c3f5
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -44,12 +52,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel, windows-latest]
+        os: [macos-latest, macos-15-intel, windows-2022]
 
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v0.7.0
+
+      - name: Verify exact approved source
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 599c2f1d8c1233d957e8362b679c7943b371c3f5
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -95,13 +109,13 @@ jobs:
         run: npm run dist:mac -- -c.publish.provider=github -c.publish.owner=MIRA-Intelligence -c.publish.repo=mira-ui -c.publish.channel=${{ env.RELEASE_CHANNEL }}
 
       - name: Build Windows standalone artifacts
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         # Quote dotted options; keep native Windows tar on PATH for bundles.
         shell: pwsh
         run: npm run dist:win -- '-c.publish.provider=github' '-c.publish.owner=MIRA-Intelligence' '-c.publish.repo=mira-ui' '-c.publish.channel=${{ env.RELEASE_CHANNEL }}'
 
       - name: Package Windows standalone setup as zip
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         shell: pwsh
         run: |
           $setupExe = Get-ChildItem -Path release -Filter "MIRA-standalone-*-win-*-setup.exe" | Select-Object -First 1
@@ -125,7 +139,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Windows standalone release assets
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         uses: actions/upload-artifact@v4
         with:
           name: miraui-release-standalone-windows
@@ -137,7 +151,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel, windows-latest]
+        os: [macos-latest, macos-15-intel, windows-2022]
 
     runs-on: ${{ matrix.os }}
     env:
@@ -146,6 +160,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v0.7.0
+
+      - name: Verify exact approved source
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 599c2f1d8c1233d957e8362b679c7943b371c3f5
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -206,7 +226,7 @@ jobs:
         run: npm run dist:bundle:mac -- -c.publish.provider=github -c.publish.owner=MIRA-Intelligence -c.publish.repo=mira-ui -c.publish.channel=${{ env.RELEASE_CHANNEL }}
 
       - name: Build Windows bundle artifacts
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -218,7 +238,7 @@ jobs:
         run: npm run dist:bundle:win -- '-c.publish.provider=github' '-c.publish.owner=MIRA-Intelligence' '-c.publish.repo=mira-ui' '-c.publish.channel=${{ env.RELEASE_CHANNEL }}'
 
       - name: Package Windows bundle setup as zip
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         shell: pwsh
         run: |
           $setupExe = Get-ChildItem -Path release-bundle -Filter "MIRA-bundle-*-win-*-setup.exe" | Select-Object -First 1
@@ -242,7 +262,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Windows bundle release assets
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         uses: actions/upload-artifact@v4
         with:
           name: miraui-release-bundle-windows
@@ -250,7 +270,7 @@ jobs:
           if-no-files-found: error
 
   publish-release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: inputs.publish_v070 && github.ref == 'refs/heads/ci/release-v0.7.0-vs2022' && inputs.release_tag == 'v0.7.0'
     needs:
       - build-standalone
       - build-bundle
@@ -262,6 +282,20 @@ jobs:
           pattern: miraui-release-*
           path: release-assets
           merge-multiple: true
+
+      - name: Check all six installers before publication
+        shell: bash
+        run: |
+          set -eu
+          cd release-assets
+          for kind in bundle standalone; do
+            for platform in mac-arm64.dmg mac-x64.dmg win-x64-setup.zip; do
+              test -s "MIRA-$kind-0.7.0-$platform"
+            done
+          done
+          test "$(find . -type f | wc -l)" -eq 6
+          shasum -a 256 * > "$RUNNER_TEMP/installer-checksums.txt"
+          cat "$RUNNER_TEMP/installer-checksums.txt"
 
       - name: Publish GitHub release assets
         uses: softprops/action-gh-release@v2
