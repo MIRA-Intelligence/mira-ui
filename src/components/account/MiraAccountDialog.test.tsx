@@ -19,6 +19,7 @@ import { t } from '@/i18n'
 import { useAccountStore } from '@/stores/accountStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUiStore } from '@/stores/uiStore'
+import { installLocalStorage } from '@/test/localStorage'
 import { MockMiraAccountEngine, mockRuntimePayload } from '@/test/mockMiraAccountEngine'
 
 const initialSettings = useSettingsStore.getState()
@@ -95,10 +96,58 @@ describe('MiraAccountDialog', () => {
     expect(engine.calls('/account/use-mira-ai')).toHaveLength(0)
   })
 
+  it('keeps desktop setup actionable after skipping and remembers that choice on remount', () => {
+    installLocalStorage()
+    vi.stubGlobal('electronAPI', { platform: 'win32' })
+    const first = render(<MiraAccountDialog />)
+    expect(screen.getByLabelText(t('welcomeVideo', 'en'))).toHaveAttribute('autoplay')
+    expect(screen.queryByRole('link')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: t('welcomeSkip', 'en') }))
+    expect(screen.queryByLabelText(t('welcomeVideo', 'en'))).toBeNull()
+    expect(screen.getByRole('button', { name: t('accountSignInMira', 'en') })).toBeEnabled()
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://mira-intelligence.com/academy')
+    first.unmount()
+    render(<MiraAccountDialog />)
+    expect(screen.queryByLabelText(t('welcomeVideo', 'en'))).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: t('onboardingOwnKey', 'en') }))
+    expect(useUiStore.getState().providersOpen).toBe(true)
+  })
+
+  it('honors reduced motion and shows the Academy link only on the final card', () => {
+    installLocalStorage()
+    vi.stubGlobal('electronAPI', { platform: 'darwin' })
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    const first = render(<MiraAccountDialog />)
+    const video = screen.getByLabelText(t('welcomeVideo', 'en'))
+    expect(video).not.toHaveAttribute('autoplay')
+    fireEvent.timeUpdate(video, { target: { currentTime: 20 } })
+    expect(screen.getByRole('link')).toHaveAttribute('target', '_blank')
+    fireEvent.timeUpdate(video, { target: { currentTime: 5 } })
+    expect(screen.queryByRole('link')).toBeNull()
+    fireEvent.ended(video)
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://mira-intelligence.com/academy')
+    first.unmount()
+    render(<MiraAccountDialog />)
+    expect(screen.queryByLabelText(t('welcomeVideo', 'en'))).toBeNull()
+  })
+
+  it('keeps sign-in and provider setup available if the desktop video fails', async () => {
+    installLocalStorage()
+    vi.stubGlobal('electronAPI', { platform: 'darwin' })
+    render(<MiraAccountDialog />)
+    fireEvent.error(screen.getByLabelText(t('welcomeVideo', 'en')))
+    expect(screen.getByRole('button', { name: t('onboardingOwnKey', 'en') })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: t('accountSignInMira', 'en') }))
+    await settle()
+    expect(screen.getByLabelText(t('accountLoginCodeLabel', 'en'))).toBeInTheDocument()
+    expect(screen.queryByRole('img')).toBeNull()
+  })
+
   it('shows when the API key is missing too', () => {
     useSettingsStore.setState({ engineSetupCode: 'missing_api_key' })
     render(<MiraAccountDialog />)
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.queryByLabelText(t('welcomeVideo', 'en'))).toBeNull()
   })
 
   it('sends "use my own API key" to Providers and does not come back this session', () => {

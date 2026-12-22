@@ -38,6 +38,7 @@ import {
 } from '@/services/teamServer'
 import { requestTeamServerLogin, useTeamServerStore } from '@/stores/teamServerStore'
 import { useAccountStore } from '@/stores/accountStore'
+import { WelcomeVideo, AcademyLink } from '@/components/account/WelcomeVideo'
 import { AccountPanel } from '@/components/account/AccountPanel'
 import { VoiceSettings } from './VoiceSettings'
 import { DEFAULT_VOICE_SHORTCUT, type VoiceMode, type VoiceShortcut } from '@/lib/voiceShortcut'
@@ -1511,6 +1512,7 @@ function FeedbackSection({ lang, onClose }: { lang: Language; onClose: () => voi
   const pendingCount = useFeedbackStore((s) => s.pendingCount)
   const flushPending = useFeedbackStore((s) => s.flushPending)
   const discardPending = useFeedbackStore((s) => s.discardPending)
+  const [showWelcome, setShowWelcome] = useState(false)
   const [resending, setResending] = useState(false)
 
   const handleOpenForm = () => {
@@ -1520,6 +1522,22 @@ function FeedbackSection({ lang, onClose }: { lang: Language; onClose: () => voi
 
   return (
     <Section title={t('feedbackHelpSection', lang)}>
+      {window.electronAPI && (
+        <div className="mb-4 space-y-3">
+          <div className="flex flex-wrap gap-4">
+            <button
+              type="button"
+              aria-expanded={showWelcome}
+              className="text-sm text-[var(--color-accent)] hover:underline"
+              onClick={() => setShowWelcome(!showWelcome)}
+            >
+              {t('welcomeVideo', lang)}
+            </button>
+            <AcademyLink lang={lang} />
+          </div>
+          {showWelcome && <WelcomeVideo lang={lang} />}
+        </div>
+      )}
       <div className="flex items-start justify-between gap-3">
         <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed flex-1">
           {t('feedbackHelpHint', lang)}
