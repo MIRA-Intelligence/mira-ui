@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   bundle:
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 45
     env:
       MIRA_UI_BUNDLE_VERSION: 0.6.2-dev.20261222.2
