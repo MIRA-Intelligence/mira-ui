@@ -112,7 +112,7 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
   const callbacks = useRef({ onBusy, onStart, onInsert, onPreview, onCancel, onSend })
   callbacks.current = { onBusy, onStart, onInsert, onPreview, onCancel, onSend }
   const run = useRef<{
-    generation: number; recorder: SpeechCapture; mode: VoiceMode; ready: boolean; text: string;
+    generation: number; recorder: SpeechCapture; mode: VoiceMode; listening: boolean; text: string;
     disposition: 'draft' | 'send' | 'discard'; failed: boolean; session: string;
     parts: Map<string, { text: string; final: boolean; start: number }>;
     callbacks: typeof callbacks.current;
@@ -173,6 +173,7 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
     refreshBalance(current.session)
   }
   function cancel() {
+    const shortTap = !!holdTimer.current
     resetGesture()
     const current = run.current
     if (!current) return
@@ -182,7 +183,9 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
     current.recorder.dispose()
     current.callbacks.onCancel?.()
     current.callbacks.onBusy(false)
-    setPhase('idle'); setText(''); setNotice(say('已取消，本次语音未发送。', 'Cancelled. No voice message was sent.'))
+    setPhase('idle'); setText('')
+    if (shortTap) return
+    setNotice(say('已取消，本次语音未发送。', 'Cancelled. No voice message was sent.'))
     refreshBalance(current.session)
   }
   useImperativeHandle(controlsRef, () => ({ interrupt }))
@@ -248,7 +251,11 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
       const current = run.current
       if (!current || gen !== current.generation) return
       if (event.session_id) current.session = event.session_id
-      if (event.type === 'ready') { current.ready = true; setPhase('recording') }
+      if (event.type === 'listening') {
+        current.listening = true
+        setPhase('recording')
+        if (!holdTimer.current) current.recorder.connect()
+      }
       if (['segment', 'partial', 'final'].includes(event.type)) {
         const key = event.item_id || ''
         const previous = current.parts.get(key)
@@ -277,7 +284,7 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
         controls.current.interrupt(say('连接已结束，已识别文字保留为草稿。', 'Connection ended. Recognized text was kept as a draft.'))
       }
     }, setLevel)
-    run.current = { generation: gen, recorder, mode, ready: false, text: '', disposition: 'draft', failed: false, session: '', parts: new Map(), callbacks: owner }
+    run.current = { generation: gen, recorder, mode, listening: false, text: '', disposition: 'draft', failed: false, session: '', parts: new Map(), callbacks: owner }
     try { await recorder.start() } catch (error) {
       if (run.current?.generation !== gen) return
       cancel()
@@ -291,13 +298,13 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
     resetGesture()
     const current = run.current
     if (!current || phase === 'finishing') return
-    if (!current.ready) { cancel(); return }
+    if (!current.listening) { cancel(); return }
     current.disposition = current.mode === 'hold' && !current.failed ? 'send' : 'draft'
     setPhase('finishing')
     current.recorder.stop()
   }
-  const operations = useRef({ start, finish, cancel })
-  operations.current = { start, finish, cancel }
+  const operations = useRef({ finish, cancel })
+  operations.current = { finish, cancel }
   useVoiceShortcut(shortcut, {
     allowed: () => voiceMode === 'hold' && !reason && !run.current && !gesture.current && !consent &&
       !useSettingsStore.getState().settingsOpen && !document.querySelector('[role="dialog"],dialog[open],[data-recording-shortcut]') &&
@@ -319,9 +326,8 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
     }
     const up = (e: PointerEvent) => {
       if (gesture.current?.kind !== 'pointer' || gesture.current.pointerId !== e.pointerId) return
-      const abort = isOutside(e)
-      if (holdTimer.current) clearTimeout(holdTimer.current)
-      if (abort) operations.current.cancel(); else operations.current.finish()
+      if (holdTimer.current || isOutside(e)) operations.current.cancel()
+      else operations.current.finish()
     }
     const pointerCancel = (e: PointerEvent) => {
       if (gesture.current?.pointerId === e.pointerId) controls.current.interrupt()
@@ -342,19 +348,19 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
       window.removeEventListener('keyup', releaseSpace, true)
     }
   }, [])
-  const label = busy ? phase === 'finishing' ? say('识别收尾中', 'Finishing') : phase === 'connecting' ? say('正在连接', 'Connecting') :
+  const label = busy ? phase === 'finishing' ? say('识别收尾中', 'Finishing') : phase === 'connecting' ? say('正在开启麦克风', 'Starting microphone') :
     voiceMode === 'hold' ? outside ? say('松开取消', 'Release to cancel') : holdActionLabel || say('松开发送', 'Release to send') : say('结束录音', 'Stop recording') :
     voiceMode === 'hold' ? say('按住说话', 'Hold to talk') : say('语音输入', 'Voice input')
   const status = <div className="text-xs text-[var(--color-text-secondary)]">
     {busy && <div className={cn('rounded-t-xl border-b border-[var(--color-border)] px-3 py-2', outside ? 'bg-red-500/10' : 'bg-[var(--color-accent)]/5')}>
       <div className="flex items-center gap-2" role="status">
         <span aria-hidden="true" className={phase === 'recording' ? 'text-red-500' : 'text-[var(--color-accent)]'}>●</span>
-        <span>{outside ? say('松开取消', 'Release to cancel') : phase === 'recording' ? say('正在聆听', 'Listening') : phase === 'finishing' ? say('正在完成识别…', 'Finishing recognition…') : say('正在连接…', 'Connecting…')}</span>
+        <span>{outside ? say('松开取消', 'Release to cancel') : phase === 'recording' ? say('正在聆听', 'Listening') : phase === 'finishing' ? say('正在完成识别…', 'Finishing recognition…') : say('正在开启麦克风…', 'Starting microphone…')}</span>
         <meter aria-label={say('麦克风音量', 'Microphone level')} min={0} max={1} value={level} className="w-10" />
         <span className="ml-auto whitespace-nowrap tabular-nums">{Math.floor(elapsed / 60000)}:{String(Math.floor(elapsed / 1000) % 60).padStart(2, '0')} / 5:00</span>
         <button type="button" onClick={cancel} className="min-h-6 px-1 underline">{say('取消', 'Cancel')}</button>
       </div>
-      {voiceMode === 'hold' && <p className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap text-[var(--color-text-primary)]">{text || say('开始说话…', 'Start speaking…')}</p>}
+      {voiceMode === 'hold' && phase !== 'connecting' && <p className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap text-[var(--color-text-primary)]">{text || (phase === 'recording' && say('开始说话…', 'Start speaking…'))}</p>}
     </div>}
     {!busy && notice && <div className="flex items-start gap-2 px-3 pt-2"><p role="status" className="min-w-0 flex-1">{notice}</p><button type="button" aria-label={say('关闭语音提示', 'Dismiss voice notice')} onClick={() => setNotice('')}>×</button></div>}
   </div>
@@ -367,7 +373,12 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
           if (voiceMode !== 'hold' || e.button !== 0 || e.ctrlKey || run.current || gesture.current || reason) return
           e.preventDefault(); e.currentTarget.focus(); e.currentTarget.setPointerCapture?.(e.pointerId)
           gesture.current = { kind: 'pointer', pointerId: e.pointerId }
-          holdTimer.current = setTimeout(() => { if (gesture.current?.kind === 'pointer') void operations.current.start() }, 180)
+          // Capture the first syllable immediately, but never upload a short tap.
+          holdTimer.current = setTimeout(() => {
+            holdTimer.current = null
+            if (run.current?.listening) run.current.recorder.connect()
+          }, 180)
+          void start()
         }}
         onKeyDown={e => {
           if (voiceMode !== 'hold' || e.code !== 'Space' || e.repeat || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || run.current || reason) return
