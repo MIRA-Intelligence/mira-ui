@@ -15,6 +15,7 @@ interface Window {
     onTrayCommand?: (listener: (request: import('./lib/desktopTray').TrayRequest) => void) => () => void
     replyTray?: (reply: import('./lib/desktopTray').TrayReply) => void
     configureGlobalVoice?: (options: { enabled: boolean; shortcut: import('./lib/globalVoiceShortcut').GlobalVoiceShortcut }) => Promise<import('./lib/globalVoiceShortcut').GlobalVoiceRegistration>
+    setGlobalVoiceShortcutEditing?: (editing: boolean) => Promise<import('./lib/globalVoiceShortcut').GlobalVoiceRegistration>
     updateGlobalVoiceState?: (state: import('./lib/globalVoiceShortcut').GlobalVoiceHud) => void
     revealMainWindow?: () => Promise<void>
     globalVoicePermission?: (request: boolean) => Promise<'granted' | 'required' | 'unavailable'>

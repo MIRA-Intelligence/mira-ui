@@ -133,6 +133,23 @@ describe('settingsStore', () => {
     expect(persisted.globalVoiceShortcut).toBe('Alt+Shift+Space')
   })
 
+  it('restores a custom global shortcut after restart without changing the foreground binding', async () => {
+    useSettingsStore.getState().setGlobalVoiceEnabled(true)
+    useSettingsStore.getState().setGlobalVoiceShortcut('Control+Shift+K')
+    useSettingsStore.getState().setVoiceShortcut({ kind: 'f8' })
+    const restored = await restart()
+    expect(restored.globalVoiceEnabled).toBe(true)
+    expect(restored.globalVoiceShortcut).toBe('Control+Shift+K')
+    expect(restored.voiceShortcut).toEqual({ kind: 'f8' })
+  })
+
+  it('recovers malformed stored global shortcuts while retaining old preset preferences', async () => {
+    localStorage.setItem('mira-ui-settings', JSON.stringify({ globalVoiceShortcut: ['Control', 'K'] }))
+    expect((await restart()).globalVoiceShortcut).toBe('CommandOrControl+Shift+Space')
+    localStorage.setItem('mira-ui-settings', JSON.stringify({ globalVoiceShortcut: 'Alt+Shift+Space' }))
+    expect((await restart()).globalVoiceShortcut).toBe('Alt+Shift+Space')
+  })
+
   it('switches to local bundle mode with fixed localhost endpoints', () => {
     useSettingsStore.getState().setDeploymentMode('localBundle')
 

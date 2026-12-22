@@ -1,5 +1,5 @@
 import type { TrayPreferences } from '@/lib/desktopTray'
-import { DEFAULT_GLOBAL_VOICE_SHORTCUT, type GlobalVoiceShortcut } from '@/lib/globalVoiceShortcut'
+import { DEFAULT_GLOBAL_VOICE_SHORTCUT, globalVoiceShortcutError, globalVoiceConflictsWithForeground, globalShortcutErrorLabel, type GlobalVoiceShortcut } from '@/lib/globalVoiceShortcut'
 import { useGlobalVoiceStore } from '@/stores/globalVoiceStore'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -261,6 +261,7 @@ export function SettingsModal() {
     })),
   )
   const { settingsOpen, closeSettings } = store
+  const shortcutRecording = useGlobalVoiceStore(s => s.shortcutRecording)
   const remoteSshStatus = useRemoteSshStore((s) => s.status)
   const [sshHosts, setSshHosts] = useState<string[]>([])
   const openProviders = useUiStore((s) => s.openProviders)
@@ -538,10 +539,20 @@ export function SettingsModal() {
   }
 
   const handleSave = async () => {
+    if (useGlobalVoiceStore.getState().shortcutRecording) return
     setBusy(true)
     setFeedback(null)
     setFeedbackError(false)
     try {
+      if (draft.globalVoiceEnabled) {
+        const mac = window.electronAPI?.platform === 'darwin'
+        const error = globalVoiceShortcutError(draft.globalVoiceShortcut, mac) ||
+          (draft.voiceMode === 'hold' && globalVoiceConflictsWithForeground(draft.globalVoiceShortcut, draft.voiceShortcut, mac) ? 'foreground_conflict' : null)
+        if (error) {
+          store.setSettingsTab('general'); setFeedbackError(true)
+          setFeedback(globalShortcutErrorLabel(error, curLang === 'zh')); return
+        }
+      }
       if (needsConnectionSave) await saveConnection()
       if (window.electronAPI?.configureGlobalVoice && (draft.globalVoiceEnabled !== store.globalVoiceEnabled
         || draft.globalVoiceShortcut !== store.globalVoiceShortcut
@@ -1153,10 +1164,10 @@ export function SettingsModal() {
           </button>
           <button
             onClick={() => void handleSave()}
-            disabled={busy || (needsConnectionSave && runtimeLoading)}
+            disabled={busy || shortcutRecording || (needsConnectionSave && runtimeLoading)}
             className={cn(
               'px-4 py-2 text-sm rounded-lg bg-[var(--color-accent)] text-white font-medium transition-colors',
-              busy || (needsConnectionSave && runtimeLoading) ? 'opacity-60 cursor-not-allowed' : 'hover:bg-[var(--color-accent)]/80',
+              busy || shortcutRecording || (needsConnectionSave && runtimeLoading) ? 'opacity-60 cursor-not-allowed' : 'hover:bg-[var(--color-accent)]/80',
             )}
           >
             {busy ? 'Saving...' : t('save', curLang)}
