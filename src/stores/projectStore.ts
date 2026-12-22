@@ -1,3 +1,4 @@
+import { deleteSessionDrafts, draftScope } from './composerDrafts'
 import { profileForRequest } from '@/lib/profileChoice'
 import { create } from 'zustand'
 import { isValidAgentProfile, manualProfile, type ManualAgentProfile } from '@/types'
@@ -561,7 +562,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   deleteTask: async (id, deleteFiles = false) => {
+    const scope = draftScope()
     await deleteProject(id, { deleteFiles })
+    deleteSessionDrafts(scope, 'project', id)
     await clearAgentLogs(id)
     _lastApplied.delete(id)
     useWorkflowStore.getState().removeProject(id)

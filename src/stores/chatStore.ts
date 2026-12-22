@@ -1,3 +1,4 @@
+import { deleteSessionDrafts, draftScope } from './composerDrafts'
 import { profileForRequest } from '@/lib/profileChoice'
 import { create } from 'zustand'
 import { newChatSessionId } from '@/lib/sessions'
@@ -218,6 +219,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   // Remove without touching app mode (used when promoting a chat to a project,
   // where createProject already switches into project mode).
   removeChat: (id) => {
+    deleteSessionDrafts(draftScope(), 'normal', id)
     void clearChatLogs(id)
     void deleteOrganizationChat(id).catch(() => {})
     set((s) => {
@@ -228,23 +230,25 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   deleteChats: async (ids, options = {}) => {
+    const scope = draftScope()
     const workspace = get().workspaceKey
     const targets = [...new Set(ids)].filter((id) => get().chats.some((chat) => chat.id === id))
     const deleted: string[] = []
     const failed: string[] = []
     for (const id of targets) {
-      if (get().workspaceKey !== workspace) {
+      if (draftScope() !== scope) {
         failed.push(id)
         continue
       }
       try {
         await deleteOrganizationChat(id, options)
+        deleteSessionDrafts(scope, 'normal', id)
         deleted.push(id)
       } catch {
         failed.push(id)
       }
     }
-    if (get().workspaceKey === workspace) {
+    if (draftScope() === scope) {
       const activeDeleted = deleted.includes(get().activeChatId ?? '')
       set((state) => {
         const chats = state.chats.filter((chat) => !deleted.includes(chat.id))
@@ -261,6 +265,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   deleteChat: (id) => {
+    deleteSessionDrafts(draftScope(), 'normal', id)
     const wasActive = get().activeChatId === id
     void clearChatLogs(id)
     void deleteOrganizationChat(id).catch(() => {})

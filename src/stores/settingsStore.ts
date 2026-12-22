@@ -265,7 +265,7 @@ function sanitizeEngineTokens(value: unknown): Record<string, string> {
   return tokens
 }
 
-function engineProfileKey(mode: DeploymentMode, apiUrl: string, sshHost?: string | null): string {
+export function engineProfileKey(mode: DeploymentMode, apiUrl: string, sshHost?: string | null): string {
   if (mode === 'localBundle') return 'localBundle'
   if (mode === 'remoteSsh') return `ssh:${(sshHost ?? '').trim()}`
   if (mode === 'teamServer') return `server:${teamServerOriginOf(apiUrl) ?? ''}`

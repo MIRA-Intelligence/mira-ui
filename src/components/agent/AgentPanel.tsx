@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } fr
 import { useAgentStore, writerTailIndex, type SubagentWait } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useWorkflowStore } from '@/stores/workflowStore'
+import { draftKey as composerKey, draftScope, readDraft, subscribeDrafts, useDraftScope, writeDraft } from '@/stores/composerDrafts'
 import { useChatStore } from '@/stores/chatStore'
 import { useUiStore } from '@/stores/uiStore'
 import { useSettingsStore, type Language } from '@/stores/settingsStore'
@@ -233,10 +234,6 @@ function requiresQueue(message: ComposerMessage): boolean {
     || /^\/[a-z][\w-]*(?:\s|$)/i.test(message.content))
 }
 
-// Device-local, in-memory drafts survive a view switch, including interrupted speech.
-const composerDrafts = new Map<string, string>()
-export function clearComposerDrafts() { composerDrafts.clear() }
-
 function ChatComposer({
   sessionId,
   draftKey,
@@ -255,7 +252,7 @@ function ChatComposer({
   onStop,
 }: {
   sessionId: string | null
-  draftKey: string
+  draftKey: string | null
   turnSessionId: string | null
   autoRunning?: boolean
   placeholder?: string
@@ -267,16 +264,12 @@ function ChatComposer({
   quotedText?: string | null
   onClearQuote?: () => void
   teamMentionsEnabled?: boolean
-  onSend: (message: ComposerMessage, action: BusyAction, target?: string) => boolean | void
+  onSend: (message: ComposerMessage, action: BusyAction, target?: string) => boolean | Promise<boolean>
   onStop: () => void
 }) {
-  const [input, setInputState] = useState(() => composerDrafts.get(draftKey) ?? '')
-  const setInput = (value: string) => {
-    composerDrafts.delete(draftKey)
-    if (value) composerDrafts.set(draftKey, value)
-    if (composerDrafts.size > 64) composerDrafts.delete(composerDrafts.keys().next().value!)
-    setInputState(value)
-  }
+  const [input, setInputState] = useState(() => readDraft(draftKey))
+  const [enqueuing, setEnqueuing] = useState(false)
+  const setInput = (value: string) => writeDraft(draftKey, value)
   const voiceControls = useRef<VoiceInputControls | null>(null)
   const [voiceStatusTarget, setVoiceStatusTarget] = useState<HTMLDivElement | null>(null)
   const [moreTools, setMoreTools] = useState(false)
@@ -288,7 +281,7 @@ function ChatComposer({
   const targetTurn = useAgentStore(s => turnSessionId ? s.activeTurnIdBySession[turnSessionId] : undefined)
   const primaryIntent = useRef<{ action: string; turn?: string } | null>(null)
   const [voiceBusy, setVoiceBusy] = useState(false)
-  const primary = isStopping ? 'stopping' : taskActive && (!input.trim() || voiceBusy) ? 'stop' : 'send'
+  const primary = isStopping ? 'stopping' : taskActive && (!input.trim() || voiceBusy || enqueuing) ? 'stop' : 'send'
   const voiceDraft = useRef({ text: '', start: 0, end: 0, mode: 'toggle' as VoiceMode, turn: undefined as string | undefined, streaming: false, action: 'steer' as BusyAction })
   const [busyAction, setBusyAction] = useState<BusyAction>('steer')
   const busyChat = knowledgeScope === 'chat' && isStreaming && !!sessionId
@@ -326,8 +319,6 @@ function ChatComposer({
   const effortWrapRef = useRef<HTMLDivElement>(null)
   const [effortFailure, setEffortFailure] = useState<{ signal: AbortSignal; message: string } | null>(null)
   const effortError = effortFailure && effortFailure.signal === engine?.signal ? effortFailure.message : ''
-  const draftPrompt = useUiStore((s) => s.agentDraftPrompt)
-  const appMode = useProjectStore((s) => s.appMode)
 
   useEffect(() => {
     if (!effortDisabled) setEffortInfoOpen(false)
@@ -349,13 +340,11 @@ function ChatComposer({
     }
   }, [effortInfoOpen])
 
-  useEffect(() => {
-    manualHeight.current = 88
-    if (textareaRef.current) textareaRef.current.style.height = '88px'
-    setInputState(composerDrafts.get(draftKey) ?? '')
-    setSelectedSkills([])
-    setSkillPickerOpen(false)
-  }, [sessionId, draftKey])
+  useLayoutEffect(() => subscribeDrafts((key, value, focus) => {
+    if (key !== draftKey) return
+    setInputState(value)
+    if (focus) textareaRef.current?.focus()
+  }), [draftKey])
 
   useEffect(() => {
     setBusyAction('steer')
@@ -371,13 +360,6 @@ function ChatComposer({
   useEffect(() => {
     if (skillPickerOpen) void useSkillPluginsStore.getState().refresh(GLOBAL_SKILLS_SESSION_ID)
   }, [skillPickerOpen])
-
-  useEffect(() => {
-    if (appMode !== 'normal' || !sessionId || draftPrompt === null) return
-    setInput(draftPrompt)
-    useUiStore.getState().setAgentDraftPrompt(null)
-    textareaRef.current?.focus()
-  }, [appMode, sessionId, draftPrompt])
 
   const fitTextarea = useCallback(() => {
     const textarea = textareaRef.current
@@ -488,12 +470,23 @@ function ChatComposer({
 
 
   const sendCurrent = () => {
-    if (voiceBusy) return
+    if (voiceBusy || enqueuing) return
     if (!draft.content || !sessionId || isStopping || savingEffort) return
-    if (onSend(draft, effectiveAction, writerId) === false) return
+    const accepted = onSend(draft, effectiveAction, writerId)
+    if (accepted === false) return
+    if (accepted instanceof Promise) {
+      // A new workflow must enqueue before dispatch. Keep the draft on
+      // failure, and never clear edits made while waiting for the gateway.
+      setEnqueuing(true)
+      void accepted.then(sent => {
+        setEnqueuing(false)
+        if (sent && readDraft(draftKey) === input) setInput('')
+      })
+    } else {
+      setInput('')
+    }
     setBusyAction('steer')
     manualHeight.current = 88
-    setInput('')
     setSelectedSkills([])
     onClearQuote?.()
     setMentionState(null)
@@ -816,7 +809,7 @@ function ChatComposer({
               if (!state.sessionId || !turnSessionId || state.isStopping || state.savingEffort ||
                 agent.stoppingBySession[turnSessionId] || agent.stoppingBySession[state.sessionId] ||
                 agent.activeTurnIdBySession[turnSessionId] !== original.turn || agent.isSessionStreaming(turnSessionId) !== original.streaming) return false
-              return state.onSend({ content: text }, original.action, original.turn)
+              return state.onSend({ content: text }, original.action, original.turn) !== false
             }} />
           <button type="button" data-testid={primary === 'stop' || primary === 'stopping' ? 'agent-stop' : 'agent-send'}
             aria-label={t(primary === 'send' ? 'send' : primary === 'stopping' ? 'stopping' : 'stop', lang)} aria-busy={isStopping}
@@ -1004,9 +997,8 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   const activeStage = useProjectStore((s) => s.activeStage)
   const activeProjectProfile = useProjectStore((s) => s.agentProfile)
   const workspaceKey = useChatStore((s) => s.workspaceKey)
+  const scope = useDraftScope()
   const apiUrl = useSettingsStore((s) => s.apiUrl)
-  const deploymentMode = useSettingsStore((s) => s.deploymentMode)
-  const sshHost = useSettingsStore((s) => s.sshHost)
   const activeChatId = useChatStore((s) => s.activeChatId)
   const activeChatProfile = useChatStore((s) => (
     s.activeChatId ? s.chats.find((c) => c.id === s.activeChatId)?.agentProfile : undefined
@@ -1023,7 +1015,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   const conversationId = sessionId && !isChat && selectedWorkflowRunId
     ? `${sessionId}:run:${selectedWorkflowRunId}`
     : sessionId
-  const viewKey = JSON.stringify([apiUrl, deploymentMode, deploymentMode === 'remoteSsh' ? sshHost : '', workspaceKey, appMode, conversationId])
+  const viewKey = JSON.stringify([apiUrl, scope, appMode, sessionId, selectedWorkflowRunId])
   // The engine continues a paused/failed Run, answers a pending interaction and
   // reopens a completed Run for revision from a chat message; only a cancelled
   // Run (or none) has nothing to talk to.
@@ -1277,28 +1269,6 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     const writerId = agent.activeTurnIdBySession[conversationId]
     // Never retarget a destructive send to a successor that just took over.
     if (action === 'interrupt' && (!target || target !== writerId || busyAction !== 'interrupt')) return false
-    if (isChat) touchChat(sessionId, text)
-    agent.addLog(conversationId, {
-      id: `user-${turnId}`,
-      timestamp: new Date().toISOString(),
-      content: text,
-      type: 'response',
-      metadata: {
-        _user: true,
-        ...(isTeamProfile && { speaker: 'user' }),
-        ...(selectedWorkflowRunId && { workflow_run_id: selectedWorkflowRunId }),
-        ...(selectedWorkflowRun && { workflow_module_type: selectedWorkflowRun.module_type }),
-        ...(busyAction && { busy_action: busyAction, turn_id: turnId }),
-      },
-    })
-    // Only writer sends start optimistic work. A queued send takes ownership
-    // later, through turn_started (or /turns after reconnect).
-    if (!busyAction) {
-      agent.markSessionPending(conversationId, turnId)
-    } else if (busyAction === 'interrupt') {
-      agent.markSessionStopping(conversationId)
-    }
-
     const { mode: currentMode } = useProjectStore.getState()
     // Projects keep their knowledge bases server-side; a chat sends its own choice.
     const chatKbIds = isChat ? useKnowledgeStore.getState().chatBases[sessionId] : undefined
@@ -1335,22 +1305,57 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       ...(selectedWorkflowRunId && { workflow_run_id: selectedWorkflowRunId }),
       ...(workflowRun && { workflow_module_type: workflowRun.module_type, ...workflowSelection }),
     }
-    if (workflowRun?.status === 'created') {
-      void workflowState.commandRun(sessionId, workflowRun.run_id, 'enqueue')
+    const dispatch = () => {
+      if (draftScope() !== scope) return false
+      try {
+        if (wsClient.send(outgoing) === false) return false
+      } catch {
+        return false
+      }
+      if (isChat) touchChat(sessionId, text)
+      agent.addLog(conversationId, {
+        id: `user-${turnId}`,
+        timestamp: new Date().toISOString(),
+        content: text,
+        type: 'response',
+        metadata: {
+          _user: true,
+          ...(isTeamProfile && { speaker: 'user' }),
+          ...(selectedWorkflowRunId && { workflow_run_id: selectedWorkflowRunId }),
+          ...(selectedWorkflowRun && { workflow_module_type: selectedWorkflowRun.module_type }),
+          ...(busyAction && { busy_action: busyAction, turn_id: turnId }),
+        },
+      })
+      return true
+    }
+    const enqueue = workflowRun?.status === 'created'
+    if (!enqueue && !dispatch()) return false
+    // Only writer sends start optimistic work. A queued send takes ownership
+    // later, through turn_started (or /turns after reconnect).
+    if (!busyAction) {
+      agent.markSessionPending(conversationId, turnId)
+    } else if (busyAction === 'interrupt') {
+      agent.markSessionStopping(conversationId)
+    }
+
+    if (enqueue) {
+      return workflowState.commandRun(sessionId, workflowRun.run_id, 'enqueue')
         .then(() => {
           const state = useAgentStore.getState()
           // A cancelled enqueue can finish after its replacement has started.
           if (state.activeTurnIdBySession[conversationId] === turnId && !state.stoppingBySession[conversationId]) {
-            wsClient.send(outgoing)
+            if (dispatch()) return true
+            state.markSessionIdle(conversationId)
           }
+          return false
         })
         .catch(() => {
           const state = useAgentStore.getState()
           if (state.activeTurnIdBySession[conversationId] === turnId) state.markSessionIdle(conversationId)
+          return false
         })
-      return
     }
-    wsClient.send(outgoing)
+    return true
   }
 
   const handleResend = (content: string) => {
@@ -1708,8 +1713,8 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       )}
 
       <ChatComposer
-        key={viewKey}
-        draftKey={viewKey}
+        key={composerSessionId ? viewKey : 'disabled'}
+        draftKey={composerSessionId ? composerKey(scope, appMode, composerSessionId, selectedWorkflowRunId) : null}
         turnSessionId={conversationId}
         autoRunning={selectedWorkflowRun?.status === 'running'}
         sessionId={composerSessionId}

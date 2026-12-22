@@ -1,6 +1,7 @@
+import { clearComposerDrafts } from '@/stores/composerDrafts'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AgentPanel, clearComposerDrafts } from './AgentPanel'
+import { AgentPanel } from './AgentPanel'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useChatStore } from '@/stores/chatStore'

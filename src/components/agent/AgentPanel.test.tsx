@@ -1,7 +1,8 @@
+import { appendDraftPrompt, clearComposerDrafts, draftKey, draftScope } from '@/stores/composerDrafts'
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { clearComposerDrafts, AgentPanel } from './AgentPanel'
+import { AgentPanel } from './AgentPanel'
 import type { RuntimeConfigPayload } from '@/services/runtimeConfig'
 import * as runtimeConfig from '@/services/runtimeConfig'
 import { IDLE_REMOTE_SSH_STATUS, tunnelEndpoints } from '@/services/remoteSsh'
@@ -268,10 +269,9 @@ describe('AgentPanel keyboard behavior', () => {
     const sendSpy = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
     useProjectStore.setState({ appMode: 'normal' })
     useChatStore.setState({ activeChatId: 'chat-test' })
-    useUiStore.setState({ agentDraftPrompt: 'Help outline a research question' })
+    appendDraftPrompt(draftKey(draftScope(), 'normal', 'chat-test'), 'Help outline a research question')
     render(<AgentPanel />)
     expect(screen.getByRole('textbox')).toHaveValue('Help outline a research question')
-    expect(useUiStore.getState().agentDraftPrompt).toBeNull()
     expect(sendSpy.mock.calls.filter(([payload]) => payload.type === 'message')).toHaveLength(0)
   })
 
@@ -1198,6 +1198,7 @@ describe('AgentPanel talking to a module Run', () => {
   })
 
   beforeEach(() => {
+    clearComposerDrafts()
     vi.restoreAllMocks()
     useAgentStore.setState(initialAgentState, true)
     useProjectStore.setState(initialProjectState, true)
@@ -1205,6 +1206,28 @@ describe('AgentPanel talking to a module Run', () => {
     useSettingsStore.setState({ language: 'en' })
     useProjectStore.setState({ appMode: 'project', selectedTaskId: 'PRJ-0001', activeStage: 'modules', mode: 'manual', agentProfile: 'research' })
     useAgentStore.setState({ connected: true })
+  })
+
+  it.each(['reject', 'edit', 'send'])('only clears dispatched workflow drafts (%s)', async outcome => {
+    const run = makeRun('created')
+    let finish!: () => void
+    const pending = new Promise<void>((resolve, reject) => {
+      finish = () => outcome === 'reject' ? reject(new Error('unavailable')) : resolve()
+    })
+    vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    useWorkflowStore.setState({
+      snapshots: { [run.project_id]: snapshotOf(run) },
+      selectedRunByProject: { [run.project_id]: run.run_id },
+      commandRun: vi.fn().mockReturnValue(pending),
+    })
+    render(<AgentPanel />)
+    const input = screen.getByTestId('agent-composer-input')
+    fireEvent.change(input, { target: { value: 'original' } })
+    fireEvent.click(screen.getByTestId('agent-send'))
+    expect(input).toHaveValue('original')
+    if (outcome === 'edit') fireEvent.change(input, { target: { value: 'newer' } })
+    await act(async () => finish())
+    expect(input).toHaveValue(outcome === 'send' ? '' : outcome === 'edit' ? 'newer' : 'original')
   })
 
   it('keeps Team roles, mentions, questions, and stop ownership scoped to the selected run', () => {

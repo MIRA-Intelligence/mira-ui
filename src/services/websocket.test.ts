@@ -48,6 +48,10 @@ describe('wsClient', () => {
     })
   })
 
+  it('reports a rejected send after an explicit disconnect', () => {
+    expect(wsClient.send({ type: 'message', content: 'draft', session_id: 'one', user_id: 'test' })).toBe(false)
+  })
+
   it('replays current connected status to late subscribers', () => {
     wsClient.connect()
 
