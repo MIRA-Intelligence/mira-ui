@@ -23,6 +23,10 @@ interface Window {
     voiceFnAvailable?: () => Promise<boolean>
     onVoiceFn?: (listener: (event: 'down' | 'up' | 'chord' | 'blur') => void) => () => void
     platform: string
+    getEngineLoginSettings?: () => Promise<import('./types/engineLogin').EngineLoginSettings>
+    setEngineLoginSettings?: (enabled: boolean) => Promise<import('./types/engineLogin').EngineLoginSettings>
+    onEngineLoginSettings?: (listener: (state: import('./types/engineLogin').EngineLoginSettings) => void) => () => void
+    onDesktopState?: (listener: (status: import('./services/desktop').LocalEngineBootstrapState) => void) => () => void
     systemLanguage?: string
     recordDiagnostic?: (record: import('./lib/diagnosticPrivacy').DiagnosticEvent) => void
     exportDiagnostics?: (options?: { includeLocalEngine?: boolean }) => Promise<string | null>

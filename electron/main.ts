@@ -4,6 +4,7 @@ import { registerGlobalVoice } from './globalVoice'
 import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell } from 'electron'
 import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
 import { LocalEngineManager } from './engine/manager'
+import { EngineLoginItem } from './engine/loginItem'
 import { getLastDeploymentMode, getSshMiraPath, isDeploymentModeHint, setLastDeploymentMode, setSshMiraPath } from './appState'
 import { registerUpdateCheck, scheduleBootCheck } from './updateCheck'
 import { isMainFrameSender, readGatewayToken } from './engineToken'
@@ -44,6 +45,72 @@ if (hasSingleInstanceLock) {
   app.on('will-quit', () => diagnostics?.markCleanShutdown())
 }
 const engineManager = hasSingleInstanceLock ? new LocalEngineManager() : null
+let quitting = false
+const engineLoginItem = new EngineLoginItem({
+  app, supported: () => engineManager?.isUserBundle?.() ?? false,
+  executable: () => process.execPath, userData: () => app.getPath('userData'),
+})
+
+function refreshEngineLoginSettings() {
+  const settings = engineLoginItem.get()
+  if (mainWindow && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send('engine:login-settings-changed', settings)
+  }
+  return settings
+}
+
+function showDesktop() {
+  if (!mainWindow) createWindow()
+  if (mainWindow?.isMinimized()) mainWindow.restore()
+  mainWindow?.show()
+  mainWindow?.focus()
+}
+
+async function setupWindowsEngine(manager: LocalEngineManager) {
+  manager.onDesktopState = (state) => {
+    if (mainWindow && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.send('engine:desktop-state', state)
+  }
+  app.on('before-quit', (event) => {
+    if (quitting) return
+    quitting = true
+    if (manager.desktop.running) {
+      event.preventDefault()
+      void manager.desktop.stop().then(() => app.quit()).catch(() => {
+        quitting = false
+        showDesktop()
+      })
+    }
+  })
+  try { engineLoginItem.initialize() }
+  catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
+  app.on('browser-window-focus', () => {
+    try { refreshEngineLoginSettings() }
+    catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
+  })
+}
+
+function windowsEngineMenu(zh: boolean): Electron.MenuItemConstructorOptions[] {
+  if (!engineManager?.isUserBundle?.()) return []
+  let enabled = false
+  try { enabled = refreshEngineLoginSettings().enabled }
+  catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
+  return [
+    { id: 'engine-login', label: zh ? '登录 Windows 后启动 MIRA Engine' : 'Start MIRA Engine at login',
+      type: 'checkbox', checked: enabled,
+      click: (item) => {
+        try { engineLoginItem.set(item.checked) }
+        catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
+        finally {
+          try { item.checked = refreshEngineLoginSettings().enabled }
+          catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
+        }
+      } },
+    { label: zh ? '任务完成后退出' : 'Quit when idle', click: () => {
+      void engineManager.desktop.stop(true).then(() => app.quit()).catch(() => showDesktop())
+    } },
+    { type: 'separator' },
+  ]
+}
 let mainWindow: BrowserWindow | null = null
 let desktopTray: ReturnType<typeof registerDesktopTray> | undefined
 let globalVoice: ReturnType<typeof registerGlobalVoice> | undefined
@@ -91,6 +158,7 @@ export function isAllowedExternalUrl(raw: string): boolean {
 
 function createWindow() {
   const win = new BrowserWindow({
+    show: !(engineManager?.isUserBundle?.() && process.argv.includes('--mira-background')),
     width: 1440,
     height: 900,
     minWidth: 1024,
@@ -299,7 +367,7 @@ function initializeApp() {
     return engineManager.bootstrapLocalEngine(options)
   })
   ipcMain.handle('engine:gateway-token', async (event) => (
-    isTrustedMainFrame(event) ? readGatewayToken(miraHome()) : null
+    isTrustedMainFrame(event) ? (engineManager.isUserBundle?.() ? engineManager.userToken() : readGatewayToken(miraHome())) : null
   ))
   const requireMainFrame = (event: IpcMainInvokeEvent) => {
     requireTrustedMainFrame(event, 'remote SSH')
@@ -341,6 +409,15 @@ function initializeApp() {
     isTrustedMainFrame(event) ? readSshConfigHosts(app.getPath('home')) : []
   ))
   registerTeamServerIpc(ipcMain, teamServer, (event) => isTrustedMainFrame(event as IpcMainInvokeEvent))
+  ipcMain.handle('engine:login-settings', async (event) => {
+    requireTrustedMainFrame(event, 'engine')
+    return refreshEngineLoginSettings()
+  })
+  ipcMain.handle('engine:set-login-settings', async (event, enabled: unknown) => {
+    requireTrustedMainFrame(event, 'engine')
+    try { return engineLoginItem.set(enabled) }
+    finally { refreshEngineLoginSettings() }
+  })
   ipcMain.handle('engine:bootstrap-state', async (event) => {
     requireTrustedMainFrame(event, 'engine')
     return engineManager.getState()
@@ -406,21 +483,26 @@ function initializeApp() {
     if (result.canceled) return null
     return result.filePaths[0] ?? null
   })
+  if (engineManager.isUserBundle?.()) {
+    void setupWindowsEngine(engineManager).catch((err) => {
+      logDesktopEvent('engine.tray_failed', {}, err)
+      mainWindow?.show()
+    })
+  }
   registerVoiceShortcut(() => mainWindow?.webContents)
   registerUpdateCheck(() => mainWindow)
-  // Pre-warm the bundled local engine only when the user's last session used
-  // local mode (or on first run, where the hint is absent and the bundle
-  // defaults to local). In remote mode we skip it so the app doesn't
-  // install/start a local service the user isn't connecting to — the renderer
-  // still drives the actual connection from its persisted deploymentMode.
+  // Ordinary launches pre-warm only the last local connection (or first run).
+  // Explicit Windows login startup also warms Engine after a remote session;
+  // the renderer still selects its connection from the persisted deploymentMode.
   void (async () => {
     const lastMode = await getLastDeploymentMode()
-    if (lastMode !== null && lastMode !== 'localBundle') return
+    const loginLaunch = engineManager.isUserBundle?.() && process.argv.includes('--mira-background')
+    if (lastMode !== null && lastMode !== 'localBundle' && !loginLaunch) return
     await engineManager.bootstrapLocalEngine().catch((error) => logDesktopEvent('engine.prewarm_failed', {}, error))
   })()
   createWindow()
   globalVoice = registerGlobalVoice(() => mainWindow)
-  desktopTray = registerDesktopTray(() => mainWindow, () => globalVoice?.cancel())
+  desktopTray = registerDesktopTray(() => mainWindow, () => globalVoice?.cancel(), { extraMenu: windowsEngineMenu })
   // Renderer carries the "include prereleases" preference; on first boot we
   // default to stable-only and let the renderer re-trigger via IPC after it
   // has hydrated its persisted setting.

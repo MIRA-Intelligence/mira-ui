@@ -152,8 +152,8 @@ function server(name: string): string {
   return `${base()}/servers/${encodeURIComponent(name)}`
 }
 
-export function fetchMcpOverview(): Promise<McpOverview> {
-  return request(base())
+export function fetchMcpOverview(signal: AbortSignal): Promise<McpOverview> {
+  return request(base(), { signal })
 }
 
 export function installMcpFromCatalog(catalogId: string, inputs: Record<string, string>, name?: string): Promise<McpOverview> {

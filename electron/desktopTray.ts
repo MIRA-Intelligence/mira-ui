@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, screen, Tray } from 'electron'
-import type { IpcMainEvent, IpcMainInvokeEvent, Rectangle } from 'electron'
+import type { IpcMainEvent, IpcMainInvokeEvent, MenuItemConstructorOptions, Rectangle } from 'electron'
 import path from 'node:path'
 import { isMainFrameSender } from './engineToken'
 import type { TrayAction, TrayCommand, TrayReply, TrayState } from '../src/lib/desktopTray'
@@ -43,7 +43,11 @@ function icon(badge: string) {
   return nativeImage.createFromBitmap(bitmap, { width: size, height: size, scaleFactor: size / 18 })
 }
 
-export function registerDesktopTray(getMain: () => BrowserWindow | null, cancelVoice: () => void) {
+export function registerDesktopTray(
+  getMain: () => BrowserWindow | null,
+  cancelVoice: () => void,
+  options: { extraMenu?: (zh: boolean) => MenuItemConstructorOptions[] } = {},
+) {
   let state: TrayState | undefined
   let tray: Tray | undefined
   let panel: BrowserWindow | undefined
@@ -158,6 +162,7 @@ export function registerDesktopTray(getMain: () => BrowserWindow | null, cancelV
       { label: zh ? '快速提问' : 'Quick question', click: () => show(true) },
       { label: zh ? '勿扰模式' : 'Do not disturb', type: 'checkbox', checked: state.quiet, click: () => void dispatch({ type: 'quiet' }) },
       { type: 'separator' },
+      ...(options.extraMenu?.(zh) ?? []),
       { label: zh ? '设置…' : 'Settings…', click: () => void dispatch({ type: 'settings' }) },
       { label: zh ? '退出 MIRA' : 'Quit MIRA', click: () => void quit() },
     ]))
@@ -219,7 +224,7 @@ export function registerDesktopTray(getMain: () => BrowserWindow | null, cancelV
       default: return false
     }
   })
-  app.on('before-quit', () => { quitting = true })
+  app.on('before-quit', (event) => { if (!event?.defaultPrevented) quitting = true })
   app.on('will-quit', removeTray)
   powerMonitor.on('lock-screen', () => { locked = true; hide() })
   powerMonitor.on('unlock-screen', () => { locked = false; update() })

@@ -4,7 +4,7 @@ import { panelBounds, registerDesktopTray, trayBadge } from './desktopTray'
 import type { TrayState } from '../src/lib/desktopTray'
 
 const f = vi.hoisted(() => ({
-  events: new Map<string, () => void>(),
+  events: new Map<string, (...args: any[]) => void>(),
   ipc: new Map<string, (...args: any[]) => any>(),
   tray: vi.fn(), destroy: vi.fn(),
 }))
@@ -82,4 +82,16 @@ it('rejects commands from the main frame impersonating a tray window', async () 
   registerDesktopTray(() => main, vi.fn())
   f.ipc.get('tray:state')!(event, state)
   expect(await f.ipc.get('tray:action')!(event, state.scope, { type: 'send', text: 'test' })).toBe(false)
+})
+
+
+it('keeps background controls usable while the Engine supervisor defers quitting', () => {
+  const main = { webContents: { mainFrame: {} }, hide: vi.fn(), minimize: vi.fn() } as unknown as BrowserWindow
+  const event = { sender: main.webContents, senderFrame: main.webContents.mainFrame }
+  const tray = registerDesktopTray(() => main, vi.fn())
+  f.ipc.get('tray:state')!(event, state)
+  f.events.get('before-quit')!({ defaultPrevented: true })
+  expect(tray.close(main)).toBe(true)
+  f.events.get('before-quit')!({ defaultPrevented: false })
+  expect(tray.close(main)).toBe(false)
 })

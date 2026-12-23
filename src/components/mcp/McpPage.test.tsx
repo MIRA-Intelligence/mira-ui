@@ -35,6 +35,7 @@ import {
 } from '@/services/mcp'
 import { useMcpStore } from '@/stores/mcpStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useAgentStore } from '@/stores/agentStore'
 import { useUiStore } from '@/stores/uiStore'
 
 const initialMcp = useMcpStore.getState()
@@ -103,6 +104,52 @@ describe('McpPage', () => {
     useUiStore.setState({ ...initialUi, mcpOpen: true }, true)
     useSettingsStore.setState({ ...initialSettings, language: 'en' }, true)
     vi.mocked(fetchMcpOverview).mockResolvedValue(overview())
+  })
+
+  const mr = server({ name: 'TotalSegmentatorMR', catalog_id: '', description: null, bundle: true })
+
+  it('loads installed bundles when the local Windows service finishes starting on the same URL', async () => {
+    useSettingsStore.setState({ deploymentMode: 'localBundle', localEngineOperation: 'bootstrap' })
+    vi.mocked(fetchMcpOverview).mockResolvedValue(overview({ servers: [] }))
+    render(<McpPage />)
+    expect(fetchMcpOverview).not.toHaveBeenCalled()
+    vi.mocked(fetchMcpOverview).mockResolvedValue(overview({ servers: [mr] }))
+    act(() => useSettingsStore.setState({ localEngineOperation: null, localEnginePhase: 'ready' }))
+    expect(await screen.findByRole('button', { name: mr.name })).toBeInTheDocument()
+  })
+
+  it('recovers from an unavailable engine when the connection comes back', async () => {
+    vi.mocked(fetchMcpOverview).mockRejectedValueOnce(new Error('Engine offline'))
+      .mockResolvedValueOnce(overview({ servers: [mr] }))
+    render(<McpPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Engine offline')
+    try {
+      act(() => useAgentStore.setState({ connected: true }))
+      expect(await screen.findByRole('button', { name: mr.name })).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    } finally {
+      act(() => useAgentStore.setState({ connected: false }))
+    }
+  })
+
+  it('does not hide installed bundles behind a previous search and Available filter on reopen', async () => {
+    vi.mocked(fetchMcpOverview).mockResolvedValue(overview({ servers: [mr] }))
+    render(<McpPage />)
+    await screen.findByRole('button', { name: mr.name })
+    fireEvent.click(screen.getByRole('tab', { name: /Available/ }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'arxiv' } })
+    act(() => useUiStore.getState().closeMcp())
+    act(() => useUiStore.getState().openMcp())
+    expect(await screen.findByRole('button', { name: mr.name })).toBeInTheDocument()
+  })
+
+  it('ignores an old empty overview arriving after the bundle was registered', async () => {
+    let resolve!: (data: McpOverview) => void
+    vi.mocked(fetchMcpOverview).mockReturnValueOnce(new Promise((done) => { resolve = done }))
+    render(<McpPage />)
+    act(() => useMcpStore.getState().adoptInstalled(overview({ servers: [mr] }), mr.name, null))
+    await act(async () => resolve(overview({ servers: [] })))
+    expect(screen.getByRole('button', { name: mr.name })).toBeInTheDocument()
   })
 
   it('keeps an existing official TotalSegmentator configuration as a single installed server', async () => {
@@ -440,6 +487,21 @@ describe('McpPage', () => {
       fireEvent.click(screen.getByRole('button', { name: '+ Install bundle' }))
       return screen.getByRole('dialog', { name: 'Install bundle' })
     }
+
+    it('refreshes after a duplicate response and offers to open the registered bundle', async () => {
+      vi.mocked(inspectMcpBundle).mockResolvedValue(plan({ name: mr.name }))
+      vi.mocked(installMcpBundle).mockRejectedValue(new Error("an MCP server named 'TotalSegmentatorMR' is already installed"))
+      const dialog = await openBundleDialog()
+      fireEvent.change(within(dialog).getByLabelText('Or a folder or .zip path on the engine machine'), { target: { value: 'MR.zip' } })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Read bundle' }))
+      const install = await within(dialog).findByRole('button', { name: 'Install' })
+      vi.mocked(fetchMcpOverview).mockResolvedValue(overview({ servers: [mr] }))
+      fireEvent.click(install)
+      fireEvent.click(await within(dialog).findByRole('button', { name: 'View installed server' }))
+      expect(screen.getByRole('dialog', { name: mr.name })).toBeInTheDocument()
+      expect(installMcpBundle).toHaveBeenCalledTimes(1)
+      expect(discardMcpBundle).toHaveBeenCalledOnce()
+    })
 
     async function submitBundle() {
       vi.mocked(inspectMcpBundle).mockResolvedValue(plan())

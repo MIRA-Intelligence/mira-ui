@@ -188,12 +188,6 @@ async function copyLocalEngineDirectory(localDir) {
   await chmod(enginePath, 0o755)
 }
 
-async function copyLocalWinSwBinary(localBinary) {
-  await mkdir(engineDir, { recursive: true })
-  await copyFile(localBinary, winswPath)
-  await chmod(winswPath, 0o755)
-}
-
 function currentGitSha(cwd) {
   const result = spawnSync('git', ['rev-parse', '--short=12', 'HEAD'], {
     cwd,
@@ -297,66 +291,6 @@ async function writeBundledFeedbackConfig() {
   await writeFile(feedbackConfigPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
 }
 
-async function downloadWinSwAsset() {
-  const repo = process.env.MIRA_WINSW_REPO || 'winsw/winsw'
-  const configuredTag = process.env.MIRA_WINSW_RELEASE_TAG?.trim()
-  const releaseTag = configuredTag || latestReleaseTag(repo)
-  if (!releaseTag) {
-    throw new Error(`Unable to resolve latest WinSW release tag from ${repo}`)
-  }
-
-  await mkdir(engineDir, { recursive: true })
-  const result = spawnSync(
-    'gh',
-    ['release', 'download', releaseTag, '--repo', repo, '--pattern', 'WinSW-x64.exe', '--dir', engineDir, '--clobber'],
-    {
-      stdio: 'inherit',
-      env: process.env,
-    },
-  )
-
-  if (result.status !== 0) {
-    throw new Error(`Failed to download WinSW-x64.exe from ${repo}@${releaseTag}`)
-  }
-
-  const downloadedPath = path.join(engineDir, 'WinSW-x64.exe')
-  if (downloadedPath !== winswPath) {
-    await rename(downloadedPath, winswPath)
-  }
-  await chmod(winswPath, 0o755)
-}
-
-async function ensureWindowsServiceWrapper() {
-  if (process.platform !== 'win32') return
-
-  const localBinary = process.env.MIRA_WINSW_LOCAL_BINARY?.trim()
-  if (localBinary) {
-    await copyLocalWinSwBinary(localBinary)
-    return
-  }
-
-  if (hasGhCli()) {
-    try {
-      await downloadWinSwAsset()
-      return
-    } catch (error) {
-      if (!existsSync(winswPath)) {
-        throw error
-      }
-      console.warn(String(error))
-      console.warn(`Falling back to existing WinSW wrapper at ${winswPath}`)
-      return
-    }
-  }
-
-  if (!existsSync(winswPath)) {
-    throw new Error(
-      `Windows service wrapper not found: ${winswPath}\n` +
-      'Install gh and set MIRA_WINSW_RELEASE_TAG, or provide MIRA_WINSW_LOCAL_BINARY.',
-    )
-  }
-}
-
 async function ensureBundledEngine() {
   // Release jobs must use the verified archive, never local files or a stale cache.
   if (requireMacOnedir) return downloadReleaseAsset()
@@ -412,8 +346,15 @@ if (process.platform === 'darwin' && args.includes('--mac') && await localElectr
 
 await ensureBundledEngine()
 await writeBundledFeedbackConfig()
+if (process.platform === 'win32') {
+  await rm(winswPath, { force: true })
+  await rm(path.join(enginePayloadDir, 'MiraEngineService.xml'), { force: true })
+  if (process.env.MIRA_SIGN_RELEASE === '1') {
+    const signed = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', './scripts/sign-windows-engine.ps1'], { stdio: 'inherit' })
+    if (signed.status !== 0) throw new Error('Windows Engine signing failed')
+  }
+}
 await writeBundledEngineManifest()
-await ensureWindowsServiceWrapper()
 
 const child = spawn(process.execPath, builderArgs, {
   stdio: 'inherit',

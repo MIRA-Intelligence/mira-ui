@@ -146,7 +146,7 @@ npm run dist:all
 
 ### Bundle packaging
 
-`MiraUI-bundle` is the local-first desktop flavor. It ships a bundled `mira-engine`, installs the local engine service from the desktop installer, and exposes the local runtime config inside the UI.
+`MiraUI-bundle` is the local-first desktop flavor. It ships a bundled `mira-engine`, runs the Windows gateway under the signed-in user, and exposes the local runtime config inside the UI.
 
 Starting with 0.6.2, the macOS release and bundle rebuild workflows set `MIRA_MACOS_ONEDIR=1`. The release workflow pins the Engine tag from `compatibility.json`. Publish that Engine first. Both Mac runners require the matching `mira-engine-macos-{arm64,x86_64}-onedir.tar.gz` and `SHA256SUMS.txt`. The build checks the archive, native architecture and packaged runtime before uploading the DMG. A missing archive stops the build.
 
@@ -158,11 +158,11 @@ MIRA_MACOS_ONEDIR=1 MIRA_ENGINE_RELEASE_TAG=v0.6.2 npm run dist:bundle:mac
 
 For a local Engine preview, leave `MIRA_MACOS_ONEDIR` unset in the UI environment so the build can use the local paths below.
 
-By default the bundle build script downloads the platform-specific `mira-engine` asset directly from the `MIRA-Intelligence/mira` GitHub Releases feed. Windows uses the PyInstaller one-dir release zip (`mira-engine-windows-x86_64.zip`) and installs the launcher from `bundled-engine/win32/mira-engine/mira-engine.exe`; Linux uses a single executable. Windows bundle builds also download a WinSW service wrapper so the engine runs as `MiraEngine` without a foreground console window. You can override the sources with:
+By default the bundle build script downloads the platform-specific `mira-engine` asset directly from the `MIRA-Intelligence/mira` GitHub Releases feed. Windows uses the PyInstaller one-dir release zip (`mira-engine-windows-x86_64.zip`) and installs the launcher from `bundled-engine/win32/mira-engine/mira-engine.exe`; Linux uses a single executable. On Windows the desktop owns the Engine process, keeps it warm in the system tray and offers a login-startup switch in **Settings → General** and the tray. Changes save immediately and reflect Windows Task Manager startup settings. Signing in starts Engine in the background without opening the main window; turning the option off leaves current tasks running. Quit MIRA from the tray before updating. No service registration or elevation is required. You can override the sources with:
 
 ```bash
 # Use a specific mira release asset
-export MIRA_ENGINE_RELEASE_TAG=v0.2.0rc8
+export MIRA_ENGINE_RELEASE_TAG=v0.7.0rc1
 
 # Or inject a locally built binary on macOS/Linux
 export MIRA_ENGINE_LOCAL_BINARY=/absolute/path/to/mira-engine
@@ -170,8 +170,6 @@ export MIRA_ENGINE_LOCAL_BINARY=/absolute/path/to/mira-engine
 # Windows or macOS local preview with a PyInstaller one-dir payload
 export MIRA_ENGINE_LOCAL_DIR=/absolute/path/to/dist/mira-engine
 
-# Windows only: inject a local WinSW wrapper
-export MIRA_WINSW_LOCAL_BINARY=/absolute/path/to/WinSW-x64.exe
 ```
 
 To test the macOS directory layout, build the Engine from its own checkout in a separate output directory. Run the smoke test with the build environment active.
@@ -194,7 +192,7 @@ npm run dist:bundle:mac
 npm run dist:bundle:win
 ```
 
-Bundle artifacts are written to `release-bundle/` and use the `MIRA-bundle-*` naming convention. Windows bundle builds publish the NSIS setup artifact only; the portable bundle is intentionally not produced because the engine is registered as a Windows Service.
+Bundle artifacts are written to `release-bundle/` and use the `MIRA-bundle-*` naming convention. Windows bundle builds publish the NSIS setup artifact only; the installer preserves the user profile on uninstall. Windows release jobs require the base64 PFX in WIN_CSC_LINK and its password in WIN_CSC_KEY_PASSWORD. They check timestamped signatures on the installer, MIRA and Engine. Unsigned branch builds are for testing only.
 
 For a local Windows ARM64 test machine, such as Windows on Apple Silicon via Parallels, use the helper script from an ARM64 PowerShell session:
 
@@ -202,7 +200,7 @@ For a local Windows ARM64 test machine, such as Windows on Apple Silicon via Par
 .\scripts\build-win-arm64-bundle.ps1
 ```
 
-The script builds an ARM64 `mira-engine.exe`, downloads the .NET Framework `WinSW-net461.exe` wrapper, and emits a `win-arm64` setup executable. This is for ARM64 functional testing only; run the normal x64 bundle path before publishing for x64 Windows users. The repo `package.json` intentionally remains `0.1.0`, so pass bundle version metadata explicitly when producing a named test build:
+The script builds an ARM64 `mira-engine.exe`, and emits a `win-arm64` setup executable. This is for ARM64 functional testing only; run the normal x64 bundle path before publishing for x64 Windows users. The repo `package.json` intentionally remains `0.1.0`, so pass bundle version metadata explicitly when producing a named test build:
 
 ```powershell
 .\scripts\build-win-arm64-bundle.ps1 `
@@ -242,8 +240,7 @@ If GitHub release downloads are unstable in the VM, download the ARM64 assets in
 ```powershell
 .\scripts\build-win-arm64-bundle.ps1 `
   -OpenSslDir C:\Users\$env:USERNAME\Code\vcpkg\installed\arm64-windows `
-  -UvArchive C:\Users\$env:USERNAME\Downloads\uv-aarch64-pc-windows-msvc.zip `
-  -WinSwLocalBinary C:\Users\$env:USERNAME\Downloads\WinSW-net461.exe
+  -UvArchive C:\Users\$env:USERNAME\Downloads\uv-aarch64-pc-windows-msvc.zip
 ```
 
 If the Python launcher defaults to an x64 Python 3.11 on Windows ARM64, install ARM64 Python 3.11 and pass it explicitly:

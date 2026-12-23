@@ -96,6 +96,9 @@ jobs:
       - name: Build Windows bundle artifacts
         if: matrix.os == 'windows-latest'
         env:
+          MIRA_SIGN_RELEASE: '1'
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           GH_TOKEN: ${{ github.token }}
           MIRA_FEISHU_WEBHOOK_URL: ${{ secrets.MIRA_FEISHU_WEBHOOK_URL }}
           MIRA_FEISHU_WEBHOOK_SECRET: ${{ secrets.MIRA_FEISHU_WEBHOOK_SECRET }}
@@ -103,6 +106,11 @@ jobs:
           MIRA_FEISHU_MENTION_OPEN_ID: ${{ secrets.MIRA_FEISHU_MENTION_OPEN_ID }}
           MIRA_FEISHU_MENTION_NAME: ${{ vars.MIRA_FEISHU_MENTION_NAME || 'MIRAI' }}
         run: npm run dist:bundle:win
+
+      - name: Verify Windows bundle signatures before upload
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: ./scripts/check-windows-release.ps1
 
       - name: Package Windows bundle executables as zip
         if: matrix.os == 'windows-latest'

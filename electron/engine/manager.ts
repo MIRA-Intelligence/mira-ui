@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { UserGateway, desktopCredential } from './userGateway'
 import { execFile, spawn } from 'child_process'
 import { logDesktopEvent } from '../diagnostics'
 import { randomUUID } from 'crypto'
@@ -44,6 +46,8 @@ export interface EngineBootstrapState {
   message: string
   executablePath: string | null
   healthUrl: string
+  instanceId?: string
+  runtimeMode?: 'windows-user' | 'windows-service'
   version: string | null
   operation: LocalEngineOperation
   serviceInstalled: boolean | null
@@ -53,6 +57,8 @@ export interface EngineBootstrapState {
 }
 
 type EngineStatusPayload = {
+  healthy?: boolean
+  pid?: number
   installed?: boolean
   running?: boolean
   port?: number
@@ -266,6 +272,96 @@ export class LocalEngineManager {
   private repairPromise: Promise<EngineBootstrapState> | null = null
   private windowsBootstrapFailures: number[] = []
   private windowsBootstrapCooldownUntil = 0
+
+  readonly desktop = new UserGateway()
+  onDesktopState?: (state: EngineBootstrapState) => void
+  private legacy = false
+
+  constructor() {
+    this.desktop.onRetry = () => { void this.bootstrapLocalEngine() }
+    this.desktop.onChange = (expected) => {
+      this.setState({ phase: expected ? 'idle' : 'error', operation: null,
+        message: 'Local engine stopped', serviceRunning: false, instanceId: undefined })
+      this.onDesktopState?.(this.getState())
+    }
+  }
+
+  isUserBundle() {
+    return process.platform === 'win32' && app.isPackaged && !!process.resourcesPath
+      && existsSync(path.join(process.resourcesPath, 'user-engine.json'))
+  }
+
+  async userToken() {
+    if (this.desktop.draining || (!this.desktop.instance && !this.legacy)) return null
+    return desktopCredential(this.miraHomeDir(), this.configPath())
+  }
+
+  private async startDesktop(): Promise<EngineBootstrapState> {
+    if (this.desktop.instance && this.state.phase === 'ready' && !this.desktop.draining) return this.getState()
+    const executable = bundledEngineCandidates()[0]
+    const at = Date.now()
+    try {
+      this.setState({ phase: 'starting', operation: 'bootstrap', executablePath: executable,
+        message: 'Starting local engine...', error: null })
+      const home = this.miraHomeDir()
+      if (!this.desktop.running) {
+        // Never overwrite an old install, silently switch its identity or start a second writer.
+        if (!await isExecutable(executable)) throw new Error('Bundled Engine missing. Check protection history or repair MIRA.')
+        const file = path.join(home, 'runtime', 'agent-service-state.json')
+        const old = existsSync(file) ? JSON.parse(await readFile(file, 'utf8')) : null
+        if (old?.installed && old.service_mode === 'windows-service') {
+          const status = await this.runCommand(['status'])
+          if (!status.ok) throw new Error('Cannot verify previous MiraEngine service. Check its ownership before migrating.')
+          const info = JSON.parse(status.stdout)
+          if (info.installed) {
+            if (!info.healthy || !info.running || info.port !== DEFAULT_PORT ||
+                info.host !== DEFAULT_HOST || typeof info.config_path !== 'string' ||
+                path.resolve(info.config_path).toLowerCase() !== path.resolve(this.configPath()).toLowerCase()) throw new Error('Existing MiraEngine service requires maintenance. Stop and uninstall the legacy service before migrating.')
+            this.legacy = true
+            return this.setState({ phase: 'ready', operation: null, serviceRunning: true, serviceInstalled: true,
+              runtimeMode: 'windows-service', message: 'Using existing Windows service', healthUrl: 'http://127.0.0.1:18790/health' })
+          }
+        }
+      }
+      this.legacy = false
+      // Do not seed over an active engine's configuration. The Engine owns
+      // stale lease reclamation and starts only after acquiring the home lock.
+      const configPath = this.configPath()
+      const seeded = existsSync(path.join(home, 'engine.lease')) && existsSync(configPath)
+        ? { ok: true as const, configPath } : await this.ensureBundleRuntimeConfig()
+      if (!seeded.ok) throw new Error(seeded.message)
+      const manifest = await readEngineManifest(executable)
+      if (!manifest?.sha256 || !await isExecutable(executable)) throw new Error('Bundled engine or manifest missing. Check Windows protection history and reinstall the signed package.')
+      const live = await this.desktop.start({ executable, home, config: seeded.configPath, sha: manifest.sha256 })
+      const state = this.setState({ phase: 'ready', message: 'Local engine is ready.', operation: null,
+        healthUrl: 'http://127.0.0.1:' + live.port + '/health', instanceId: live.id, version: live.version,
+        runtimeMode: 'windows-user', serviceInstalled: false, serviceRunning: true, error: null })
+      this.onDesktopState?.(state)
+      return state
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      logDesktopEvent('engine.user_start_failed', { duration_ms: Date.now() - at }, error, 'ERROR')
+      const state = this.setState({ phase: 'error', operation: null, serviceRunning: false, error: message, message })
+      this.onDesktopState?.(state)
+      return state
+    }
+  }
+
+  private async userAction(action: 'start' | 'stop' | 'restart'): Promise<EngineCommandResult> {
+    const base = { executablePath: this.state.executablePath, command: [action] }
+    try {
+      if (this.legacy && action !== 'start') throw new Error('Manage the existing system service from its original installation.')
+      if (action !== 'start') await this.desktop.stop()
+      if (action === 'stop') this.setState({ phase: 'idle', serviceRunning: false, operation: null })
+      else {
+        const state = await this.bootstrapLocalEngine({ force: true })
+        if (state.phase !== 'ready') throw new Error(state.message)
+      }
+      return { ...base, ok: true, code: 0, stdout: this.state.message, stderr: '' }
+    } catch (err) {
+      return { ...base, ok: false, code: 1, stdout: '', stderr: String(err) }
+    }
+  }
 
   getState(): EngineBootstrapState {
     return { ...this.state, lastCommand: this.state.lastCommand ? [...this.state.lastCommand] : null }
@@ -813,6 +909,13 @@ export class LocalEngineManager {
   }
 
   async status(): Promise<{ result: EngineCommandResult; payload: EngineStatusPayload | null }> {
+    if (this.isUserBundle() && !this.legacy) {
+      const live = this.desktop.instance
+      const payload = { installed: true, running: !!live, healthy: !!live, pid: live?.pid,
+        port: live?.port, service_mode: 'windows-user', engine_executable: this.state.executablePath }
+      return { result: { ok: true, code: 0, stdout: JSON.stringify(payload), stderr: '',
+        executablePath: this.state.executablePath, command: ['status'] }, payload }
+    }
     const result = await this.runCommand(['status'])
     try {
       return { result, payload: JSON.parse(result.stdout) as EngineStatusPayload }
@@ -848,6 +951,7 @@ export class LocalEngineManager {
   }
 
   async start(): Promise<EngineCommandResult> {
+    if (this.isUserBundle()) return this.userAction('start')
     return (await this.updateStaleMacService()) ?? this.startRegisteredService()
   }
 
@@ -859,6 +963,7 @@ export class LocalEngineManager {
   }
 
   async stop(): Promise<EngineCommandResult> {
+    if (this.isUserBundle()) return this.userAction('stop')
     if (process.platform === 'win32') {
       return this.runCommandElevated(this.commandWithHome('stop'), { timeoutMs: REPAIR_TIMEOUT_MS })
     }
@@ -866,6 +971,7 @@ export class LocalEngineManager {
   }
 
   async restart(): Promise<EngineCommandResult> {
+    if (this.isUserBundle()) return this.userAction('restart')
     if (process.platform === 'win32') {
       return this.runCommandElevated(this.commandWithHome('restart'), { timeoutMs: REPAIR_TIMEOUT_MS })
     }
@@ -891,6 +997,7 @@ export class LocalEngineManager {
   }
 
   async installService(port = DEFAULT_PORT, checkedUpdate = false): Promise<EngineCommandResult> {
+    if (this.isUserBundle()) return this.userAction('start')
     if (process.platform === 'win32') {
       return this.runCommandElevated(this.installServiceArgs(port), { timeoutMs: REPAIR_TIMEOUT_MS })
     }
@@ -900,6 +1007,8 @@ export class LocalEngineManager {
   }
 
   async upgrade(packageName?: unknown): Promise<EngineCommandResult> {
+    if (this.isUserBundle()) return { ok: false, code: 1, stdout: '',
+      stderr: 'Update the MIRA desktop bundle to upgrade its Engine.', command: ['upgrade'], executablePath: this.state.executablePath }
     const validated = validateUpgradePackageSpec(packageName)
     return this.runCommand(['upgrade', '--package', validated], { timeoutMs: 180_000 })
   }
@@ -1212,6 +1321,7 @@ export class LocalEngineManager {
   }
 
   async repairLocalEngineService(): Promise<EngineBootstrapState> {
+    if (this.isUserBundle()) return this.bootstrapLocalEngine({ force: true })
     if (this.repairPromise) {
       return this.repairPromise
     }
@@ -1351,7 +1461,7 @@ export class LocalEngineManager {
       return this.bootstrapPromise
     }
 
-    this.bootstrapPromise = (async () => {
+    this.bootstrapPromise = this.isUserBundle() ? this.startDesktop() : (async () => {
       this.setState({
         phase: 'checking',
         operation: 'bootstrap',

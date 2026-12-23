@@ -1,0 +1,67 @@
+name: Windows desktop candidate
+on:
+  push:
+    branches: [feat/windows-user-engine]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      MIRA_UI_BUNDLE_VERSION: 0.7.0
+      MIRA_ENGINE_RELEASE_TAG: v0.7.0
+      MIRA_EXPECT_ENGINE_VERSION: 0.7.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: MIRA-Intelligence/mira
+          ref: 5f86a9f08694258083fc302038ba78c5e407087d
+          path: engine-src
+          submodules: recursive
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:desktop
+      - working-directory: engine-src
+        run: python -m pip install -e . pyinstaller
+        env:
+          SETUPTOOLS_SCM_PRETEND_VERSION: ${{ env.MIRA_EXPECT_ENGINE_VERSION }}
+      - working-directory: engine-src
+        run: python -c "import os, mira_engine; print(mira_engine.__version__); assert mira_engine.__version__ == os.environ['MIRA_EXPECT_ENGINE_VERSION']"
+      - working-directory: engine-src
+        run: python scripts/fetch_uv.py --target host
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - working-directory: engine-src
+        run: pyinstaller --clean mira-engine.spec
+      - run: node ./scripts/build-bundle.mjs --win
+        env:
+          MIRA_ENGINE_LOCAL_DIR: ${{ github.workspace }}/engine-src/dist/mira-engine
+      - name: Verify per-user installation and frozen gateway
+        run: |
+          $setup = Get-Item release-bundle/*-setup.exe
+          Get-FileHash $setup.FullName
+          Get-AuthenticodeSignature $setup.FullName | Select-Object Status
+          if ((Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru).ExitCode) { throw 'Setup failed' }
+          $marker = @(Get-Item "$env:LOCALAPPDATA\Programs\*\resources\user-engine.json")
+          if ($marker.Count -ne 1) { throw 'Expected one per-user bundle' }
+          $root = $marker[0].DirectoryName
+          Write-Output "Installed resources $root"
+          if (Get-Service MiraEngine -ErrorAction SilentlyContinue) { throw 'Unexpected Windows service' }
+          if (Test-Path "$root\bundled-engine\win32\mira-engine\MiraEngineService.exe") { throw 'Unexpected service wrapper' }
+          python engine-src/scripts/smoke_desktop_session.py "$root\bundled-engine\win32\mira-engine\mira-engine.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MIRA-Windows-candidate
+          path: release-bundle/*-setup.exe
+          if-no-files-found: error
+          compression-level: 0

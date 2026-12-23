@@ -3,7 +3,7 @@ import { registerGlobalVoice } from './globalVoice'
 import { GLOBAL_VOICE_SHORTCUTS } from '../src/lib/globalVoiceShortcut'
 
 const f = vi.hoisted(() => ({
-  ipc: new Map<string, (...args: any[]) => any>(), events: new Map<string, () => void>(), shortcuts: new Map<string, () => void>(),
+  ipc: new Map<string, (...args: any[]) => any>(), events: new Map<string, (...args: any[]) => void>(), shortcuts: new Map<string, () => void>(),
   register: vi.fn(), unregister: vi.fn(), windows: [] as any[], trayDestroy: vi.fn(),
   shell: vi.fn(), trayFails: false,
 }))
@@ -199,4 +199,13 @@ it('reports a shortcut stolen during editing and respects disabling or closing w
   expect(f.shortcuts.size).toBe(0)
   configure(); edit(true); state.windowClosed(); edit(false)
   expect(f.shortcuts.size).toBe(0)
+})
+
+
+it('keeps the voice shortcut usable after the Engine supervisor cancels a quit', () => {
+  const { configure, main } = fixture()
+  configure()
+  f.events.get('before-quit')!({ defaultPrevented: true })
+  f.shortcuts.get(GLOBAL_VOICE_SHORTCUTS[0])!()
+  expect(main.webContents.send).toHaveBeenCalledWith('voice:global-command', 'start')
 })

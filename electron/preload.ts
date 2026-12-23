@@ -37,6 +37,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   bootstrapLocalEngine: (options?: { force?: boolean }) => ipcRenderer.invoke('engine:bootstrap', options),
   setEngineModeHint: (mode: 'localBundle' | 'remoteManual' | 'remoteSsh' | 'teamServer') => ipcRenderer.invoke('engine:set-mode-hint', mode),
   getBootstrapState: () => ipcRenderer.invoke('engine:bootstrap-state'),
+  onDesktopState: (listener: (state: unknown) => void) => {
+    const wrapped = (_event: IpcRendererEvent, state: unknown) => listener(state)
+    ipcRenderer.on('engine:desktop-state', wrapped)
+    return () => ipcRenderer.removeListener('engine:desktop-state', wrapped)
+  },
   getEngineToken: () => ipcRenderer.invoke('engine:gateway-token'),
   remoteSshConnect: (host: string, miraCommand?: string) => ipcRenderer.invoke('remote-ssh:connect', host, miraCommand),
   remoteSshDisconnect: () => ipcRenderer.invoke('remote-ssh:disconnect'),
@@ -78,6 +83,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const wrapped = (_event: IpcRendererEvent, payload: unknown) => listener(payload)
     ipcRenderer.on('team-server:session-changed', wrapped)
     return () => ipcRenderer.removeListener('team-server:session-changed', wrapped)
+  },
+  getEngineLoginSettings: () => ipcRenderer.invoke('engine:login-settings'),
+  setEngineLoginSettings: (enabled: boolean) => ipcRenderer.invoke('engine:set-login-settings', enabled),
+  onEngineLoginSettings: (listener: (state: import('../src/types/engineLogin').EngineLoginSettings) => void) => {
+    const wrapped = (_event: IpcRendererEvent, state: import('../src/types/engineLogin').EngineLoginSettings) => listener(state)
+    ipcRenderer.on('engine:login-settings-changed', wrapped)
+    return () => ipcRenderer.removeListener('engine:login-settings-changed', wrapped)
   },
   getLocalEngineStatus: () => ipcRenderer.invoke('engine:status'),
   installLocalEngineService: () => ipcRenderer.invoke('engine:install-service'),

@@ -36,6 +36,8 @@ export interface LocalEngineBootstrapState {
   phase: LocalEnginePhase
   message: string
   executablePath: string | null
+  instanceId?: string
+  runtimeMode?: string
   healthUrl: string
   version: string | null
   operation: LocalEngineOperation

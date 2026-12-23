@@ -161,7 +161,7 @@ export function registerGlobalVoice(getMain: () => BrowserWindow | null, loadKey
       return 'required'
     } catch { return 'unavailable' }
   })
-  app.on('before-quit', () => { quit = true })
+  app.on('before-quit', (event) => { if (!event?.defaultPrevented) quit = true })
   app.on('will-quit', () => { editing = false; beforeEditing = null; configure(false, GLOBAL_VOICE_SHORTCUTS[0]) })
   powerMonitor.on('lock-screen', () => { hold?.dispose(); locked = true; hideHud() })
   powerMonitor.on('unlock-screen', () => { locked = false })
