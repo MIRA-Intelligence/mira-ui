@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -31,7 +32,7 @@ namespace Mira.Installer {
         public List<RegistryValue> Registration = new List<RegistryValue>();
     }
     public sealed class Snapshot {
-        public string Sid, Profile, Id, ServicePath, ServiceDisplay, Stage;
+        public string Sid, Profile, Id, ServicePath, ServiceDisplay, ServiceEngine, Stage;
         public int ServiceStart;
         public bool HadService, WasRunning, Prepared;
         public List<LegacyApp> Apps = new List<LegacyApp>();
@@ -145,6 +146,7 @@ namespace Mira.Installer {
                     home == null || !Same(home.Value, Path.Combine(profile, ".mira")) || user == null || !Same(user.Value, profile) || executable == null)
                     throw new MigrationError(41, "Legacy service identity or data directory does not match the original user.");
                 string engine = Canonical(executable.InnerText);
+                plan.ServiceEngine = engine;
                 bool known = plan.Apps.Any(a => Same(engine, Path.Combine(a.Directory, EngineRelative)) || Same(engine, Path.Combine(a.Directory, @"resources\bundled-engine\win32\mira-engine.exe")));
                 // The elevated worker does not read the administrator's HKCU.
                 string userPrograms = Path.Combine(profile, @"AppData\Local\Programs");
@@ -218,6 +220,67 @@ namespace Mira.Installer {
             bool busy = processes.Any(p => !p.HasExited);
             foreach (var p in processes) p.Dispose();
             if (busy) Fail(32, "Quit the old MIRA from its system tray after tasks finish, then retry. No service or installation was removed.", "请等待任务结束后，从系统托盘退出旧版 MIRA，再点击重试。尚未移除旧服务或程序。");
+        }
+        static object ReadApi(string route, string token) {
+            var request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:18790" + route);
+            request.Proxy = null; request.AllowAutoRedirect = false;
+            request.Timeout = 2000; request.ReadWriteTimeout = 2000;
+            request.Headers[HttpRequestHeader.Authorization] = "Bearer " + token;
+            using (var response = request.GetResponse())
+            using (var reader = new StreamReader(response.GetResponseStream())) {
+                char[] buffer = new char[2 * 1024 * 1024 + 1];
+                int length = reader.ReadBlock(buffer, 0, buffer.Length);
+                if (length == buffer.Length) throw new IOException("Engine status response is too large.");
+                return new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(new string(buffer, 0, length));
+            }
+        }
+        static void CollectSessions(object value, HashSet<string> ids) {
+            var record = value as Dictionary<string, object>;
+            if (record != null) foreach (var pair in record) {
+                if ((pair.Key == "id" || pair.Key == "session_id") && pair.Value is string) ids.Add((string)pair.Value);
+                else CollectSessions(pair.Value, ids);
+            }
+            var array = value as object[];
+            if (array != null) foreach (var child in array) CollectSessions(child, ids);
+        }
+        static void CheckTasks(Snapshot plan, bool confirmUnknown) {
+            if (!plan.HadService || !plan.WasRunning) return;
+            try {
+                string token = File.ReadAllText(Path.Combine(plan.Profile, @".mira\runtime\gateway-token")).Trim();
+                var ids = new HashSet<string>();
+                CollectSessions(ReadApi("/api/sessions", token), ids);
+                CollectSessions(ReadApi("/api/organization", token), ids);
+                CollectSessions(ReadApi("/api/projects", token), ids);
+                if (ids.Count > 256) throw new IOException("Too many sessions to check automatically.");
+                var until = DateTime.UtcNow.AddSeconds(15);
+                foreach (string id in ids) {
+                    if (DateTime.UtcNow > until) throw new IOException("Task check timed out.");
+                    var status = ReadApi("/api/sessions/" + Uri.EscapeDataString(id) + "/turns", token) as Dictionary<string, object>;
+                    object turns;
+                    if (status == null || !status.TryGetValue("active", out turns) || !(turns is object[])) throw new IOException("Unknown task status format.");
+                    if (((object[])turns).Length > 0) Fail(32, "MIRA still has a running task. Wait for it to finish, then retry the installation.", "MIRA 仍有任务正在执行，请等待任务结束后重试安装。");
+                }
+            } catch (MigrationError) { throw; }
+            catch {
+                if (!confirmUnknown) return; // recheck in the elevated worker immediately before stopping
+                if (Silent) throw new MigrationError(47, "Cannot verify that legacy tasks have finished; silent migration was stopped.");
+                if (MessageBox.Show(Text("The old Engine's task status is unavailable. Continuing will stop its background service and may interrupt unfinished tasks. Continue?", "无法读取旧 Engine 的任务状态。继续迁移将停止其后台服务，可能中断未完成的任务。是否继续？"), "MIRA", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) throw new MigrationError(1223, "Migration cancelled before stopping the service.");
+            }
+        }
+        static void CheckEngineExited(Snapshot plan) {
+            var until = DateTime.UtcNow.AddSeconds(15);
+            while (true) {
+                bool alive = false;
+                foreach (var process in Process.GetProcessesByName("mira-engine")) using (process) {
+                    try {
+                        string exe = process.MainModule.FileName;
+                        alive |= (!String.IsNullOrEmpty(plan.ServiceEngine) && Same(exe, plan.ServiceEngine)) || plan.Apps.Any(a => Under(exe, a.Directory));
+                    } catch (InvalidOperationException) { }
+                }
+                if (!alive) return;
+                if (DateTime.UtcNow >= until) Fail(32, "The old Engine process has not exited. Stop it from the old MIRA and retry; it was not forcefully terminated.", "旧 Engine 进程尚未退出，请从旧版 MIRA 停止 Engine 后重试。安装器不会强制终止它。");
+                Thread.Sleep(200);
+            }
         }
         static void StopService(Snapshot plan) {
             if (!plan.HadService || !ServiceExists()) return;
@@ -304,16 +367,17 @@ namespace Mira.Installer {
             }
             var plan = Inspect(sid, profile, true); plan.Id = id;
             CloseApps(plan.Apps);
+            long required = plan.Apps.Sum(a => TreeSize(a.Directory)) + 512L * 1024 * 1024;
+            if (new DriveInfo(Path.GetPathRoot(backup)).AvailableFreeSpace < required) throw new MigrationError(44, "Not enough disk space for a recoverable migration.");
             ProtectBackup(MachineBackups, sid);
             if (Directory.Exists(backup)) throw new MigrationError(41, "A migration backup with this identity already exists.");
             ProtectBackup(backup, sid);
-            long required = plan.Apps.Sum(a => TreeSize(a.Directory)) + 512L * 1024 * 1024;
-            if (new DriveInfo(Path.GetPathRoot(backup)).AvailableFreeSpace < required) throw new MigrationError(44, "Not enough disk space for a recoverable migration.");
             plan.Stage = "backup"; Save(Path.Combine(backup, "snapshot.xml"), plan);
             for (int i = 0; i < plan.Apps.Count; i++) CopyTree(plan.Apps[i].Directory, Path.Combine(backup, "app-" + i));
             try {
+                CheckTasks(plan, true);
                 plan.Stage = "changing"; Save(Path.Combine(backup, "snapshot.xml"), plan);
-                StopService(plan); DeleteService(plan);
+                StopService(plan); CheckEngineExited(plan); DeleteService(plan);
                 for (int i = 0; i < plan.Apps.Count; i++) Uninstall(plan.Apps[i], Path.Combine(backup, "app-" + i));
                 plan.Prepared = true; plan.Stage = "prepared"; Save(Path.Combine(backup, "snapshot.xml"), plan);
                 return 0;
@@ -352,6 +416,7 @@ namespace Mira.Installer {
             var plan = Inspect(UserSid, Profile, false);
             if (plan.Apps.Count == 0 && !plan.HadService) return 0;
             if (!Silent && MessageBox.Show(Text("The old MIRA will be closed and removed, including its background service. Your conversations, projects and settings will be kept. The new MIRA will be installed for this Windows user. Continue?", "将关闭并移除旧版 MIRA 及其后台服务，保留会话、项目和设置。新版仅安装给当前 Windows 用户。是否继续？"), "MIRA", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return 1223;
+            CheckTasks(plan, false);
             CloseApps(plan.Apps);
             plan.Id = Guid.NewGuid().ToString("N"); Save(Journal, plan);
             bool system = plan.HadService || plan.Apps.Any(a => a.Machine);
@@ -369,6 +434,7 @@ namespace Mira.Installer {
             var userPlan = new Snapshot { Sid = plan.Sid, Profile = plan.Profile, Apps = plan.Apps.Where(a => !a.Machine).ToList() };
             try {
                 for (int i = 0; i < userPlan.Apps.Count; i++) CopyTree(userPlan.Apps[i].Directory, Path.Combine(userBackup, "app-" + i));
+                CheckEngineExited(userPlan);
                 userPlan.Stage = "changing"; Save(Path.Combine(userBackup, "snapshot.xml"), userPlan);
                 for (int i = 0; i < userPlan.Apps.Count; i++) Uninstall(userPlan.Apps[i], Path.Combine(userBackup, "app-" + i));
                 if (plan.HadService && ServiceExists()) throw new MigrationError(42, "The legacy service is still installed.");
@@ -399,13 +465,13 @@ namespace Mira.Installer {
         public static int Main(string[] args) {
             Silent = args.Contains("--silent");
             try {
-                if (args.Length == 0) return 2;
-                if (args[0] == "cleanup" || args[0] == "restore") return args.Length >= 3 ? Worker(args[1], args[2], args[0] == "restore") : 2;
-                if (args[0] == "migrate") return Migrate();
-                if (args[0] == "commit") return Finish(false);
-                if (args[0] == "rollback") return Finish(true);
-                if (args[0] == "inspect") { var p = Inspect(UserSid, Profile, false); Console.WriteLine("legacy_apps=" + p.Apps.Count + "; service=" + p.HadService); return 0; }
-                return 2;
+                bool worker = args.Length > 0 && (args[0] == "cleanup" || args[0] == "restore");
+                using (var gate = new Mutex(false, worker ? @"Global\MIRA.LegacyServiceMigration" : @"Local\MIRA.LegacyMigration." + UserSid)) {
+                    bool acquired;
+                    try { acquired = gate.WaitOne(0); } catch (AbandonedMutexException) { acquired = true; }
+                    if (!acquired) return 1618;
+                    try { return Dispatch(args); } finally { gate.ReleaseMutex(); }
+                }
             } catch (Exception error) {
                 var known = error as MigrationError;
                 string message = known == null ? Text("Migration could not finish. No new installation will proceed. Details: ", "迁移未能完成，已停止安装新版。详情：") + error.Message : known.Message;
@@ -413,6 +479,15 @@ namespace Mira.Installer {
                 if (!Silent) MessageBox.Show(message, "MIRA", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return known == null ? 40 : known.Code;
             }
+        }
+        static int Dispatch(string[] args) {
+                if (args.Length == 0) return 2;
+                if (args[0] == "cleanup" || args[0] == "restore") return args.Length >= 3 ? Worker(args[1], args[2], args[0] == "restore") : 2;
+                if (args[0] == "migrate") return Migrate();
+                if (args[0] == "commit") return Finish(false);
+                if (args[0] == "rollback") return Finish(true);
+                if (args[0] == "inspect") { var p = Inspect(UserSid, Profile, false); Console.WriteLine("legacy_apps=" + p.Apps.Count + "; service=" + p.HadService); return 0; }
+                return 2;
         }
     }
     static class Native {

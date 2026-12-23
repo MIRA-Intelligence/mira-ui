@@ -1,17 +1,42 @@
 // Only compiled by the disposable Windows CI integration tests; never shipped.
 using System;
 using System.IO;
+using System.Net;
 using System.ServiceProcess;
+using System.Text;
 using System.Threading;
+using System.Windows.Forms;
 using Microsoft.Win32;
 class FixtureService : ServiceBase {
+    HttpListener listener;
     public FixtureService() { ServiceName = "MiraEngine"; }
-    protected override void OnStart(string[] args) { }
-    protected override void OnStop() { }
+    protected override void OnStart(string[] args) {
+        listener = new HttpListener(); listener.Prefixes.Add("http://127.0.0.1:18790/"); listener.Start();
+        new Thread(() => {
+            try { while (listener.IsListening) {
+                var context = listener.GetContext();
+                string runtime = Path.GetDirectoryName(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName);
+                bool busy = File.Exists(Path.Combine(runtime, "fixture-busy"));
+                string payload = context.Request.Url.AbsolutePath.EndsWith("/turns")
+                    ? (busy ? "{\"active\":[{\"fixture\":true}]}" : "{\"active\":[]}")
+                    : "{\"sessions\":[{\"session_id\":\"fixture\"}]}";
+                byte[] data = Encoding.UTF8.GetBytes(payload);
+                context.Response.ContentType = "application/json"; context.Response.ContentLength64 = data.Length;
+                context.Response.OutputStream.Write(data, 0, data.Length); context.Response.Close();
+            }} catch (HttpListenerException) { } catch (ObjectDisposedException) { }
+        }) { IsBackground = true }.Start();
+    }
+    protected override void OnStop() { listener.Stop(); listener.Close(); }
 }
 class Fixture {
+    [STAThread]
     static int Main() {
         string name = Path.GetFileName(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName);
+        if (name.Equals("MIRA.exe", StringComparison.OrdinalIgnoreCase)) {
+            var form = new Form { Text = "MIRA migration fixture" };
+            form.FormClosing += (sender, e) => { if (File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "hold-open"))) e.Cancel = true; };
+            Application.Run(form); return 0;
+        }
         if (name.Equals("MiraEngineService.exe", StringComparison.OrdinalIgnoreCase)) { ServiceBase.Run(new FixtureService()); return 0; }
         if (name.Equals("mira-engine.exe", StringComparison.OrdinalIgnoreCase)) {
             File.WriteAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Mira-Migration-Unsafe-Hook"), "legacy hook ran"); return 0;

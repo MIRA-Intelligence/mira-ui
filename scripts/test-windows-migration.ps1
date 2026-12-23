@@ -8,7 +8,7 @@ $legacy = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\5682f52a-4f5e-548
 $journal = Join-Path $env:LOCALAPPDATA 'MIRA\Installer\migration.xml'
 if ((Get-Service MiraEngine -ErrorAction SilentlyContinue) -or (Test-Path "HKLM:\$legacy") -or (Test-Path "HKCU:\$legacy") -or (Test-Path $journal)) { throw 'Tests require an isolated machine without legacy MIRA' }
 New-Item -ItemType Directory $work -Force | Out-Null
-& $compiler /nologo /target:exe /reference:System.ServiceProcess.dll "/out:$work\fixture.exe" "$root\build\nsis\migration\Fixture.cs"
+& $compiler /nologo /target:exe /reference:System.ServiceProcess.dll /reference:System.Windows.Forms.dll "/out:$work\fixture.exe" "$root\build\nsis\migration\Fixture.cs"
 if ($LASTEXITCODE) { throw 'Fixture compilation failed' }
 $data = Join-Path $env:USERPROFILE '.mira'
 $runtime = Join-Path $data 'runtime'
@@ -45,6 +45,7 @@ function New-LegacyService([string]$dir, [bool]$running) {
   $xml = '<service><id>MiraEngine</id><executable>' + $escape::Escape("$dir\resources\bundled-engine\win32\mira-engine\mira-engine.exe") + '</executable><env name="MIRA_HOME" value="' + $escape::Escape($data) + '"/><env name="USERPROFILE" value="' + $escape::Escape($env:USERPROFILE) + '"/></service>'
   [IO.File]::WriteAllText("$runtime\MiraEngineService.xml", $xml)
   [IO.File]::WriteAllText("$runtime\agent-service-state.json", '{"installed":true,"running":true,"service_mode":"windows-service","custom_preserve":"yes"}')
+  [IO.File]::WriteAllText("$runtime\gateway-token", 'fixture-local-token-not-a-real-credential')
   New-Service MiraEngine -BinaryPathName "`"$wrapper`"" -StartupType Automatic | Out-Null
   if ($running) { Start-Service MiraEngine }
 }
@@ -63,6 +64,16 @@ try {
   Invoke-Helper 'commit'
   Assert (!(Test-Path $journal)) 'Successful migration left an active journal'
 
+  $dir = New-Legacy
+  New-Item -ItemType File "$dir\hold-open" | Out-Null
+  $gui = Start-Process "$dir\MIRA.exe" -PassThru
+  Start-Sleep -Seconds 2
+  Invoke-Helper 'migrate' 32
+  Assert (!$gui.HasExited -and (Test-Path "$dir\MIRA.exe")) 'Busy old UI was forcibly terminated or removed'
+  Remove-Item "$dir\hold-open"
+  Invoke-Helper 'migrate'
+  Invoke-Helper 'commit'
+
   foreach ($running in @($false, $true)) {
     $dir = New-Legacy $true
     New-LegacyService $dir $running
@@ -79,6 +90,15 @@ try {
 
   $dir = New-Legacy $true
   New-LegacyService $dir $true
+  New-Item -ItemType File "$runtime\fixture-busy" | Out-Null
+  Invoke-Helper 'migrate' 32
+  Assert ((Get-Service MiraEngine).Status -eq 'Running') 'Busy engine was stopped'
+  Remove-Item "$runtime\fixture-busy"
+  $originalXml = [IO.File]::ReadAllText("$runtime\MiraEngineService.xml")
+  [IO.File]::WriteAllText("$runtime\MiraEngineService.xml", $originalXml.Replace($env:USERPROFILE, 'C:\Users\AnotherUser'))
+  Invoke-Helper 'migrate' 41
+  Assert ((Get-Service MiraEngine).Status -eq 'Running') 'Foreign service was stopped'
+  [IO.File]::WriteAllText("$runtime\MiraEngineService.xml", $originalXml)
   New-Item -ItemType File "$dir\fail-uninstall" | Out-Null
   Invoke-Helper 'migrate' 71
   Assert (Test-Path "$dir\MIRA.exe") 'Failed uninstall lost old app'

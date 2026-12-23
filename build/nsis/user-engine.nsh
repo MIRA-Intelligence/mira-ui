@@ -1,10 +1,13 @@
 ; Keep the bundle separate from standalone. Preserve explicit paths.
+!include "LogicLib.nsh"
 Var miraMigrationStarted
 Var miraMigrationCommitted
+Var miraMigrationBusy
 
 !macro customInit
   StrCpy $miraMigrationStarted "0"
   StrCpy $miraMigrationCommitted "0"
+  StrCpy $miraMigrationBusy "0"
   InitPluginsDir
   File /oname=$PLUGINSDIR\MiraMigration.exe "${BUILD_RESOURCES_DIR}\nsis\migration\bin\MiraMigration.exe"
   !insertmacro GetDParameter $R0
@@ -38,12 +41,14 @@ Var miraMigrationCommitted
   migration_retry:
     StrCpy $miraMigrationStarted "1"
     DetailPrint "Checking the previous MIRA installation. User data will be preserved."
+    StrCpy $miraMigrationBusy "1"
     ${If} ${Silent}
       nsExec::ExecToLog '"$PLUGINSDIR\MiraMigration.exe" migrate --silent'
     ${Else}
       nsExec::ExecToLog '"$PLUGINSDIR\MiraMigration.exe" migrate'
     ${EndIf}
     Pop $R8
+    StrCpy $miraMigrationBusy "0"
     ${If} $R8 == "error"
     ${OrIf} $R8 == "timeout"
       StrCpy $R8 "40"
@@ -51,7 +56,7 @@ Var miraMigrationCommitted
     StrCmp $R8 "0" migration_done
     StrCmp $R8 "1223" migration_cancel
     IfSilent migration_cancel
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "MIRA could not finish migrating the old installation (code $R8). The new installation has not started. Close the old MIRA from its system tray after tasks finish, then retry. If recovery is required, cancel and run this installer again." IDRETRY migration_retry
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "MIRA could not finish migrating the old installation (code $R8). The new installation has not started. Resolve the issue shown by the migration assistant, then retry. Cancel to restore the previous installation." IDRETRY migration_retry
   migration_cancel:
     SetErrorLevel $R8
     !insertmacro miraRollback
@@ -86,6 +91,12 @@ Var miraMigrationCommitted
 !macroend
 
 !ifndef BUILD_UNINSTALLER
+Function .onUserAbort
+  ${If} $miraMigrationBusy == "1"
+    Abort
+  ${EndIf}
+FunctionEnd
+
 Function .onInstFailed
   !insertmacro miraRollback
 FunctionEnd
