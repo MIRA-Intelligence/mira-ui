@@ -49,6 +49,22 @@ function New-LegacyService([string]$dir, [bool]$running) {
   New-Service MiraEngine -BinaryPathName "`"$wrapper`"" -StartupType Automatic | Out-Null
   if ($running) { Start-Service MiraEngine }
 }
+function Invoke-SystemWorker([string]$mode, [string]$sid, [string]$id) {
+  $name = 'MIRA-Migration-Fixture-' + $id
+  $action = New-ScheduledTaskAction -Execute $helper -Argument "$mode $sid $id --silent"
+  $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 3)
+  Register-ScheduledTask -TaskName $name -Action $action -Settings $settings -User SYSTEM -RunLevel Highest -Force | Out-Null
+  try {
+    Start-ScheduledTask -TaskName $name
+    $deadline = [DateTime]::UtcNow.AddMinutes(2)
+    do {
+      Start-Sleep -Milliseconds 300
+      $task = Get-ScheduledTask -TaskName $name
+      $info = Get-ScheduledTaskInfo -TaskName $name
+    } while (($task.State -ne 'Ready' -or $info.LastRunTime.Year -lt 2020) -and [DateTime]::UtcNow -lt $deadline)
+    Assert ($task.State -eq 'Ready' -and $info.LastTaskResult -eq 0) "Cross-identity $mode failed: $($info.LastTaskResult)"
+  } finally { Unregister-ScheduledTask -TaskName $name -Confirm:$false }
+}
 try {
   Invoke-Helper 'inspect'
   Invoke-Helper 'migrate'
@@ -105,6 +121,20 @@ try {
   Assert ((Get-Service MiraEngine).Status -eq 'Running') 'Failed uninstall did not restore service'
   Assert (!(Test-Path $journal)) 'Recovered failure still blocks retries'
   Remove-Item "$dir\fail-uninstall"
+  Invoke-Helper 'migrate'
+  Invoke-Helper 'commit'
+
+  # A distinct elevated identity must still target the original user's service.
+  $dir = New-Legacy $true
+  New-LegacyService $dir $true
+  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $id = [guid]::NewGuid().ToString('N')
+  Invoke-SystemWorker 'cleanup' $sid $id
+  Assert (!(Get-Service MiraEngine -ErrorAction SilentlyContinue)) 'Cross-identity cleanup left the old service'
+  Assert (!(Test-Path "$env:WINDIR\System32\config\systemprofile\Mira-Migration-Unsafe-Hook")) 'Old hook ran against elevated identity profile'
+  Invoke-SystemWorker 'restore' $sid $id
+  Assert ((Get-Service MiraEngine).Status -eq 'Running') 'Cross-identity recovery failed'
+  Remove-Item (Join-Path $env:ProgramData "MIRA-Installer-Backups\$id") -Recurse -Force
   Invoke-Helper 'migrate'
   Invoke-Helper 'commit'
 

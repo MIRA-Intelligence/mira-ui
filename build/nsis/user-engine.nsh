@@ -1,8 +1,10 @@
 ; Keep the bundle separate from standalone. Preserve explicit paths.
 !include "LogicLib.nsh"
+!ifndef BUILD_UNINSTALLER
 Var miraMigrationStarted
 Var miraMigrationCommitted
 Var miraMigrationBusy
+!endif
 
 !macro customInit
   StrCpy $miraMigrationStarted "0"
@@ -38,6 +40,7 @@ Var miraMigrationBusy
 !macro customCheckAppRunning
   !insertmacro miraCheckInUse "$INSTDIR\MIRA.exe"
   !insertmacro miraCheckInUse "$INSTDIR\resources\bundled-engine\win32\mira-engine\mira-engine.exe"
+!ifndef BUILD_UNINSTALLER
   migration_retry:
     StrCpy $miraMigrationStarted "1"
     DetailPrint "Checking the previous MIRA installation. User data will be preserved."
@@ -62,6 +65,7 @@ Var miraMigrationBusy
     !insertmacro miraRollback
     Quit
   migration_done:
+!endif
 !macroend
 
 !macro customInstall
