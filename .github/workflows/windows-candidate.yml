@@ -3,6 +3,12 @@ on:
   push:
     branches: [feat/windows-user-engine, fix/windows-legacy-migration]
   workflow_dispatch:
+    inputs:
+      engine_ref:
+        description: Engine commit to build (use the exact release candidate SHA)
+        type: string
+        required: true
+        default: edf814f766603b1a6b40da92fd0f09aaa8d0cf5d
 permissions:
   contents: read
 jobs:
@@ -10,18 +16,22 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     env:
-      MIRA_UI_BUNDLE_VERSION: 0.7.1-dev.migration.6
-      MIRA_ENGINE_RELEASE_TAG: v0.7.0
-      MIRA_EXPECT_ENGINE_VERSION: 0.7.0
+      MIRA_UI_BUNDLE_VERSION: 0.7.1-dev.release.1
+      MIRA_ENGINE_RELEASE_TAG: v0.7.1
+      MIRA_EXPECT_ENGINE_VERSION: 0.7.1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
           repository: MIRA-Intelligence/mira
-          ref: edf814f766603b1a6b40da92fd0f09aaa8d0cf5d
+          ref: ${{ inputs.engine_ref || 'edf814f766603b1a6b40da92fd0f09aaa8d0cf5d' }}
           path: engine-src
           submodules: recursive
           fetch-depth: 0
+      - name: Record candidate source revisions
+        run: |
+          git rev-parse HEAD
+          git -C engine-src rev-parse HEAD
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
