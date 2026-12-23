@@ -9,3 +9,4 @@ bundled-engine/
 coverage/
 .gstack/
 electron/native/build/
+build/nsis/migration/bin/

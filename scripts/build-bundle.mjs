@@ -4,7 +4,7 @@ import { chmod, copyFile, cp, lstat, mkdir, readFile, rename, rm, stat, writeFil
 import path from 'node:path'
 
 import { downloadMacEngine } from './mac-engine-release.mjs'
-import { sha256Directory, sha256File } from './engine-payload-hash.mjs'
+import { removeFinderMetadata, sha256Directory, sha256File } from './engine-payload-hash.mjs'
 
 const args = process.argv.slice(2)
 const requireMacOnedir = process.platform === 'darwin' && process.env.MIRA_MACOS_ONEDIR === '1'
@@ -347,6 +347,9 @@ if (process.platform === 'darwin' && args.includes('--mac') && await localElectr
 await ensureBundledEngine()
 await writeBundledFeedbackConfig()
 if (process.platform === 'win32') {
+  const migration = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', './scripts/build-windows-migration.ps1'], { stdio: 'inherit' })
+  if (migration.status !== 0) throw new Error('Windows migration helper build failed')
+  await removeFinderMetadata(enginePayloadDir)
   await rm(winswPath, { force: true })
   await rm(path.join(enginePayloadDir, 'MiraEngineService.xml'), { force: true })
   if (process.env.MIRA_SIGN_RELEASE === '1') {

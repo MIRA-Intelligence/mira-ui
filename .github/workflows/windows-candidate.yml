@@ -1,8 +1,14 @@
 name: Windows desktop candidate
 on:
   push:
-    branches: [feat/windows-user-engine]
+    branches: [feat/windows-user-engine, fix/windows-legacy-migration]
   workflow_dispatch:
+    inputs:
+      engine_ref:
+        description: Engine commit to build (use the exact release candidate SHA)
+        type: string
+        required: true
+        default: edf814f766603b1a6b40da92fd0f09aaa8d0cf5d
 permissions:
   contents: read
 jobs:
@@ -10,18 +16,22 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     env:
-      MIRA_UI_BUNDLE_VERSION: 0.7.0
-      MIRA_ENGINE_RELEASE_TAG: v0.7.0
-      MIRA_EXPECT_ENGINE_VERSION: 0.7.0
+      MIRA_UI_BUNDLE_VERSION: 0.7.1-dev.release.1
+      MIRA_ENGINE_RELEASE_TAG: v0.7.1
+      MIRA_EXPECT_ENGINE_VERSION: 0.7.1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
           repository: MIRA-Intelligence/mira
-          ref: 5f86a9f08694258083fc302038ba78c5e407087d
+          ref: ${{ inputs.engine_ref || 'edf814f766603b1a6b40da92fd0f09aaa8d0cf5d' }}
           path: engine-src
           submodules: recursive
           fetch-depth: 0
+      - name: Record candidate source revisions
+        run: |
+          git rev-parse HEAD
+          git -C engine-src rev-parse HEAD
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -30,6 +40,15 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - name: Compile and test legacy migration
+        run: |
+          ./scripts/build-windows-migration.ps1
+          ./scripts/test-windows-migration.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MIRA-Windows-migration-helper
+          path: build/nsis/migration/bin/MiraMigration.exe
+          if-no-files-found: error
       - run: npm run build:desktop
       - working-directory: engine-src
         run: python -m pip install -e . pyinstaller
@@ -58,6 +77,7 @@ jobs:
           Write-Output "Installed resources $root"
           if (Get-Service MiraEngine -ErrorAction SilentlyContinue) { throw 'Unexpected Windows service' }
           if (Test-Path "$root\bundled-engine\win32\mira-engine\MiraEngineService.exe") { throw 'Unexpected service wrapper' }
+          node scripts/verify-windows-engine.mjs "$root\bundled-engine\win32\mira-engine"
           python engine-src/scripts/smoke_desktop_session.py "$root\bundled-engine\win32\mira-engine\mira-engine.exe"
       - uses: actions/upload-artifact@v4
         with:

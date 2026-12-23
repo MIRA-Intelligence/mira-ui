@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readdir, readFile, readlink, realpath } from 'node:fs/promises'
+import { readdir, readFile, readlink, realpath, rm } from 'node:fs/promises'
 import path from 'node:path'
 
 export async function sha256File(filePath) {
@@ -7,6 +7,19 @@ export async function sha256File(filePath) {
   const raw = await readFile(filePath)
   hash.update(raw)
   return hash.digest('hex')
+}
+
+// electron-builder removes Finder metadata. Normalize the staged payload before
+// recording its identity so the manifest describes the files users receive.
+export async function removeFinderMetadata(dir) {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.name === '.DS_Store' || entry.name.startsWith('._')) {
+      await rm(full, { recursive: true, force: true })
+    } else if (entry.isDirectory()) {
+      await removeFinderMetadata(full)
+    }
+  }
 }
 
 async function listFilesRecursive(dir, links) {

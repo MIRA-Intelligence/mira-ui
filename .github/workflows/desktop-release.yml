@@ -226,6 +226,11 @@ jobs:
         shell: pwsh
         run: ./scripts/check-windows-release.ps1
 
+      - name: Verify legacy Windows migration
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        run: ./scripts/test-windows-migration.ps1
+
       - name: Package Windows bundle setup as zip
         if: matrix.os == 'windows-2022'
         shell: pwsh
