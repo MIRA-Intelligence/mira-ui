@@ -5,7 +5,8 @@ $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
   [Convert]::FromBase64String($env:WIN_CSC_LINK), $env:WIN_CSC_KEY_PASSWORD,
   [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
 try {
-  $file = 'bundled-engine/win32/mira-engine/mira-engine.exe'
-  $sig = Set-AuthenticodeSignature -FilePath $file -Certificate $cert -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
-  if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate) { throw "Engine signing failed ($($sig.Status))" }
+  foreach ($file in @('bundled-engine/win32/mira-engine/mira-engine.exe', 'build/nsis/migration/bin/MiraMigration.exe')) {
+    $sig = Set-AuthenticodeSignature -FilePath $file -Certificate $cert -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
+    if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate) { throw "Signing failed for $file ($($sig.Status))" }
+  }
 } finally { $cert.Dispose() }

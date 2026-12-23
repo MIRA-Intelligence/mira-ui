@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { sha256Directory, sha256File } from './engine-payload-hash.mjs'
+import { removeFinderMetadata, sha256Directory, sha256File } from './engine-payload-hash.mjs'
 
 describe('engine payload hashing', () => {
   let dir
@@ -46,6 +46,16 @@ describe('engine payload hashing', () => {
     const second = await sha256Directory(dir)
     expect(first.sha256).toBe(second.sha256)
     expect(first.size).toBe('launcher-bootloader'.length + 'engine-code-v1'.length + 'native-bytes'.length)
+  })
+
+  it('normalizes metadata stripped by the packager before writing the manifest', async () => {
+    await seedOneDirPayload(dir)
+    const shipped = await sha256Directory(dir)
+    await writeFile(path.join(dir, '_internal', '.DS_Store'), Buffer.alloc(6148))
+    await writeFile(path.join(dir, '._mira-engine.exe'), 'Finder sidecar')
+    expect((await sha256Directory(dir)).sha256).not.toBe(shipped.sha256)
+    await removeFinderMetadata(dir)
+    expect(await sha256Directory(dir)).toEqual(shipped)
   })
 
   it('flips the digest when a non-launcher payload file changes', async () => {
