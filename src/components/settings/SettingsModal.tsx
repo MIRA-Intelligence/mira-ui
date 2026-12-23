@@ -17,6 +17,7 @@ import { useUiStore } from '@/stores/uiStore'
 import { SettingsPanel, SettingsTabs, navigateTabs } from './SettingsTabs'
 import { EnginePrivacySettings } from './EnginePrivacySettings'
 import { EngineLifecycleControls } from './EngineLifecycleControls'
+import { EngineLoginStartup } from './EngineLoginStartup'
 import { LanMeshSection } from './LanMeshSection'
 import { exportDiagnostics, recordDiagnostic } from '@/services/diagnostics'
 import { isUnencryptedRemoteEndpoint, sshTunnelSuggestion } from '@/lib/connectionSecurity'
@@ -874,6 +875,7 @@ export function SettingsModal() {
         </SettingsPanel>
         <SettingsPanel id="general">
           <div>
+            <EngineLoginStartup lang={curLang} />
             <Label text={t('theme', curLang)} />
             <div className="flex gap-2">
               {(['dark', 'light'] as const).map((th) => (

@@ -3,6 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const electronMock = vi.hoisted(() => {
   const handlers = new Map<string, (...args: unknown[]) => void>()
   const windows: MockBrowserWindow[] = []
+  const trays: MockTray[] = []
+  class MockTray {
+    handlers = new Map<string, (...args: any[]) => void>()
+    setToolTip = vi.fn()
+    popUpContextMenu = vi.fn()
+    on = vi.fn((event: string, handler: (...args: any[]) => void) => this.handlers.set(event, handler))
+    constructor() { trays.push(this) }
+  }
 
   class MockBrowserWindow {
     static getAllWindows = vi.fn(() => windows)
@@ -22,7 +30,7 @@ const electronMock = vi.hoisted(() => {
       isDestroyed: vi.fn(() => false),
     }
 
-    constructor() {
+    constructor(public options?: { show?: boolean }) {
       windows.push(this)
     }
   }
@@ -30,6 +38,8 @@ const electronMock = vi.hoisted(() => {
   return {
     handlers,
     windows,
+    trays,
+    Tray: MockTray,
     hasLock: true,
     app: {
       requestSingleInstanceLock: vi.fn(() => electronMock.hasLock),
@@ -39,6 +49,7 @@ const electronMock = vi.hoisted(() => {
       }),
       whenReady: vi.fn(() => new Promise<void>(() => {})),
       isReady: vi.fn(() => true),
+      getFileIcon: vi.fn(async () => ({})),
       exit: vi.fn(),
     },
     BrowserWindow: MockBrowserWindow,
@@ -57,7 +68,7 @@ const electronMock = vi.hoisted(() => {
     },
     Menu: {
       setApplicationMenu: vi.fn(),
-      buildFromTemplate: vi.fn(() => ({})),
+      buildFromTemplate: vi.fn((items: Array<{ id?: string; checked?: boolean; click?: (...args: any[]) => void }>) => ({ items, getMenuItemById: (id: string) => items.find(item => item.id === id) })),
     },
     net: {
       fetch: vi.fn(),
@@ -72,6 +83,7 @@ const electronMock = vi.hoisted(() => {
 
 vi.mock('electron', () => ({
   app: electronMock.app,
+  Tray: electronMock.Tray,
   BrowserWindow: electronMock.BrowserWindow,
   dialog: electronMock.dialog,
   ipcMain: electronMock.ipcMain,
@@ -125,8 +137,25 @@ vi.mock('./remoteSsh', () => ({
   readSshConfigHosts: vi.fn(async () => ['lab']),
 }))
 
+const engineMock = vi.hoisted(() => ({
+  userBundle: false,
+  isUserBundle: vi.fn(() => engineMock.userBundle),
+  bootstrapLocalEngine: vi.fn(async () => ({ phase: 'ready' })),
+  desktop: { running: false, stop: vi.fn(async () => {}) },
+}))
+const loginMock = vi.hoisted(() => ({
+  enabled: true, blockedBySystem: false,
+  initialize: vi.fn(),
+  get: vi.fn(() => ({ supported: engineMock.userBundle, enabled: loginMock.enabled, blockedBySystem: loginMock.blockedBySystem })),
+  set: vi.fn((value: unknown) => {
+    if (typeof value !== 'boolean') throw new TypeError('Invalid engine login setting')
+    loginMock.enabled = value
+    return loginMock.get()
+  }),
+}))
+vi.mock('./engine/loginItem', () => ({ EngineLoginItem: class { constructor() { return loginMock } } }))
 vi.mock('./engine/manager', () => ({
-  LocalEngineManager: class {},
+  LocalEngineManager: class { constructor() { return engineMock } },
 }))
 
 vi.mock('./appState', () => ({
@@ -158,6 +187,10 @@ describe('Electron single-instance lifecycle', () => {
     vi.resetModules()
     electronMock.handlers.clear()
     electronMock.windows.length = 0
+    electronMock.trays.length = 0
+    engineMock.userBundle = false
+    loginMock.enabled = true
+    loginMock.blockedBySystem = false
     electronMock.hasLock = true
     vi.clearAllMocks()
   })
@@ -259,6 +292,8 @@ describe('Electron single-instance lifecycle', () => {
 
     for (const channel of [
       'engine:bootstrap',
+      'engine:login-settings',
+      'engine:set-login-settings',
       'engine:bootstrap-state',
       'engine:status',
       'engine:start',
@@ -275,6 +310,51 @@ describe('Electron single-instance lifecycle', () => {
       await expect(handlers.get(channel)?.(subframe, 'mira-engine')).rejects.toThrow(/Invalid .* sender/)
       await expect(handlers.get(channel)?.(otherWindow, 'mira-engine')).rejects.toThrow(/Invalid .* sender/)
     }
+  })
+
+  it('shares Settings and tray changes and refreshes a system disable before showing the menu', async () => {
+    engineMock.userBundle = true
+    const { getLastDeploymentMode } = await import('./appState')
+    vi.mocked(getLastDeploymentMode).mockResolvedValue('remoteManual')
+    electronMock.app.whenReady.mockReturnValueOnce(Promise.resolve())
+    Object.assign(electronMock.app, { getPath: vi.fn(() => '/home/test') })
+    await import('./main')
+    await vi.waitFor(() => expect(electronMock.trays).toHaveLength(1))
+    const window = electronMock.windows[0] as unknown as { webContents: { mainFrame?: object; send: ReturnType<typeof vi.fn> } }
+    window.webContents.mainFrame = {}
+    const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
+    const handlers = new Map(vi.mocked(electronMock.ipcMain.handle).mock.calls as Array<[string, (...args: unknown[]) => unknown]>)
+    const menu = electronMock.Menu.buildFromTemplate.mock.results.at(-1)!.value
+    const item = menu.getMenuItemById('engine-login')!
+    expect(item.checked).toBe(true)
+    await handlers.get('engine:set-login-settings')!(event, false)
+    expect(item.checked).toBe(false)
+    expect(window.webContents.send).toHaveBeenLastCalledWith('engine:login-settings-changed', expect.objectContaining({ enabled: false }))
+    item.checked = true
+    item.click!(item)
+    expect(await handlers.get('engine:login-settings')!(event)).toMatchObject({ enabled: true })
+    loginMock.enabled = false; loginMock.blockedBySystem = true
+    electronMock.trays[0].handlers.get('right-click')!()
+    expect(item.checked).toBe(false)
+    expect(electronMock.trays[0].popUpContextMenu).toHaveBeenCalledWith(menu)
+    expect(engineMock.desktop.stop).not.toHaveBeenCalled()
+    expect(engineMock.bootstrapLocalEngine).not.toHaveBeenCalled()
+    await expect(handlers.get('engine:set-login-settings')!(event, 'yes')).rejects.toThrow('Invalid engine login setting')
+  })
+
+  it('prewarms Engine on explicit login startup even after a remote session, without showing the window', async () => {
+    engineMock.userBundle = true
+    const { getLastDeploymentMode } = await import('./appState')
+    vi.mocked(getLastDeploymentMode).mockResolvedValue('remoteManual')
+    electronMock.app.whenReady.mockReturnValueOnce(Promise.resolve())
+    Object.assign(electronMock.app, { getPath: vi.fn(() => '/home/test') })
+    const previous = process.argv
+    process.argv = [...previous, '--mira-background']
+    try {
+      await import('./main')
+      await vi.waitFor(() => expect(engineMock.bootstrapLocalEngine).toHaveBeenCalledOnce())
+      expect(electronMock.windows[0].options?.show).toBe(false)
+    } finally { process.argv = previous }
   })
 
   it('marks a clean shutdown when Windows ends the session', async () => {

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Tray, clipboard, crashReporter, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell } from 'electron'
 import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
 import { LocalEngineManager } from './engine/manager'
+import { EngineLoginItem } from './engine/loginItem'
 import { getLastDeploymentMode, getSshMiraPath, isDeploymentModeHint, setLastDeploymentMode, setSshMiraPath } from './appState'
 import { registerUpdateCheck, scheduleBootCheck } from './updateCheck'
 import { isMainFrameSender, readGatewayToken } from './engineToken'
@@ -43,6 +44,20 @@ if (hasSingleInstanceLock) {
 const engineManager = hasSingleInstanceLock ? new LocalEngineManager() : null
 let tray: Tray | null = null
 let quitting = false
+const engineLoginItem = new EngineLoginItem({
+  app, supported: () => engineManager?.isUserBundle?.() ?? false,
+  executable: () => process.execPath, userData: () => app.getPath('userData'),
+})
+let loginMenuItem: Electron.MenuItem | undefined
+
+function refreshEngineLoginSettings() {
+  const settings = engineLoginItem.get()
+  if (loginMenuItem) loginMenuItem.checked = settings.enabled
+  if (mainWindow && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send('engine:login-settings-changed', settings)
+  }
+  return settings
+}
 
 function showDesktop() {
   if (!mainWindow) createWindow()
@@ -65,24 +80,23 @@ async function setupWindowsTray(manager: LocalEngineManager) {
       })
     }
   })
-  const args = ['--mira-background']
-  const toggle = (openAtLogin: boolean) => app.setLoginItemSettings({ name: 'MIRA.UserDesktop', openAtLogin, args })
-  const { existsSync, writeFileSync } = await import('node:fs')
-  const flag = path.join(app.getPath('userData'), 'login-default-applied')
-  if (!existsSync(flag)) {
-    try {
-      toggle(true)
-      writeFileSync(flag, '1')
-    } catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
-  }
+  try { engineLoginItem.initialize() }
+  catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
   tray = new Tray(await app.getFileIcon(process.execPath))
   tray.setToolTip('MIRA')
   tray.on('click', showDesktop)
-  tray.setContextMenu(Menu.buildFromTemplate([
+  const menu = Menu.buildFromTemplate([
     { label: '打开 MIRA / Open', click: showDesktop },
-    { label: '登录后启动 / Open at login', type: 'checkbox',
-      checked: app.getLoginItemSettings({ args }).openAtLogin,
-      click: (item) => { try { toggle(item.checked) } catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) } } },
+    { id: 'engine-login', label: '登录后启动 / Open at login', type: 'checkbox',
+      checked: false,
+      click: (item) => {
+        try { engineLoginItem.set(item.checked) }
+        catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
+        finally {
+          try { refreshEngineLoginSettings() }
+          catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
+        }
+      } },
     { type: 'separator' },
     { label: '任务完成后退出 / Quit when idle', click: () => {
       void manager.desktop.stop(true).then(() => app.quit()).catch(() => showDesktop())
@@ -94,7 +108,16 @@ async function setupWindowsTray(manager: LocalEngineManager) {
       }) !== 1) return
       app.quit()
     } },
-  ]))
+  ])
+  loginMenuItem = menu.getMenuItemById('engine-login') ?? undefined
+  const refresh = () => {
+    try { refreshEngineLoginSettings() }
+    catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
+  }
+  refresh()
+  // Refresh immediately before opening, including Task Manager changes.
+  tray.on('right-click', () => { refresh(); tray?.popUpContextMenu(menu) })
+  app.on('browser-window-focus', refresh)
 }
 let mainWindow: BrowserWindow | null = null
 // Remote-SSH login prompts (password, passphrase, one-time code, unknown host
@@ -358,6 +381,15 @@ function initializeApp() {
     isTrustedMainFrame(event) ? readSshConfigHosts(app.getPath('home')) : []
   ))
   registerTeamServerIpc(ipcMain, teamServer, (event) => isTrustedMainFrame(event as IpcMainInvokeEvent))
+  ipcMain.handle('engine:login-settings', async (event) => {
+    requireTrustedMainFrame(event, 'engine')
+    return refreshEngineLoginSettings()
+  })
+  ipcMain.handle('engine:set-login-settings', async (event, enabled: unknown) => {
+    requireTrustedMainFrame(event, 'engine')
+    try { return engineLoginItem.set(enabled) }
+    finally { refreshEngineLoginSettings() }
+  })
   ipcMain.handle('engine:bootstrap-state', async (event) => {
     requireTrustedMainFrame(event, 'engine')
     return engineManager.getState()
@@ -430,14 +462,13 @@ function initializeApp() {
     })
   }
   registerUpdateCheck(() => mainWindow)
-  // Pre-warm the bundled local engine only when the user's last session used
-  // local mode (or on first run, where the hint is absent and the bundle
-  // defaults to local). In remote mode we skip it so the app doesn't
-  // install/start a local service the user isn't connecting to — the renderer
-  // still drives the actual connection from its persisted deploymentMode.
+  // Ordinary launches pre-warm only the last local connection (or first run).
+  // Explicit Windows login startup also warms Engine after a remote session;
+  // the renderer still selects its connection from the persisted deploymentMode.
   void (async () => {
     const lastMode = await getLastDeploymentMode()
-    if (lastMode !== null && lastMode !== 'localBundle') return
+    const loginLaunch = engineManager.isUserBundle?.() && process.argv.includes('--mira-background')
+    if (lastMode !== null && lastMode !== 'localBundle' && !loginLaunch) return
     await engineManager.bootstrapLocalEngine().catch((error) => logDesktopEvent('engine.prewarm_failed', {}, error))
   })()
   createWindow()

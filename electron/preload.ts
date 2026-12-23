@@ -55,6 +55,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('team-server:session-changed', wrapped)
     return () => ipcRenderer.removeListener('team-server:session-changed', wrapped)
   },
+  getEngineLoginSettings: () => ipcRenderer.invoke('engine:login-settings'),
+  setEngineLoginSettings: (enabled: boolean) => ipcRenderer.invoke('engine:set-login-settings', enabled),
+  onEngineLoginSettings: (listener: (state: import('../src/types/engineLogin').EngineLoginSettings) => void) => {
+    const wrapped = (_event: IpcRendererEvent, state: import('../src/types/engineLogin').EngineLoginSettings) => listener(state)
+    ipcRenderer.on('engine:login-settings-changed', wrapped)
+    return () => ipcRenderer.removeListener('engine:login-settings-changed', wrapped)
+  },
   getLocalEngineStatus: () => ipcRenderer.invoke('engine:status'),
   installLocalEngineService: () => ipcRenderer.invoke('engine:install-service'),
   startLocalEngine: () => ipcRenderer.invoke('engine:start'),

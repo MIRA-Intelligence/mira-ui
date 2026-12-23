@@ -148,7 +148,7 @@ npm run dist:all
 
 `MiraUI-bundle` is the local-first desktop flavor. It ships a bundled `mira-engine`, runs the Windows gateway under the signed-in user, and exposes the local runtime config inside the UI.
 
-By default the bundle build script downloads the platform-specific `mira-engine` asset directly from the `MIRA-Intelligence/mira` GitHub Releases feed. Windows uses the PyInstaller one-dir release zip (`mira-engine-windows-x86_64.zip`) and installs the launcher from `bundled-engine/win32/mira-engine/mira-engine.exe`; macOS/Linux keep a single bundled executable. On Windows the desktop owns the Engine process, keeps it warm in the system tray and offers an opt-out for login startup. Quit MIRA from the tray before updating. No service registration or elevation is required. You can override the sources with:
+By default the bundle build script downloads the platform-specific `mira-engine` asset directly from the `MIRA-Intelligence/mira` GitHub Releases feed. Windows uses the PyInstaller one-dir release zip (`mira-engine-windows-x86_64.zip`) and installs the launcher from `bundled-engine/win32/mira-engine/mira-engine.exe`; macOS/Linux keep a single bundled executable. On Windows the desktop owns the Engine process, keeps it warm in the system tray and offers a login-startup switch in **Settings → General** and the tray. Changes save immediately and reflect Windows Task Manager startup settings. Signing in starts Engine in the background without opening the main window; turning the option off leaves current tasks running. Quit MIRA from the tray before updating. No service registration or elevation is required. You can override the sources with:
 
 ```bash
 # Use a specific mira release asset

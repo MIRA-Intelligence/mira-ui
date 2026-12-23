@@ -12,6 +12,9 @@ interface ImportMeta {
 interface Window {
   electronAPI?: {
     platform: string
+    getEngineLoginSettings?: () => Promise<import('./types/engineLogin').EngineLoginSettings>
+    setEngineLoginSettings?: (enabled: boolean) => Promise<import('./types/engineLogin').EngineLoginSettings>
+    onEngineLoginSettings?: (listener: (state: import('./types/engineLogin').EngineLoginSettings) => void) => () => void
     onDesktopState?: (listener: (status: import('./services/desktop').LocalEngineBootstrapState) => void) => () => void
     recordDiagnostic?: (record: import('./lib/diagnosticPrivacy').DiagnosticEvent) => void
     exportDiagnostics?: (options?: { includeLocalEngine?: boolean }) => Promise<string | null>
