@@ -10,7 +10,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     env:
-      MIRA_UI_BUNDLE_VERSION: 0.7.1-dev.migration.4
+      MIRA_UI_BUNDLE_VERSION: 0.7.1-dev.migration.5
       MIRA_ENGINE_RELEASE_TAG: v0.7.0
       MIRA_EXPECT_ENGINE_VERSION: 0.7.0
     steps:

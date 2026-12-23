@@ -71,11 +71,15 @@ try {
   Assert (!(Test-Path $journal)) 'Fresh installation unexpectedly created a migration journal'
 
   $dir = New-Legacy
+  $deepFile = Join-Path $dir (('x' * 100) + '\' + ('y' * 100) + '.txt')
+  New-Item -ItemType Directory (Split-Path $deepFile) -Force | Out-Null
+  [IO.File]::WriteAllText($deepFile, 'deep payload survives recovery')
   Invoke-Helper 'migrate'
   Assert (!(Test-Path "$dir\MIRA.exe")) 'Old per-user app survived migration'
   Assert (!(Test-Path $unsafeHook)) 'Old service hook executed during uninstall'
   Invoke-Helper 'rollback'
   Assert (Test-Path "$dir\MIRA.exe") 'Cancelled install did not restore the old app'
+  Assert ([IO.File]::ReadAllText($deepFile) -eq 'deep payload survives recovery') 'Long-path payload was not restored'
   Invoke-Helper 'migrate'
   Invoke-Helper 'commit'
   Assert (!(Test-Path $journal)) 'Successful migration left an active journal'

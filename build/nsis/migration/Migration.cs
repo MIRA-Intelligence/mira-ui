@@ -463,6 +463,10 @@ namespace Mira.Installer {
         }
         [STAThread]
         public static int Main(string[] args) {
+            // PyInstaller dependencies can exceed MAX_PATH once copied into a recovery backup.
+            // Opt in on the installed Framework runtime without changing machine-wide policy.
+            AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+            AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
             Silent = args.Contains("--silent");
             try {
                 bool worker = args.Length > 0 && (args[0] == "cleanup" || args[0] == "restore");

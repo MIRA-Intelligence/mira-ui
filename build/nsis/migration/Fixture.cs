@@ -31,6 +31,8 @@ class FixtureService : ServiceBase {
 class Fixture {
     [STAThread]
     static int Main() {
+        AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+        AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
         string name = Path.GetFileName(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName);
         if (name.Equals("MIRA.exe", StringComparison.OrdinalIgnoreCase)) {
             var form = new Form { Text = "MIRA migration fixture" };
