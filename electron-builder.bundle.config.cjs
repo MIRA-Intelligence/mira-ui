@@ -3,7 +3,7 @@ const path = require('node:path')
 const platformDir = process.platform === 'win32' ? 'win32' : process.platform === 'darwin' ? 'darwin' : 'linux'
 
 module.exports = {
-  appId: 'com.projectmira.miraui.bundle',
+  appId: process.platform === 'win32' ? 'com.projectmira.miraui.user' : 'com.projectmira.miraui.bundle',
   productName: 'MIRA',
   directories: {
     output: 'release-bundle',
@@ -17,6 +17,7 @@ module.exports = {
     'build/icon.png',
   ],
   extraResources: [
+    ...(process.platform === 'win32' ? [{ from: 'build/nsis/user-engine.json', to: 'user-engine.json' }] : []),
     {
       from: path.join(__dirname, 'bundled-engine', platformDir),
       to: path.join('bundled-engine', platformDir),
@@ -51,10 +52,11 @@ module.exports = {
   },
   nsis: {
     artifactName: '${productName}-bundle-${version}-${os}-${arch}-setup.${ext}',
-    oneClick: false,
-    perMachine: true,
-    allowElevation: true,
+    include: 'build/nsis/user-engine.nsh',
+    oneClick: true,
+    perMachine: false,
+    allowElevation: false,
     allowToChangeInstallationDirectory: false,
-    include: 'build/nsis/bundle-service.nsh',
+    runAfterFinish: true,
   },
 }

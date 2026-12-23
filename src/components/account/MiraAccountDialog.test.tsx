@@ -96,6 +96,104 @@ describe('MiraAccountDialog', () => {
     expect(engine.calls('/account/use-mira-ai')).toHaveLength(0)
   })
 
+  function configuredDesktop() {
+    const storage = installLocalStorage()
+    vi.stubGlobal('electronAPI', { platform: 'darwin' })
+    useSettingsStore.setState({ engineStatus: 'compatible', engineSetupCode: null })
+    return storage
+  }
+
+  it.each(['signedIn', 'signedOut', 'disabled'] as const)('shows highlights once without model setup for a configured %s desktop', phase => {
+    const storage = configuredDesktop()
+    useAccountStore.setState({ phase })
+    const first = render(<MiraAccountDialog />)
+    const video = screen.getByLabelText('Meet Mira in 24 seconds')
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: t('accountSignInMira', 'en') })).toBeNull()
+    expect(screen.queryByRole('button', { name: t('onboardingOwnKey', 'en') })).toBeNull()
+    fireEvent.timeUpdate(video, { target: { currentTime: 12.3 } })
+    expect(screen.getByRole('heading', { name: 'Paper2MCP' })).toBeVisible()
+    expect(storage.has('mira.welcomeVideoSeen')).toBe(false)
+    fireEvent.ended(video)
+    expect(storage.get('mira.welcomeVideoSeen')).toBe('{"v0.7.0":true}')
+    expect(screen.queryByText(/connect a model|your own API key/i)).toBeNull()
+    expect(screen.getByText('Start a chat or resume your project')).toBeVisible()
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://mira-intelligence.com/academy')
+    fireEvent.click(screen.getByRole('button', { name: 'Try it now' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(useUiStore.getState().providersOpen).toBe(false)
+    first.unmount()
+    render(<MiraAccountDialog />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it.each(['welcomeSkip', 'cancel'] as const)('remembers %s and retains older video tags on upgrade', action => {
+    const storage = configuredDesktop()
+    storage.set('mira.welcomeVideoSeen', '{"v0.6.0":true}')
+    const first = render(<MiraAccountDialog />)
+    fireEvent.click(screen.getByRole('button', { name: t(action, 'en') }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(JSON.parse(storage.get('mira.welcomeVideoSeen')!)).toEqual({ 'v0.6.0': true, 'v0.7.0': true })
+    first.unmount()
+    render(<MiraAccountDialog />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('migrates the original seen flag without reopening the same video', () => {
+    const storage = configuredDesktop()
+    storage.set('mira.welcomeVideoSeen', '1')
+    render(<MiraAccountDialog />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(storage.get('mira.welcomeVideoSeen')).toBe('{"v0.7.0":true}')
+  })
+
+  it('waits for a ready engine and allows manual playback with reduced motion', () => {
+    const storage = configuredDesktop()
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    useSettingsStore.setState({ engineStatus: 'unknown', language: 'zh' })
+    const first = render(<MiraAccountDialog />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    act(() => useSettingsStore.setState({ engineStatus: 'compatible' }))
+    const player = screen.getByLabelText('24 秒认识 Mira') as HTMLVideoElement
+    expect(player).toHaveAttribute('poster')
+    expect(player).not.toHaveAttribute('autoplay')
+    const play = vi.spyOn(player, 'play').mockResolvedValue()
+    fireEvent.click(screen.getByRole('button', { name: '播放' }))
+    expect(play).toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '开声' }))
+    expect(player.muted).toBe(false)
+    first.unmount()
+    expect(storage.has('mira.welcomeVideoSeen')).toBe(false)
+    render(<MiraAccountDialog />)
+    fireEvent.error(screen.getByLabelText('24 秒认识 Mira'))
+    expect(screen.queryByText(t('onboardingBody', 'zh'))).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '立即体验' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('does not overlap Settings or reopen a video completed there', () => {
+    const storage = configuredDesktop()
+    useSettingsStore.setState({ settingsOpen: true })
+    render(<MiraAccountDialog />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    storage.set('mira.welcomeVideoSeen', '{"v0.7.0":true}')
+    act(() => useSettingsStore.setState({ settingsOpen: false }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('keeps setup available after an upgrade with a new video and records closing it', () => {
+    const storage = installLocalStorage()
+    storage.set('mira.welcomeVideoSeen', '{"v0.6.0":true}')
+    vi.stubGlobal('electronAPI', { platform: 'win32' })
+    render(<MiraAccountDialog />)
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(screen.getByLabelText('Meet Mira in 24 seconds')).toBeVisible()
+    expect(screen.getByRole('button', { name: t('onboardingOwnKey', 'en') })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: t('cancel', 'en') }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(JSON.parse(storage.get('mira.welcomeVideoSeen')!)).toEqual({ 'v0.6.0': true, 'v0.7.0': true })
+  })
+
   it('keeps desktop setup actionable after skipping and remembers that choice on remount', () => {
     installLocalStorage()
     vi.stubGlobal('electronAPI', { platform: 'win32' })
@@ -117,6 +215,7 @@ describe('MiraAccountDialog', () => {
     installLocalStorage()
     vi.stubGlobal('electronAPI', { platform: 'win32' })
     render(<MiraAccountDialog />)
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
     const video = screen.getByLabelText(t('welcomeVideo', 'en')) as HTMLVideoElement
     const pause = vi.spyOn(video, 'pause').mockImplementation(() => {})
     const signIn = screen.getByRole('button', { name: t('accountSignInMira', 'en') })
@@ -141,6 +240,9 @@ describe('MiraAccountDialog', () => {
     expect(screen.getByRole('button', { name: t('accountSignInMira', 'en') })).toBe(signIn)
     expect(screen.getByRole('button', { name: t('onboardingOwnKey', 'en') })).toBe(key)
     fireEvent.click(key)
+    expect(localStorage.getItem('mira.welcomeVideoSeen')).toBe('{"v0.7.0":true}')
+    act(() => useSettingsStore.setState({ engineStatus: 'compatible' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(useUiStore.getState().providersOpen).toBe(true)
   })
 
@@ -172,6 +274,7 @@ describe('MiraAccountDialog', () => {
     await settle()
     expect(screen.getByLabelText(t('accountLoginCodeLabel', 'en'))).toBeInTheDocument()
     expect(screen.queryByRole('img')).toBeNull()
+    expect(localStorage.getItem('mira.welcomeVideoSeen')).toBe('{"v0.7.0":true}')
   })
 
   it('shows when the API key is missing too', () => {

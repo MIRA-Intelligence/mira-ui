@@ -183,3 +183,12 @@ it('does not steal focus or select background voice chats during do not disturb'
   expect(useChatStore.getState().activeChatId).toBe(original)
   expect(useGlobalVoiceStore.getState().phase).toBe('idle')
 })
+
+it('ignores a queued native start while the user is recording a shortcut', async () => {
+  useGlobalVoiceStore.setState({ shortcutRecording: true })
+  try {
+    controller.press(); await tick()
+    expect(fake.captures).toHaveLength(0)
+    expect(fake.send).not.toHaveBeenCalled()
+  } finally { useGlobalVoiceStore.setState({ shortcutRecording: false }) }
+})

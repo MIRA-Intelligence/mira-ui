@@ -1,3 +1,4 @@
+import { localApiUrl } from '@/lib/localEndpoint'
 import { useEffect, useRef, useState } from 'react'
 import { getLocalEngineStatus, hasDesktopEngineManager, restartLocalEngine, startLocalEngine, stopLocalEngine, type LocalEngineStatusResult } from '@/services/desktop'
 import { probeEngineCompatibility } from '@/services/engine'
@@ -83,7 +84,7 @@ export function EngineLifecycleControls({ busy, onBusyChange, onStatusChange }: 
         if (!payload.running || payload.healthy === false) {
           throw new Error(zh ? '引擎尚未通过健康检查。' : 'Engine has not passed its health check.')
         }
-        const probe = await probeEngineCompatibility('http://127.0.0.1:18790/api')
+        const probe = await probeEngineCompatibility(localApiUrl())
         if (activeLocal) {
           useSettingsStore.getState().setEngineBootstrap({ status: probe.status, message: probe.message, version: probe.version, uptimeSeconds: probe.uptimeSeconds, setupCode: probe.setupCode })
           useSettingsStore.getState().setLocalEngineBootstrap({ phase: probe.status === 'unreachable' ? 'error' : 'ready', message: probe.message, operation: null })

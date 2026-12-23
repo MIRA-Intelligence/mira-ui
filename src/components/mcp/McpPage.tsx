@@ -7,6 +7,7 @@ import { Field, inputClass, parsePairs, primaryButton, secondaryButton, textarea
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useConnectedEngine } from '@/hooks/useConnectedEngine'
+import { useAgentStore } from '@/stores/agentStore'
 import { useUiStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useMcpStore } from '@/stores/mcpStore'
@@ -102,7 +103,6 @@ export function McpPage() {
   const open = useUiStore((s) => s.mcpOpen)
   const close = useUiStore((s) => s.closeMcp)
   const lang = useSettingsStore((s) => s.language)
-  const apiUrl = useSettingsStore((s) => s.apiUrl)
   const binding = useConnectedEngine()
   useEffect(() => {
     if (binding) return useMcpStore.getState().clearTests
@@ -123,10 +123,24 @@ export function McpPage() {
   const [selected, setSelected] = useState<Selection | null>(null)
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      setSelected(null)
+      setFilter('all')
+      setQuery('')
+    }
+  }, [open])
+
+  // Local service restarts can reuse the same URL. Wait for the current engine.
+  useEffect(() => {
+    if (!open || !binding) return
     clearError()
-    void load()
-  }, [open, apiUrl, load, clearError])
+    const { signal } = binding.engine
+    void load(signal)
+    // A running service can also reconnect without a desktop bootstrap.
+    return useAgentStore.subscribe((state, previous) => {
+      if (state.connected && !previous.connected && !signal.aborted) void load(signal)
+    })
+  }, [open, binding, load, clearError])
 
   const cards = useMemo(() => buildCards(servers, catalog, lang), [servers, catalog, lang])
   // Each dialog starts without an error left over from an earlier action.
@@ -155,7 +169,7 @@ export function McpPage() {
         return
       }
       // Other servers may have changed since this snapshot was taken.
-      void load()
+      void load(binding.engine.signal)
     }
     if (foreground || notified.current === job) return
     notified.current = job.state === 'succeeded' ? null : job
@@ -291,7 +305,11 @@ export function McpPage() {
             }
             openDialog(null)
           }}
-          onSelect={setSelected}
+          onSelect={(next) => {
+            setFilter('all')
+            setQuery('')
+            setSelected(next)
+          }}
         />
       )}
     </FullScreenPage>
@@ -433,6 +451,7 @@ function McpDialog({
           engine={binding.engine}
           tracker={tracker}
           lang={lang}
+          onInstallError={() => useMcpStore.getState().load(binding.engine.signal)}
           onInstalled={(name) => onSelect({ kind: 'server', name })}
         />
       : <p role="status">{t('settingsConnectEngine', lang)}</p>

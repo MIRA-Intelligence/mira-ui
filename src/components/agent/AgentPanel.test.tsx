@@ -107,7 +107,8 @@ describe('AgentPanel keyboard behavior', () => {
     expect(control?.querySelector('span[aria-hidden="true"]')).toBeNull()
     fireEvent.change(picker, { target: { value: 'ultra' } })
     await waitFor(() => expect(picker).toHaveValue('ultra'))
-    expect(control?.querySelector('span[aria-hidden="true"]')).toHaveTextContent('ultra')
+    expect(control).toHaveAttribute('title', expect.stringContaining('Reasoning effort · ultra'))
+    expect(control?.querySelector('span[aria-hidden="true"]')).toBeNull()
     expect(save).toHaveBeenNthCalledWith(1, { runtime: { reasoning_effort: 'ultra' } }, apiUrl, expect.any(AbortSignal))
     fireEvent.change(picker, { target: { value: '' } })
     await waitFor(() => expect(picker).toHaveValue(''))
@@ -435,8 +436,8 @@ describe('AgentPanel keyboard behavior', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Select a skill for this task' }))
     fireEvent.click(screen.getByRole('button', { name: '$mrstation' }))
     if (appMode === 'normal') {
-      expect(within(screen.getByTestId('busy-actions')).getByRole('combobox')).toBeDisabled()
-      expect(within(screen.getByTestId('busy-actions')).getByRole('combobox')).toHaveValue('queue')
+      expect(screen.getByRole('button', { name: 'Steer' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Queue' })).toHaveAttribute('aria-pressed', 'true')
     } else {
       expect(screen.queryByTestId('busy-actions')).toBeNull()
     }
@@ -892,16 +893,18 @@ describe('AgentPanel keyboard behavior', () => {
       } },
     })
     render(<AgentPanel />)
-    expect(screen.queryByTestId('busy-actions')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Steer' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Queue' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Interrupt' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeVisible()
     const question = '为什么‘Select source-backed tools’失败了？'
     const ids = new Set(['writer'])
     for (const [action, label] of [
       ['steer', 'Steer'], ['queue', 'Queue'],
     ] as const) {
+      expect(screen.getByRole('button', { name: 'Steer' })).toHaveAttribute('aria-pressed', 'true')
+      fireEvent.click(screen.getByRole('button', { name: label }))
       fireEvent.change(screen.getByRole('textbox'), { target: { value: question } })
-      const choice = within(screen.getByTestId('busy-actions')).getByRole('combobox')
-      expect(choice).toHaveValue('steer')
-      fireEvent.change(choice, { target: { value: action } })
       fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
       const msg = send.mock.calls[send.mock.calls.length - 1][0]
       expect(msg).toMatchObject({ type: 'message', session_id, loop_mode: 'normal', content: question, busy_action: action })
@@ -910,7 +913,8 @@ describe('AgentPanel keyboard behavior', () => {
       ids.add(msg.turn_id!)
       if (action === 'queue') expect(msg).not.toHaveProperty('target_turn_id')
       else expect(msg.target_turn_id).toBe('writer')
-      expect(screen.queryByTestId('busy-actions')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Steer' })).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getByRole('button', { name: 'Queue' })).toBeVisible()
       act(() => receive({
         type: 'response', session_id, content: `reply: ${action}`,
         metadata: { _side_reply: true, turn_id: msg.turn_id, busy_action: action, parent_turn_id: 'writer' },
@@ -935,7 +939,7 @@ describe('AgentPanel keyboard behavior', () => {
     render(<AgentPanel />)
     send.mockClear() // Ignore the initial session bind.
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '改问一个新问题' } })
-    fireEvent.change(within(screen.getByTestId('busy-actions')).getByRole('combobox'), { target: { value: 'interrupt' } })
+    fireEvent.click(screen.getByRole('button', { name: '打断' }))
     expect(screen.getByText(/发送时停止当前任务/)).toBeVisible()
     expect(send).not.toHaveBeenCalled()
     fireEvent.click(screen.getByTestId('agent-send'))
@@ -952,7 +956,7 @@ describe('AgentPanel keyboard behavior', () => {
     })
     expect(screen.getByTestId('agent-stop')).toBeEnabled()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'next instruction' } })
-    expect(within(screen.getByTestId('busy-actions')).getByRole('combobox')).toHaveValue('steer')
+    expect(screen.getByRole('button', { name: '调整' })).toHaveAttribute('aria-pressed', 'true')
     expect(useAgentStore.getState().activeTurnIdBySession[session_id]).toBe(message.turn_id)
   })
 
@@ -977,12 +981,12 @@ describe('AgentPanel keyboard behavior', () => {
       fireEvent.click(screen.getByTestId('agent-send'))
       return send.mock.calls[send.mock.calls.length - 1][0]
     }
-    expect(screen.queryByTestId('busy-actions')).toBeNull()
+    expect(screen.getByRole('button', { name: '调整' })).toHaveAttribute('aria-pressed', 'true')
     expect(submit('@Critic rewrite the results')).toMatchObject({
       busy_action: 'steer', agent_profile: 'team', target_turn_id: 'restored',
     })
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Next' } })
-    fireEvent.change(within(screen.getByTestId('busy-actions')).getByRole('combobox'), { target: { value: 'queue' } })
+    fireEvent.click(screen.getByRole('button', { name: '排队' }))
     const queued = submit('Next')
     expect(queued.busy_action).toBe('queue')
     expect(queued).not.toHaveProperty('target_turn_id')
@@ -1003,7 +1007,7 @@ describe('AgentPanel keyboard behavior', () => {
       store.handleWsMessage({ type: 'turn_started', session_id, content: '', metadata: { turn_id: queued.turn_id } })
     })
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Add a note' } })
-    expect(within(screen.getByTestId('busy-actions')).getByRole('combobox')).toHaveValue('steer')
+    expect(screen.getByRole('button', { name: '调整' })).toHaveAttribute('aria-pressed', 'true')
     expect(submit('Add a note')).toMatchObject({ busy_action: 'steer', target_turn_id: queued.turn_id })
     fireEvent.click(screen.getByTestId('agent-stop'))
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'stop', turn_id: queued.turn_id }))
@@ -1022,12 +1026,13 @@ describe('AgentPanel keyboard behavior', () => {
     render(<AgentPanel />)
     const input = screen.getByRole('textbox')
     fireEvent.change(input, { target: { value: '/help' } })
-    expect(within(screen.getByTestId('busy-actions')).getByRole('combobox')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Steer' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Queue' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText('Commands, skills and attachments run as queued tasks')).toBeVisible()
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ busy_action: 'queue', content: '/help' }))
     fireEvent.change(input, { target: { value: '/tmp/example.md is missing' } })
-    expect(screen.getByRole('option', { name: 'Interrupt' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Interrupt' })).toBeDisabled()
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ busy_action: 'steer' }))
     expect(send.mock.calls.every(([msg]) => msg.target_turn_id === undefined)).toBe(true)
@@ -1153,7 +1158,7 @@ describe('AgentPanel knowledge bases', () => {
     useProjectStore.setState({ selectedTaskId: 'PRJ-0001', mode: 'manual', agentProfile: 'research' })
     render(<AgentPanel />)
 
-    expect(screen.getByRole('button', { name: 'Knowledge' })).toHaveTextContent('1')
+    expect(screen.getByRole('button', { name: 'Knowledge' })).toHaveAttribute('title', 'Knowledge · Specs')
     const textarea = screen.getByRole('textbox')
     fireEvent.change(textarea, { target: { value: 'hello' } })
     fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter', shiftKey: false })

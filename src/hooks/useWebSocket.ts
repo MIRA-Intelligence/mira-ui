@@ -1,3 +1,4 @@
+import { localApiUrl, localWsUrl, adoptLocalEndpoint } from '@/lib/localEndpoint'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { useSkillHistoryStore } from '@/stores/skillHistoryStore'
 import { useTokenUsageStore } from '@/stores/tokenUsageStore'
@@ -22,7 +23,7 @@ import {
   onRemoteSshStatus,
   tunnelEndpoints,
 } from '@/services/remoteSsh'
-import { forgetRemoteSshToken } from '@/services/engineAuth'
+import { forgetDesktopEngineToken, forgetRemoteSshToken } from '@/services/engineAuth'
 import { useRemoteSshStore } from '@/stores/remoteSshStore'
 import { remoteSshMessage } from '@/lib/remoteSshMessages'
 import {
@@ -189,6 +190,26 @@ export function useWebSocket() {
       }
     }
 
+    const updateEndpoint = (state: LocalEngineBootstrapState) => {
+      if (disposed || !state.runtimeMode || deploymentMode !== 'localBundle') return
+      if (state.phase === 'ready') {
+        const endpoint = adoptLocalEndpoint(state.healthUrl)
+        if (endpoint.apiUrl !== useSettingsStore.getState().apiUrl) useSettingsStore.setState(endpoint)
+      }
+    }
+    const unsubscribeDesktop = window.electronAPI?.onDesktopState?.((state) => {
+      if (disposed || deploymentMode !== 'localBundle') return
+      updateEndpoint(state)
+      if (state.phase === 'error' || state.phase === 'idle') {
+        forgetDesktopEngineToken()
+        setConnected(false)
+        setEngineBootstrap({ status: 'unreachable', message: state.message, version: null })
+      } else if (state.phase === 'ready' && useSettingsStore.getState().engineStatus === 'unreachable') {
+        void probeEngineCompatibility(localApiUrl()).then((probe) => {
+          if (!disposed) setEngineBootstrap({ status: probe.status, message: probe.message, version: probe.version, setupCode: probe.setupCode })
+        })
+      }
+    })
     const applyLocalState = (localState: LocalEngineBootstrapState) => {
       setLocalEngineBootstrap({
         phase: localState.phase,
@@ -205,7 +226,7 @@ export function useWebSocket() {
         const lang = useSettingsStore.getState().language
         const localBundle = deploymentMode === 'localBundle'
         const safeApiUrl = localBundle
-          ? 'http://127.0.0.1:18790/api'
+          ? localApiUrl()
           : (typeof apiUrl === 'string' ? apiUrl : 'http://127.0.0.1:18790/api')
 
         if (deploymentMode === 'remoteSsh') {
@@ -318,6 +339,7 @@ export function useWebSocket() {
           const localState = await bootstrapPromise
           clearBootstrapPoll()
           if (!localState || disposed) return
+          updateEndpoint(localState)
           applyLocalState(localState)
           if (localState.phase !== 'ready') {
             setEngineBootstrap({
@@ -331,7 +353,7 @@ export function useWebSocket() {
           }
         }
 
-        const probe = await probeEngineCompatibility(safeApiUrl)
+        const probe = await probeEngineCompatibility(localBundle ? localApiUrl() : safeApiUrl)
         if (disposed) return
 
         setEngineBootstrap({
@@ -366,13 +388,14 @@ export function useWebSocket() {
 
     return () => {
       disposed = true
+      unsubscribeDesktop?.()
       clearBootstrapPoll()
     }
   }, [apiUrl, deploymentMode, sshHost, sshMiraCommand, sshEpoch, serverUrl, teamServerEpoch, setConnected, setConnectionMessage, setEngineBootstrap, setLocalEngineBootstrap])
 
   useEffect(() => {
     const localBundle = deploymentMode === 'localBundle'
-    const safeWsUrl = localBundle ? 'ws://127.0.0.1:18790/ws' : wsUrl
+    const safeWsUrl = localBundle ? localWsUrl() : wsUrl
 
     if (!safeWsUrl || !safeWsUrl.trim()) {
       const lang = useSettingsStore.getState().language

@@ -15,6 +15,7 @@ interface Window {
     onTrayCommand?: (listener: (request: import('./lib/desktopTray').TrayRequest) => void) => () => void
     replyTray?: (reply: import('./lib/desktopTray').TrayReply) => void
     configureGlobalVoice?: (options: { enabled: boolean; shortcut: import('./lib/globalVoiceShortcut').GlobalVoiceShortcut }) => Promise<import('./lib/globalVoiceShortcut').GlobalVoiceRegistration>
+    setGlobalVoiceShortcutEditing?: (editing: boolean) => Promise<import('./lib/globalVoiceShortcut').GlobalVoiceRegistration>
     updateGlobalVoiceState?: (state: import('./lib/globalVoiceShortcut').GlobalVoiceHud) => void
     revealMainWindow?: () => Promise<void>
     globalVoicePermission?: (request: boolean) => Promise<'granted' | 'required' | 'unavailable'>
@@ -22,6 +23,10 @@ interface Window {
     voiceFnAvailable?: () => Promise<boolean>
     onVoiceFn?: (listener: (event: 'down' | 'up' | 'chord' | 'blur') => void) => () => void
     platform: string
+    getEngineLoginSettings?: () => Promise<import('./types/engineLogin').EngineLoginSettings>
+    setEngineLoginSettings?: (enabled: boolean) => Promise<import('./types/engineLogin').EngineLoginSettings>
+    onEngineLoginSettings?: (listener: (state: import('./types/engineLogin').EngineLoginSettings) => void) => () => void
+    onDesktopState?: (listener: (status: import('./services/desktop').LocalEngineBootstrapState) => void) => () => void
     systemLanguage?: string
     recordDiagnostic?: (record: import('./lib/diagnosticPrivacy').DiagnosticEvent) => void
     exportDiagnostics?: (options?: { includeLocalEngine?: boolean }) => Promise<string | null>

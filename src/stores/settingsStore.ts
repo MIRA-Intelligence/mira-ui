@@ -1,3 +1,4 @@
+import { localApiUrl, localWsUrl } from '@/lib/localEndpoint'
 import { trayPreferences, type TrayPreferences } from '@/lib/desktopTray'
 import { DEFAULT_GLOBAL_VOICE_SHORTCUT, normalizeGlobalVoiceShortcut, type GlobalVoiceShortcut } from '@/lib/globalVoiceShortcut'
 import { create } from 'zustand'
@@ -47,14 +48,6 @@ export interface EngineProfile {
 const GATEWAY_PORT = 18790
 const DEFAULT_WORKSPACE_PATH = '~/.mira/workspace'
 const LOCAL_ENGINE_HOST = '127.0.0.1'
-
-function localApiUrl(): string {
-  return `http://${LOCAL_ENGINE_HOST}:${GATEWAY_PORT}/api`
-}
-
-function localWsUrl(): string {
-  return `ws://${LOCAL_ENGINE_HOST}:${GATEWAY_PORT}/ws`
-}
 
 function defaultRemoteApiUrl(): string {
   const rawHost = typeof window !== 'undefined' ? window.location.hostname : ''

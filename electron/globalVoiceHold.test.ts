@@ -5,7 +5,7 @@ import { DEFAULT_GLOBAL_VOICE_SHORTCUT } from '../src/lib/globalVoiceShortcut'
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 function fixture() {
-  const keys = { allowed: vi.fn(() => true), held: vi.fn(() => true), request: vi.fn(() => true) }
+  const keys = { allowed: vi.fn(() => true), resolve: vi.fn(() => 49), held: vi.fn(() => true), request: vi.fn(() => true) }
   const emit = vi.fn()
   return { keys, emit, hold: new GlobalVoiceHold(keys, emit) }
 }
@@ -51,5 +51,32 @@ it('bounds a missing release to five minutes and waits for a fresh press', () =>
   hold.press(DEFAULT_GLOBAL_VOICE_SHORTCUT)
   expect(emit.mock.calls).toEqual([['start'], ['limit']])
   hold.dispose()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('resolves a custom key once per hold and polls the same physical key until release', () => {
+  const { keys, emit, hold } = fixture()
+  keys.resolve.mockReturnValue(40)
+  hold.press('Control+Shift+K')
+  vi.advanceTimersByTime(60)
+  expect(keys.resolve).toHaveBeenCalledExactlyOnceWith('K')
+  expect(keys.held).toHaveBeenLastCalledWith(40, 3)
+  keys.held.mockReturnValue(false); vi.advanceTimersByTime(20)
+  expect(emit.mock.calls).toEqual([['start'], ['stop']])
+})
+it('rearming after shortcut editing waits for release and a fresh physical press', () => {
+  const { keys, emit, hold } = fixture()
+  hold.press('F10', true); hold.press('F10'); vi.advanceTimersByTime(60)
+  expect(emit).not.toHaveBeenCalled()
+  keys.held.mockReturnValue(false); vi.advanceTimersByTime(20)
+  expect(emit).not.toHaveBeenCalled()
+  keys.held.mockReturnValue(true); hold.press('F10')
+  expect(emit.mock.calls).toEqual([['start']])
+  hold.dispose()
+})
+it('never records an unresolved layout key', () => {
+  const { keys, emit, hold } = fixture()
+  keys.resolve.mockReturnValue(-1); hold.press('Control+Shift+K')
+  expect(emit).not.toHaveBeenCalled()
   expect(vi.getTimerCount()).toBe(0)
 })

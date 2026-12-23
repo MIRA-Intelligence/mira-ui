@@ -1,5 +1,6 @@
+import { localApiUrl, localWsUrl } from '@/lib/localEndpoint'
 import type { TrayPreferences } from '@/lib/desktopTray'
-import { DEFAULT_GLOBAL_VOICE_SHORTCUT, type GlobalVoiceShortcut } from '@/lib/globalVoiceShortcut'
+import { DEFAULT_GLOBAL_VOICE_SHORTCUT, globalVoiceShortcutError, globalVoiceConflictsWithForeground, globalShortcutErrorLabel, type GlobalVoiceShortcut } from '@/lib/globalVoiceShortcut'
 import { useGlobalVoiceStore } from '@/stores/globalVoiceStore'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -22,6 +23,7 @@ import { SettingsPanel, SettingsTabs, navigateTabs } from './SettingsTabs'
 import { LiteratureSources } from './LiteratureSources'
 import { EnginePrivacySettings } from './EnginePrivacySettings'
 import { EngineLifecycleControls } from './EngineLifecycleControls'
+import { EngineLoginStartup } from './EngineLoginStartup'
 import { LanMeshSection } from './LanMeshSection'
 import { exportDiagnostics, recordDiagnostic } from '@/services/diagnostics'
 import { isUnencryptedRemoteEndpoint, sshTunnelSuggestion } from '@/lib/connectionSecurity'
@@ -43,8 +45,7 @@ import { AccountPanel } from '@/components/account/AccountPanel'
 import { VoiceSettings } from './VoiceSettings'
 import { DEFAULT_VOICE_SHORTCUT, type VoiceMode, type VoiceShortcut } from '@/lib/voiceShortcut'
 
-const LOCAL_API_URL = 'http://127.0.0.1:18790/api'
-const LOCAL_WS_URL = 'ws://127.0.0.1:18790/ws'
+
 
 type SettingsDraft = {
   workspacePath: string
@@ -261,6 +262,7 @@ export function SettingsModal() {
     })),
   )
   const { settingsOpen, closeSettings } = store
+  const shortcutRecording = useGlobalVoiceStore(s => s.shortcutRecording)
   const remoteSshStatus = useRemoteSshStore((s) => s.status)
   const [sshHosts, setSshHosts] = useState<string[]>([])
   const openProviders = useUiStore((s) => s.openProviders)
@@ -306,7 +308,7 @@ export function SettingsModal() {
     setFeedback(null)
     setFeedbackError(false)
     try {
-      const targetApiUrl = mode === 'localBundle' ? LOCAL_API_URL : (apiUrlOverride?.trim() || draft.apiUrl.trim())
+      const targetApiUrl = mode === 'localBundle' ? localApiUrl() : (apiUrlOverride?.trim() || draft.apiUrl.trim())
 
       // Opening Settings and refreshing config are read-only. In particular,
       // never restart an engine the user deliberately stopped in this dialog.
@@ -322,7 +324,7 @@ export function SettingsModal() {
       if (!preserveEdits) setWorkspaceEdited(false)
       const endpoints = {
         apiUrl: targetApiUrl,
-        wsUrl: mode === 'localBundle' ? LOCAL_WS_URL : (draft.wsUrl || seedRef.current.wsUrl),
+        wsUrl: mode === 'localBundle' ? localWsUrl() : (draft.wsUrl || seedRef.current.wsUrl),
       }
       setDraft((current) => {
         // Background "refresh on open" preserves edits the user may have already
@@ -423,11 +425,11 @@ export function SettingsModal() {
         ...base,
         deploymentMode: mode,
         apiUrl: mode === 'localBundle'
-          ? LOCAL_API_URL
-          : storedRemote?.apiUrl ?? (current.apiUrl === LOCAL_API_URL || current.deploymentMode === 'teamServer' ? remoteApiFallback() : current.apiUrl),
+          ? localApiUrl()
+          : storedRemote?.apiUrl ?? (current.apiUrl === localApiUrl() || current.deploymentMode === 'teamServer' ? remoteApiFallback() : current.apiUrl),
         wsUrl: mode === 'localBundle'
-          ? LOCAL_WS_URL
-          : storedRemote?.wsUrl ?? (current.wsUrl === LOCAL_WS_URL || current.deploymentMode === 'teamServer' ? remoteWsFallback() : current.wsUrl),
+          ? localWsUrl()
+          : storedRemote?.wsUrl ?? (current.wsUrl === localWsUrl() || current.deploymentMode === 'teamServer' ? remoteWsFallback() : current.wsUrl),
         workspacePath: mode === 'localBundle'
           ? store.engineProfiles.localBundle?.workspacePath ?? ''
           : storedRemote?.workspacePath ?? base.workspacePath,
@@ -437,7 +439,7 @@ export function SettingsModal() {
       }
     })
     if (mode === 'localBundle') {
-      void loadRuntimeConfig(mode, LOCAL_API_URL, false)
+      void loadRuntimeConfig(mode, localApiUrl(), false)
     }
     setWorkspaceEdited(false)
   }
@@ -469,8 +471,8 @@ export function SettingsModal() {
       throw new Error(t('settingsRemoteRequiresUrls', curLang))
     }
 
-    const targetApiUrl = local ? LOCAL_API_URL : nextApiUrl
-    const targetWsUrl = local ? LOCAL_WS_URL : nextWsUrl
+    const targetApiUrl = local ? localApiUrl() : nextApiUrl
+    const targetWsUrl = local ? localWsUrl() : nextWsUrl
     // The token must be in place before the engine is contacted below.
     if (!local) store.setEngineToken(targetApiUrl, draft.engineToken)
 
@@ -538,10 +540,20 @@ export function SettingsModal() {
   }
 
   const handleSave = async () => {
+    if (useGlobalVoiceStore.getState().shortcutRecording) return
     setBusy(true)
     setFeedback(null)
     setFeedbackError(false)
     try {
+      if (draft.globalVoiceEnabled) {
+        const mac = window.electronAPI?.platform === 'darwin'
+        const error = globalVoiceShortcutError(draft.globalVoiceShortcut, mac) ||
+          (draft.voiceMode === 'hold' && globalVoiceConflictsWithForeground(draft.globalVoiceShortcut, draft.voiceShortcut, mac) ? 'foreground_conflict' : null)
+        if (error) {
+          store.setSettingsTab('general'); setFeedbackError(true)
+          setFeedback(globalShortcutErrorLabel(error, curLang === 'zh')); return
+        }
+      }
       if (needsConnectionSave) await saveConnection()
       if (window.electronAPI?.configureGlobalVoice && (draft.globalVoiceEnabled !== store.globalVoiceEnabled
         || draft.globalVoiceShortcut !== store.globalVoiceShortcut
@@ -789,7 +801,7 @@ export function SettingsModal() {
                   <EngineLifecycleControls busy={busy || runtimeLoading} onBusyChange={setBusy}
                     onStatusChange={(running) => {
                       if (!running) setLocalPreview(null)
-                      else void loadRuntimeConfig('localBundle', LOCAL_API_URL, activeLocal, workspaceEdited)
+                      else void loadRuntimeConfig('localBundle', localApiUrl(), activeLocal, workspaceEdited)
                     }} />
                 </div>
               )}
@@ -969,6 +981,7 @@ export function SettingsModal() {
         </SettingsPanel>
         <SettingsPanel id="general">
           <div>
+            <EngineLoginStartup lang={curLang} />
             <Label text={t('theme', curLang)} />
             <div className="flex gap-2">
               {(['dark', 'light'] as const).map((th) => (
@@ -1153,10 +1166,10 @@ export function SettingsModal() {
           </button>
           <button
             onClick={() => void handleSave()}
-            disabled={busy || (needsConnectionSave && runtimeLoading)}
+            disabled={busy || shortcutRecording || (needsConnectionSave && runtimeLoading)}
             className={cn(
               'px-4 py-2 text-sm rounded-lg bg-[var(--color-accent)] text-white font-medium transition-colors',
-              busy || (needsConnectionSave && runtimeLoading) ? 'opacity-60 cursor-not-allowed' : 'hover:bg-[var(--color-accent)]/80',
+              busy || shortcutRecording || (needsConnectionSave && runtimeLoading) ? 'opacity-60 cursor-not-allowed' : 'hover:bg-[var(--color-accent)]/80',
             )}
           >
             {busy ? 'Saving...' : t('save', curLang)}

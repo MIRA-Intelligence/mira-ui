@@ -1,5 +1,6 @@
 import { VoiceInput, type VoiceInputControls } from './VoiceInput'
-import { voiceShortcutLabel, type VoiceMode } from '@/lib/voiceShortcut'
+import type { VoiceMode } from '@/lib/voiceShortcut'
+import { ComposerHints } from './ComposerHints'
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react'
 import { useAgentStore, writerTailIndex, type SubagentWait } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
@@ -275,7 +276,6 @@ function ChatComposer({
   const [moreTools, setMoreTools] = useState(false)
   const toolsRef = useRef<HTMLDivElement>(null)
   const voiceMode = useSettingsStore(s => s.voiceMode)
-  const voiceShortcut = useSettingsStore(s => s.voiceShortcut)
   const zh = lang === 'zh'
   const taskActive = isStreaming || autoRunning
   const targetTurn = useAgentStore(s => turnSessionId ? s.activeTurnIdBySession[turnSessionId] : undefined)
@@ -528,14 +528,18 @@ function ChatComposer({
     <div className="shrink-0 border-t border-[var(--color-border)] p-3">
       {(taskActive || isStopping) && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-secondary)]">
         <span className="mr-auto flex items-center gap-1.5"><span className="text-[var(--color-accent)]">●</span>{isStopping ? t('stopping', lang) : autoRunning && !isStreaming ? zh ? '自动运行中' : 'Automatic run active' : zh ? '正在执行任务…' : 'Working…'}</span>
-        {busyChat && (!!input.trim() || selectedSkills.length > 0 || voiceBusy) && <div role="group" aria-label={t('busyAction', lang)} data-testid="busy-actions" className="flex items-center gap-1">
-          <select aria-label={t('busyAction', lang)} value={voiceBusy && voiceMode === 'hold' ? busyAction : effectiveAction}
-            disabled={isStopping || voiceBusy || queueRequired}
-            title={t(queueRequired ? 'busyQueueRequired' : BUSY_ACTIONS[effectiveAction].hint, lang)}
-            onChange={e => setBusyAction(e.target.value as BusyAction)}
-            className="max-w-36 rounded-md border border-[var(--color-border)] bg-[var(--color-bg-primary)] px-2 py-1 text-[var(--color-accent)]">
-            {(['steer', 'queue', 'interrupt'] as const).map(action => <option key={action} value={action} disabled={action === 'interrupt' && !writerId}>{t(BUSY_ACTIONS[action].label, lang)}</option>)}
-          </select>
+        {busyChat && <div role="group" aria-label={t('busyAction', lang)} data-testid="busy-actions" className="flex flex-wrap gap-0.5 rounded-lg bg-[var(--color-bg-tertiary)] p-0.5">
+          {(['steer', 'queue', 'interrupt'] as const).map(action => <button key={action} type="button" data-busy-action={action}
+            aria-pressed={(voiceBusy && voiceMode === 'hold' ? busyAction : effectiveAction) === action}
+            disabled={isStopping || voiceBusy || (queueRequired && action !== 'queue') || (action === 'interrupt' && !writerId)}
+            title={t(queueRequired && action !== 'queue' ? 'busyQueueRequired' : BUSY_ACTIONS[action].hint, lang)}
+            onClick={() => setBusyAction(action)}
+            className={cn('rounded-md px-2 py-1 font-medium disabled:opacity-50',
+              (voiceBusy && voiceMode === 'hold' ? busyAction : effectiveAction) === action
+                ? 'bg-[var(--color-bg-primary)] text-[var(--color-accent)] shadow-sm'
+                : 'text-[var(--color-text-secondary)] enabled:hover:bg-[var(--color-bg-hover)]')}>
+            {t(BUSY_ACTIONS[action].label, lang)}
+          </button>)}
         </div>}
         {taskActive && primary === 'send' && <button type="button" data-testid="agent-stop" onClick={stopTask} className="min-h-7 rounded px-1.5 hover:bg-red-500/10 hover:text-red-500">{t('stopCurrentTask', lang)}</button>}
       </div>}
@@ -690,10 +694,13 @@ function ChatComposer({
             disabled={!sessionId || isStopping || voiceBusy}
             onClick={() => setSkillPickerOpen((open) => !open)}
             aria-label={t('selectSkill', lang)}
-            className="flex h-9 items-center gap-1 rounded-md px-2 text-xs text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
+            aria-expanded={skillPickerOpen}
+            className="flex size-9 items-center justify-center rounded-md text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
             title={t('selectSkill', lang)}
           >
-            <span aria-hidden="true">✦</span><span className="hidden @min-[520px]/composer:inline">Skill</span>
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M13 2 3 14h9l-1 8 10-12h-9z" />
+            </svg>
           </button>
           {skillPickerOpen && (
             <div className="absolute bottom-12 left-0 z-30 w-64 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-2 shadow-xl">
@@ -725,17 +732,14 @@ function ChatComposer({
             </div>
           )}
         </div>
-            <div className={cn('order-2 @min-[520px]/composer:contents', moreTools ? 'absolute bottom-16 left-2 z-40 flex items-center gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-3 shadow-xl' : 'hidden')}>
+            <div className={cn('order-2 @min-[400px]/composer:contents', moreTools ? 'absolute bottom-16 left-2 z-40 flex items-center gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-3 shadow-xl' : 'hidden')}>
               <KnowledgePicker sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping || voiceBusy} compact />
           <div ref={effortWrapRef} className="relative order-4 shrink-0">
             <label
               title={effortTitle}
-              className="relative inline-flex h-9 min-w-8 items-center justify-center rounded-md px-1 text-[11px] leading-none text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] focus-within:ring-1 focus-within:ring-[var(--color-accent)] has-[:disabled]:opacity-50"
+              className="relative inline-flex size-9 items-center justify-center rounded-md text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] focus-within:ring-1 focus-within:ring-[var(--color-accent)] has-[:disabled]:opacity-50"
             >
-              {selectedEffort && (
-                <span aria-hidden="true" className="max-w-[7ch] truncate">{selectedEffort}</span>
-              )}
-              <svg aria-hidden="true" viewBox="0 0 24 24" className={selectedEffort ? 'ml-1 size-[18px] shrink-0 text-[var(--color-accent)]' : 'size-[18px] shrink-0'} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <svg aria-hidden="true" viewBox="0 0 24 24" className={cn('size-[18px] shrink-0', selectedEffort && 'text-[var(--color-accent)]')} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M3 17a9 9 0 1 1 18 0M12 14l4-5" />
                 <circle cx="12" cy="15" r="1" />
               </svg>
@@ -777,7 +781,7 @@ function ChatComposer({
             </div>
             <div className="order-3"><PrivacyToggle sessionId={sessionId} scope={knowledgeScope} lang={lang} disabled={isStopping || voiceBusy} compact /></div>
             <button type="button" aria-label={zh ? '更多输入选项' : 'More input options'} title={zh ? '知识库与思考强度' : 'Knowledge and reasoning effort'} aria-expanded={moreTools}
-              disabled={voiceBusy || isStopping} onClick={() => setMoreTools(v => !v)} className="order-4 h-9 w-8 shrink-0 rounded-md text-lg text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] @min-[520px]/composer:hidden">⋯</button>
+              disabled={voiceBusy || isStopping} onClick={() => setMoreTools(v => !v)} className="order-4 h-9 w-8 shrink-0 rounded-md text-lg text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] @min-[400px]/composer:hidden">⋯</button>
           </div>
           <VoiceInput sessionId={sessionId} scope={knowledgeScope} disabled={isStopping || savingEffort}
             statusTarget={voiceStatusTarget} controlsRef={voiceControls} onBusy={setVoiceBusy}
@@ -829,7 +833,7 @@ function ChatComposer({
           </button>
         </div>
       </div>
-      <p className="mt-1.5 text-[11px] text-[var(--color-text-muted)]">{voiceMode === 'hold' ? voiceShortcut.kind === 'disabled' ? zh ? '按住麦克风说话，松开发送。' : 'Hold the microphone to talk; release to send.' : zh ? `按住${voiceShortcutLabel(voiceShortcut, true)}说话，松开发送；原草稿保留。` : `Hold ${voiceShortcutLabel(voiceShortcut, false)} to talk; release to send. Existing draft is kept.` : zh ? '点击开始，再点结束；文字可编辑后发送。' : 'Click to start and stop; edit the text, then send.'}</p>
+      <ComposerHints paused={voiceBusy || isStopping} />
       {effortError && <p role="alert" className="mt-1 text-xs text-red-400">{effortError}</p>}
     </div>
   )

@@ -5,11 +5,7 @@ import { voiceShortcutLabel, type VoiceMode } from '@/lib/voiceShortcut'
 import { cn } from '@/lib/utils'
 import { useAccountStore } from '@/stores/accountStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import {
-  isPrivateSession,
-  usePrivacyStore,
-  privacyKey,
-} from '@/stores/privacyStore'
+import { privacyKey, usePrivacyStore } from '@/stores/privacyStore'
 import {
   SpeechCapture,
   SpeechInputUnavailableError,
@@ -40,10 +36,8 @@ export function voiceDisabledReason(
   phase: string,
   stale: boolean,
   balance: number | undefined,
-  privateSession: boolean,
   cap: SpeechCapabilities | null,
 ): string | null {
-  if (privateSession) return 'private_session'
   if (phase === 'signedOut') return 'not_signed_in'
   if (phase === 'disabled') return 'unavailable'
   if (phase !== 'signedIn') return 'checking'
@@ -75,8 +69,8 @@ const hints: Record<string, [string, string]> = {
   ],
   checking: ['正在检查语音输入状态', 'Checking voice input availability'],
   private_session: [
-    '当前会话不允许使用云端语音识别',
-    'Cloud speech recognition is unavailable in private sessions',
+    '请更新 MIRA Engine，以在私密会话中使用语音输入',
+    'Update MIRA Engine to use voice input in private sessions',
   ],
   network_disabled: [
     '当前网络策略不允许语音输入',
@@ -96,7 +90,6 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
   const deployment = useSettingsStore(s => s.deploymentMode)
   const voiceMode = useSettingsStore(s => s.voiceMode)
   const shortcut = useSettingsStore(s => s.voiceShortcut)
-  const privateSession = usePrivacyStore(s => !!(sessionId && s.privateSessions[privacyKey(sessionId, base)]))
   const zh = lang === 'zh'
   const say = (a: string, b: string) => zh ? a : b
   const [cap, setCap] = useState<SpeechCapabilities | null>(null)
@@ -122,9 +115,12 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
   const gesture = useRef<{ kind: 'pointer' | 'space' | 'shortcut'; pointerId?: number; outside?: boolean } | null>(null)
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const busy = phase !== 'idle'
-  const root = speechUrl(base, scope, sessionId || '')
+  const markedPrivate = usePrivacyStore(s => !!(sessionId && s.privateSessions[privacyKey(sessionId, base)]))
+  const root = speechUrl(base, scope, sessionId || '', markedPrivate)
+  const privateSession = markedPrivate || !!cap?.private_session
+  const consentKey = privateSession ? 'mira:speech:private-consent' : 'mira:speech:consent'
   const reason = disabled || !sessionId || deployment === 'teamServer' ? 'unavailable' :
-    voiceDisabledReason(accountPhase, !!account?.stale, account?.me?.balance.units, privateSession, cap) ?? speechInputUnavailableReason()
+    voiceDisabledReason(accountPhase, !!account?.stale, account?.me?.balance.units, cap) ?? speechInputUnavailableReason()
   const hint = reason ? (hints[reason] || hints.unavailable)[zh ? 0 : 1] :
     voiceMode === 'hold' ? say(
       `按住${shortcut.kind === 'disabled' ? '麦克风' : voiceShortcutLabel(shortcut, true) + ' 或麦克风'}说话，松开发送；Esc 取消。`,
@@ -134,12 +130,12 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
   useEffect(() => {
     const ac = new AbortController()
     setCap(null)
-    if (sessionId && accountPhase === 'signedIn' && !privateSession && deployment !== 'teamServer') {
+    if (sessionId && accountPhase === 'signedIn' && deployment !== 'teamServer') {
       void speechCapabilities(root, ac.signal).then(value => { if (!ac.signal.aborted) setCap(value) })
         .catch(() => { if (!ac.signal.aborted) setCap({ available: false, reason: 'unavailable' } as SpeechCapabilities) })
     }
     return () => ac.abort()
-  }, [root, accountPhase, refreshed, privateSession, deployment, sessionId])
+  }, [root, accountPhase, refreshed, deployment, sessionId])
 
   function resetGesture() {
     if (holdTimer.current) clearTimeout(holdTimer.current)
@@ -198,10 +194,10 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
       settlements.current.forEach(ac => ac.abort())
       settlements.current.clear()
     }
-  }, [root])
+  }, [root, privateSession])
   useEffect(() => {
-    if (run.current && (accountPhase !== 'signedIn' || privateSession || deployment === 'teamServer' || disabled)) controls.current.interrupt()
-  }, [accountPhase, privateSession, deployment, disabled])
+    if (run.current && (accountPhase !== 'signedIn' || deployment === 'teamServer' || disabled)) controls.current.interrupt()
+  }, [accountPhase, deployment, disabled])
   useEffect(() => {
     if (run.current && voiceMode !== run.current.mode) controls.current.interrupt()
   }, [voiceMode])
@@ -238,16 +234,22 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
     refreshBalance()
   }
   async function start() {
-    if (reason || run.current || isPrivateSession(sessionId)) return
+    if (reason || run.current) return
     let approved = false
-    try { approved = localStorage.getItem('mira:speech:consent') === `${cap?.price_version}` } catch { /* storage unavailable */ }
+    try { approved = localStorage.getItem(consentKey) === `${cap?.price_version}` } catch { /* storage unavailable */ }
     if (!approved) { resetGesture(); setConsent(true); return }
     const gen = ++generation.current
     const owner = callbacks.current
     const mode = voiceMode
     setNotice(''); setText(''); setElapsed(0); setLevel(0); setPhase('connecting')
     owner.onStart(mode); owner.onBusy(true)
-    const recorder = new SpeechCapture(root, event => {
+    let streamRoot = root
+    if (privateSession) {
+      const url = new URL(root)
+      url.searchParams.set('private_dictation', 'true')
+      streamRoot = url.toString()
+    }
+    const recorder = new SpeechCapture(streamRoot, event => {
       const current = run.current
       if (!current || gen !== current.generation) return
       if (event.session_id) current.session = event.session_id
@@ -385,7 +387,7 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
           e.preventDefault(); gesture.current = { kind: 'space' }; void start()
         }}
         onKeyUp={e => { if (e.code === 'Space' && gesture.current?.kind === 'space') { e.preventDefault(); finish() } }}
-        className={cn('flex h-11 w-[124px] touch-none select-none items-center justify-center gap-1.5 rounded-lg border text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+        className={cn('flex h-11 min-w-[100px] touch-none select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
           busy ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/10 text-[var(--color-accent)]' : 'border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]', outside && 'border-red-500 text-red-500')}>
         <svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
           {busy && voiceMode === 'toggle' ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" /> : <><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" /></>}
@@ -396,10 +398,14 @@ export function VoiceInput({ sessionId, scope, disabled, onBusy, onStart, onInse
     {consent && createPortal(<div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4" onKeyDown={e => { if (e.key === 'Escape') setConsent(false) }}>
       <div role="dialog" aria-modal="true" aria-labelledby={`${id}-consent`} className="w-96 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-primary)] p-5 text-sm text-[var(--color-text-primary)] shadow-xl">
         <h2 id={`${id}-consent`} className="font-semibold">{say('启用语音输入', 'Enable voice input')}</h2>
+        {privateSession && <p className="mt-3">{say(
+          '私密会话也使用云端语音识别。仅发送你录制的音频，不附带会话历史、草稿或文件。',
+          'Private conversations also use cloud transcription. The audio you record is sent without chat history, drafts or files.',
+        )}</p>}
         <p className="mt-3">{say('语音发送至豆包识别，按秒计费。取消仍结算已处理的语音；Mira 不保存录音。', 'Audio is sent to Doubao and billed by the second, including processed audio when cancelled. Mira does not store recordings.')}</p>
         <p className="mt-2 text-xs text-[var(--color-text-secondary)]">{((cap?.units_per_minute || 0) / 10000).toFixed(2)} {say('积分/分钟 · 单次最长 5 分钟', 'credits/min · Up to 5 minutes')}</p>
         <div className="mt-4 flex justify-end gap-4"><button type="button" onClick={() => setConsent(false)}>{say('取消', 'Cancel')}</button><button type="button" autoFocus disabled={!!reason} className="text-[var(--color-accent)]" onClick={() => {
-          try { localStorage.setItem('mira:speech:consent', `${cap?.price_version}`) } catch { /* storage unavailable */ }
+          try { localStorage.setItem(consentKey, `${cap?.price_version}`) } catch { /* storage unavailable */ }
           setConsent(false); resetGesture(); setNotice(say('已确认，请重新操作麦克风或按住快捷键开始。', 'Confirmed. Use the microphone or hold the shortcut to begin.'))
         }}>{say('同意并启用', 'Agree and enable')}</button></div>
       </div>

@@ -33,7 +33,7 @@ interface McpState {
   clearTests: () => void
   cancelTest: (name: string) => void
   clearError: () => void
-  load: () => Promise<void>
+  load: (signal: AbortSignal) => Promise<void>
   install: (catalogId: string, inputs: Record<string, string>) => Promise<boolean>
   installCustom: (name: string, config: McpCustomServer) => Promise<boolean>
   update: (name: string, patch: McpServerPatch) => Promise<boolean>
@@ -55,11 +55,14 @@ export const useMcpStore = create<McpState>((set) => {
     })
   }
 
+  let overviewVersion = 0
+
   // Every mutation answers with the full overview, so the page never refetches.
   const mutate = async (key: string, fn: () => Promise<McpOverview>): Promise<boolean> => {
     set({ busy: key, error: null })
     try {
       const overview = await fn()
+      overviewVersion++
       set({ ...overview, loaded: true, busy: null })
       return true
     } catch (err) {
@@ -91,11 +94,14 @@ export const useMcpStore = create<McpState>((set) => {
     },
     clearError: () => set({ error: null }),
 
-    load: async () => {
+    load: async (signal) => {
+      const version = ++overviewVersion
       try {
-        const overview = await fetchMcpOverview()
-        set({ ...overview, loaded: true })
+        const overview = await fetchMcpOverview(signal)
+        if (signal.aborted || version !== overviewVersion) return
+        set({ ...overview, loaded: true, error: null })
       } catch (err) {
+        if (signal.aborted || version !== overviewVersion) return
         set({ loaded: true, error: message(err) })
       }
     },
@@ -113,8 +119,10 @@ export const useMcpStore = create<McpState>((set) => {
       return ok
     },
 
-    adoptInstalled: (overview, name, test) =>
-      set((s) => ({ ...overview, loaded: true, error: null, tests: test ? { ...s.tests, [name]: test } : s.tests })),
+    adoptInstalled: (overview, name, test) => {
+      overviewVersion++
+      set((s) => ({ ...overview, loaded: true, error: null, tests: test ? { ...s.tests, [name]: test } : s.tests }))
+    },
 
     test: async (name) => {
       if (active.has(name)) return

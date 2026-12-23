@@ -28,6 +28,7 @@ vi.mock('@/services/runtimeConfig', async (importOriginal) => {
 })
 
 import { SettingsModal } from './SettingsModal'
+import { installLocalStorage } from '@/test/localStorage'
 import { bootstrapLocalEngine, hasDesktopEngineManager } from '@/services/desktop'
 import { probeEngineCompatibility } from '@/services/engine'
 import {
@@ -84,7 +85,7 @@ describe('SettingsModal remote runtime config', () => {
     useSettingsStore.setState(initialSettingsState, true)
     useProjectStore.setState(initialProjectState, true)
     useAgentStore.setState(initialAgentState, true)
-    useGlobalVoiceStore.setState({ registration: { enabled: false } })
+    useGlobalVoiceStore.setState({ registration: { enabled: false }, shortcutRecording: false, paused: false })
     useProjectStore.setState({
       loadProjects: vi.fn().mockResolvedValue(undefined),
       resetWorkspaceState: vi.fn(),
@@ -136,6 +137,28 @@ describe('SettingsModal remote runtime config', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(useSettingsStore.getState().autoProfileEnabled).toBe(false)
     expect(probeEngineCompatibility).not.toHaveBeenCalled()
+  })
+
+  it('replays a previously seen Welcome video from Support without account setup', () => {
+    const storage = installLocalStorage()
+    const history = '{"v0.6.0":true,"v0.7.0":true}'
+    storage.set('mira.welcomeVideoSeen', history)
+    vi.stubGlobal('electronAPI', { platform: 'darwin' })
+    try {
+      vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
+      openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+      render(<SettingsModal />)
+      fireEvent.click(screen.getByRole('tab', { name: 'Support' }))
+      const toggle = screen.getByRole('button', { name: 'Meet Mira in 24 seconds' })
+      fireEvent.click(toggle)
+      fireEvent.ended(screen.getByLabelText('Meet Mira in 24 seconds'))
+      expect(screen.getByRole('button', { name: 'Replay' })).toBeEnabled()
+      expect(storage.get('mira.welcomeVideoSeen')).toBe(history)
+      fireEvent.click(toggle)
+      expect(screen.queryByLabelText('Meet Mira in 24 seconds')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('keeps edits while navigating and applies Save or Cancel across tabs', async () => {
@@ -257,6 +280,51 @@ describe('SettingsModal remote runtime config', () => {
     expect(permission).not.toHaveBeenCalledWith(true)
     fireEvent.click(screen.getByRole('button', { name: 'Grant permission' }))
     expect(permission).toHaveBeenCalledWith(true)
+    delete window.electronAPI
+  })
+
+  it('saves a custom global binding only after successful registration and keeps the old preference on conflict', async () => {
+    const configure = vi.fn().mockResolvedValue({ enabled: true, error: 'shortcut_in_use' })
+    const edit = vi.fn().mockResolvedValue({ enabled: true })
+    window.electronAPI = { platform: 'win32', configureGlobalVoice: configure, setGlobalVoiceShortcutEditing: edit } as never
+    useSettingsStore.setState({ globalVoiceEnabled: true })
+    vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+    render(<SettingsModal />)
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    fireEvent.change(screen.getByLabelText('Global shortcut'), { target: { value: 'custom' } })
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    await screen.findByText('Press keys… Esc cancels')
+    fireEvent.keyDown(window, { key: 'F10', code: 'F10' })
+    fireEvent.keyUp(window, { key: 'F10', code: 'F10' })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(configure).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(configure).toHaveBeenCalledWith({ enabled: true, shortcut: 'F10' }))
+    expect(useSettingsStore.getState().settingsOpen).toBe(true)
+    expect(useSettingsStore.getState().globalVoiceShortcut).toBe('CommandOrControl+Shift+Space')
+    configure.mockResolvedValue({ enabled: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(useSettingsStore.getState().settingsOpen).toBe(false))
+    expect(useSettingsStore.getState().globalVoiceShortcut).toBe('F10')
+    delete window.electronAPI
+  })
+
+  it('blocks saving a foreground/global collision introduced by changing the foreground preset', async () => {
+    const configure = vi.fn()
+    window.electronAPI = { platform: 'win32', configureGlobalVoice: configure } as never
+    useSettingsStore.setState({ globalVoiceEnabled: true, globalVoiceShortcut: 'F8', voiceMode: 'toggle' })
+    vi.mocked(fetchRuntimeConfig).mockRejectedValue(new Error('engine offline'))
+    openRemoteSettings('https://old.example/api', 'wss://old.example/ws', '/old/workspace')
+    render(<SettingsModal />)
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    fireEvent.click(screen.getByRole('radio', { name: /Hold to talk/ }))
+    fireEvent.change(screen.getByLabelText('Hold-to-talk shortcut'), { target: { value: 'f8' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('This matches the foreground voice shortcut. Change one of the two.')
+    expect(configure).not.toHaveBeenCalled()
+    expect(useSettingsStore.getState().voiceMode).toBe('toggle')
+    expect(useSettingsStore.getState().settingsOpen).toBe(true)
     delete window.electronAPI
   })
 

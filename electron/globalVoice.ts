@@ -1,6 +1,6 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen, shell } from 'electron'
 import { isMainFrameSender } from './engineToken'
-import { GLOBAL_VOICE_SHORTCUTS, type GlobalVoiceHud, type GlobalVoiceRegistration, type GlobalVoiceShortcut, type GlobalVoiceCommand } from '../src/lib/globalVoiceShortcut'
+import { GLOBAL_VOICE_SHORTCUTS, globalVoiceShortcutError, parseGlobalVoiceShortcut, globalVoiceKeySpec, type GlobalVoiceHud, type GlobalVoiceRegistration, type GlobalVoiceShortcut, type GlobalVoiceCommand } from '../src/lib/globalVoiceShortcut'
 import { GlobalVoiceHold, loadVoiceKeyState, type VoiceKeyState } from './globalVoiceHold'
 
 export function registerGlobalVoice(getMain: () => BrowserWindow | null, loadKeys: () => VoiceKeyState = loadVoiceKeyState) {
@@ -11,6 +11,8 @@ export function registerGlobalVoice(getMain: () => BrowserWindow | null, loadKey
   let quit = false
   let locked = false
   let suspended = false
+  let editing = false
+  let beforeEditing: GlobalVoiceShortcut | null = null
   const cancelShortcuts = new Set<string>()
   let cancelKey: 'Escape' | 'Backspace' | null = null
   let hideTimer: ReturnType<typeof setTimeout> | undefined
@@ -35,11 +37,12 @@ export function registerGlobalVoice(getMain: () => BrowserWindow | null, loadKey
     // Plain Escape handles finishing after the recording chord is released.
     reserve('Escape')
     if (!cancelKey && accelerator) {
-      const modifiers = accelerator.slice(0, accelerator.lastIndexOf('+'))
+      const prefix = accelerator.split('+').slice(0, -1).join('+')
+      const modifiers = prefix ? `${prefix}+` : ''
       // The recording modifiers remain held. Ctrl+Shift+Escape belongs to
       // Task Manager on Windows, so offer a reservable fallback in the HUD.
-      if (reserve(`${modifiers}+Escape`)) cancelKey = 'Escape'
-      else if (reserve(`${modifiers}+Backspace`)) cancelKey = 'Backspace'
+      if (reserve(`${modifiers}Escape`)) cancelKey = 'Escape'
+      else if (reserve(`${modifiers}Backspace`)) cancelKey = 'Backspace'
     }
   }
   const renderHud = (loaded = false) => {
@@ -91,6 +94,7 @@ export function registerGlobalVoice(getMain: () => BrowserWindow | null, loadKey
     if (state.phase === 'running') hideTimer = setTimeout(hideHud, 2500)
   }
   const configure = (enabled: boolean, shortcut: GlobalVoiceShortcut): GlobalVoiceRegistration => {
+    if (editing) { beforeEditing = enabled ? shortcut : null; return { enabled: false } }
     if (!enabled) {
       hold?.dispose()
       if (accelerator) globalShortcut.unregister(accelerator)
@@ -102,9 +106,12 @@ export function registerGlobalVoice(getMain: () => BrowserWindow | null, loadKey
     try {
       keys ??= loadKeys()
       if (!keys.allowed()) { configure(false, shortcut); return { enabled: false, error: 'permission_required' } }
+      const spec = globalVoiceKeySpec(shortcut, process.platform === 'darwin')
+      if (!spec || keys.resolve(spec.key) < 0) return { enabled: !!accelerator, error: 'invalid_shortcut' }
       hold ??= new GlobalVoiceHold(keys, send)
-      if (accelerator === shortcut) return { enabled: true }
-      if (!globalShortcut.register(shortcut, () => { if (!locked && !suspended && !quit) hold?.press(shortcut) })) return { enabled: !!accelerator, error: 'shortcut_in_use' }
+      const existing = accelerator && globalVoiceKeySpec(accelerator, process.platform === 'darwin')
+      if (existing && existing.key === spec.key && existing.modifiers === spec.modifiers) return { enabled: true }
+      if (!globalShortcut.register(shortcut, () => { if (!locked && !suspended && !quit && !editing) hold?.press(shortcut) })) return { enabled: !!accelerator, error: 'shortcut_in_use' }
     } catch { return { enabled: !!accelerator, error: 'unavailable' } }
     if (accelerator) { hold?.dispose(); globalShortcut.unregister(accelerator); releaseEscape() }
     accelerator = shortcut
@@ -116,8 +123,29 @@ export function registerGlobalVoice(getMain: () => BrowserWindow | null, loadKey
   ipcMain.handle('voice:global-configure', (event, options: unknown) => {
     if (!trusted(event) || !options || typeof options !== 'object') return { enabled: false, error: 'unavailable' }
     const value = options as { enabled?: unknown; shortcut?: unknown }
-    if (typeof value.enabled !== 'boolean' || !GLOBAL_VOICE_SHORTCUTS.includes(value.shortcut as GlobalVoiceShortcut)) return { enabled: false, error: 'unavailable' }
-    return configure(value.enabled, value.shortcut as GlobalVoiceShortcut)
+    if (typeof value.enabled !== 'boolean') return { enabled: !!accelerator, error: 'unavailable' }
+    // Always allow disabling, including after an invalid persisted preference.
+    if (!value.enabled) return configure(false, GLOBAL_VOICE_SHORTCUTS[0])
+    const error = globalVoiceShortcutError(value.shortcut, process.platform === 'darwin')
+    if (error) return { enabled: !!accelerator, error }
+    return configure(true, parseGlobalVoiceShortcut(value.shortcut)!)
+  })
+  ipcMain.handle('voice:global-editing', (event, value: unknown): GlobalVoiceRegistration => {
+    if (!trusted(event) || typeof value !== 'boolean') return { enabled: false, error: 'unavailable' }
+    if (value === editing) return { enabled: !!accelerator }
+    if (value) {
+      beforeEditing = accelerator
+      configure(false, GLOBAL_VOICE_SHORTCUTS[0])
+      editing = true
+      return { enabled: false }
+    }
+    editing = false
+    const previous = beforeEditing
+    beforeEditing = null
+    const result = configure(!!previous, previous ?? GLOBAL_VOICE_SHORTCUTS[0])
+    // Escape/blur may finish editing while the old chord is still physically down.
+    if (result.enabled && previous) hold?.press(previous, true)
+    return result
   })
   ipcMain.on('voice:global-state', (event, value: GlobalVoiceHud) => {
     if (!trusted(event) || !value || !['idle', 'preparing', 'recording', 'finishing', 'running'].includes(value.phase)) return
@@ -133,15 +161,15 @@ export function registerGlobalVoice(getMain: () => BrowserWindow | null, loadKey
       return 'required'
     } catch { return 'unavailable' }
   })
-  app.on('before-quit', () => { quit = true })
-  app.on('will-quit', () => { configure(false, GLOBAL_VOICE_SHORTCUTS[0]) })
+  app.on('before-quit', (event) => { if (!event?.defaultPrevented) quit = true })
+  app.on('will-quit', () => { editing = false; beforeEditing = null; configure(false, GLOBAL_VOICE_SHORTCUTS[0]) })
   powerMonitor.on('lock-screen', () => { hold?.dispose(); locked = true; hideHud() })
   powerMonitor.on('unlock-screen', () => { locked = false })
   powerMonitor.on('suspend', () => { hold?.dispose(); suspended = true; hideHud() })
   powerMonitor.on('resume', () => { suspended = false })
   return {
     cancel: () => hold?.cancel(),
-    windowClosed: () => configure(false, GLOBAL_VOICE_SHORTCUTS[0]),
-    rendererUnavailable: () => { hold?.dispose(); hideHud(); lastHud = { ...lastHud, phase: 'idle' } },
+    windowClosed: () => { editing = false; beforeEditing = null; return configure(false, GLOBAL_VOICE_SHORTCUTS[0]) },
+    rendererUnavailable: () => { editing = false; beforeEditing = null; hold?.dispose(); hideHud(); lastHud = { ...lastHud, phase: 'idle' } },
   }
 }

@@ -22,7 +22,7 @@ export function buildVoiceNative() {
     '-arch', 'arm64', '-arch', 'x86_64', '-mmacosx-version-min=11.0',
     '-DNAPI_VERSION=8', '-DNODE_GYP_MODULE_NAME=mira_voice_keys', '-undefined', 'dynamic_lookup',
     '-I', path.join(root, 'node_modules', 'node-api-headers', 'include'),
-    '-framework', 'ApplicationServices', path.join(root, 'electron', 'native', 'voice-key-state.cc'),
+    '-framework', 'ApplicationServices', '-framework', 'Carbon', path.join(root, 'electron', 'native', 'voice-key-state.cc'),
     '-o', path.join(output, 'voice-key-state.node')], { stdio: 'inherit' })
   // Node-API is ABI stable. Build both desktop Mac architectures for packaging.
   execFileSync('/usr/bin/clang++', ['-std=c++17', '-shared', '-fobjc-arc', '-fblocks',
