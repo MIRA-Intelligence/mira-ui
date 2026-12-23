@@ -55,7 +55,7 @@ class Fixture {
         Thread.Sleep(1200);
         var hive = command.Contains("/allusers") ? RegistryHive.LocalMachine : RegistryHive.CurrentUser;
         using (var key = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64)) key.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\5682f52a-4f5e-5489-80d1-2a559fae9bac", false);
-        Directory.Delete(root, true);
+        Directory.Delete(@"\\?\" + root, true);
         return 0;
     }
 }

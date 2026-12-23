@@ -52,13 +52,21 @@ namespace Mira.Installer {
         static string MachineBackups { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "MIRA-Installer-Backups"); } }
         static bool Admin { get { return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); } }
         static string Quote(string value) { return "\"" + value.Replace("\"", "") + "\""; }
-        public static string Canonical(string path) { return Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar); }
+        public static string Canonical(string path) {
+            if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) path = @"\\" + path.Substring(8);
+            else if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) path = path.Substring(4);
+            return Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+        }
+        static string FilePath(string path) {
+            string full = Canonical(path);
+            return full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full.Substring(2) : @"\\?\" + full;
+        }
         public static bool Same(string a, string b) { return String.Equals(Canonical(a), Canonical(b), StringComparison.OrdinalIgnoreCase); }
         public static bool Under(string child, string parent) { return Canonical(child).StartsWith(Canonical(parent) + "\\", StringComparison.OrdinalIgnoreCase); }
         static void Fail(int code, string en, string zh) { throw new MigrationError(code, Text(en, zh)); }
         public static void NoLinks(string path) {
             for (string p = Canonical(path); !String.IsNullOrEmpty(p); p = Path.GetDirectoryName(p))
-                if ((File.Exists(p) || Directory.Exists(p)) && (File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0)
+                if ((File.Exists(FilePath(p)) || Directory.Exists(FilePath(p))) && (File.GetAttributes(FilePath(p)) & FileAttributes.ReparsePoint) != 0)
                     throw new MigrationError(41, "Automatic migration does not follow junctions or symbolic links: " + p);
         }
         static RegistryKey Root(bool machine, string view) {
@@ -192,17 +200,17 @@ namespace Mira.Installer {
         static long TreeSize(string directory) {
             NoLinks(directory);
             long size = 0;
-            foreach (string file in Directory.GetFiles(directory)) { NoLinks(file); size += new FileInfo(file).Length; }
-            foreach (string child in Directory.GetDirectories(directory)) size += TreeSize(child);
+            foreach (string file in Directory.GetFiles(FilePath(directory))) { NoLinks(file); size += new FileInfo(file).Length; }
+            foreach (string child in Directory.GetDirectories(FilePath(directory))) size += TreeSize(child);
             return size;
         }
         static void CopyTree(string source, string target) {
-            NoLinks(source); NoLinks(target); Directory.CreateDirectory(target);
-            foreach (string file in Directory.GetFiles(source)) {
+            NoLinks(source); NoLinks(target); Directory.CreateDirectory(FilePath(target));
+            foreach (string file in Directory.GetFiles(FilePath(source))) {
                 NoLinks(file); string output = Path.Combine(target, Path.GetFileName(file));
-                File.Copy(file, output, true); File.SetAttributes(output, FileAttributes.Normal);
+                File.Copy(FilePath(file), FilePath(output), true); File.SetAttributes(FilePath(output), FileAttributes.Normal);
             }
-            foreach (string child in Directory.GetDirectories(source)) CopyTree(child, Path.Combine(target, Path.GetFileName(child)));
+            foreach (string child in Directory.GetDirectories(FilePath(source))) CopyTree(child, Path.Combine(target, Path.GetFileName(child)));
         }
         static void CloseApps(List<LegacyApp> apps) {
             var processes = new List<Process>();
@@ -426,7 +434,7 @@ namespace Mira.Installer {
                     string snapshot = Path.Combine(Backup(plan.Id), "snapshot.xml");
                     bool unchanged = !Directory.Exists(Backup(plan.Id));
                     if (File.Exists(snapshot)) { string stage = Load(snapshot).Stage; unchanged = stage == "backup" || stage == "restored"; }
-                    if (unchanged) { if (Directory.Exists(Backup(plan.Id))) Directory.Delete(Backup(plan.Id), true); File.Delete(Journal); }
+                    if (unchanged) { if (Directory.Exists(Backup(plan.Id))) Directory.Delete(FilePath(Backup(plan.Id)), true); File.Delete(Journal); }
                     return result;
                 }
             }
@@ -456,7 +464,7 @@ namespace Mira.Installer {
                 string previous = Path.Combine(Path.GetDirectoryName(Journal), "previous-service-state.json");
                 if (File.Exists(previous)) File.Copy(previous, Path.Combine(Profile, @".mira\runtime\agent-service-state.json"), true);
             }
-            foreach (string folder in new [] { backup, local }) if (Directory.Exists(folder)) { NoLinks(folder); Directory.Delete(folder, true); }
+            foreach (string folder in new [] { backup, local }) if (Directory.Exists(folder)) { NoLinks(folder); Directory.Delete(FilePath(folder), true); }
             string oldState = Path.Combine(Path.GetDirectoryName(Journal), "previous-service-state.json");
             if (File.Exists(oldState)) File.Delete(oldState);
             File.Delete(Journal); return 0;
