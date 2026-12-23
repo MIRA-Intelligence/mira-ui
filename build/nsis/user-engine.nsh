@@ -95,7 +95,9 @@ Var miraMigrationBusy
 !macroend
 
 !ifndef BUILD_UNINSTALLER
-Function .onUserAbort
+; MUI owns .onUserAbort; register our guard through its supported callback.
+!define MUI_CUSTOMFUNCTION_ABORT miraOnUserAbort
+Function miraOnUserAbort
   ${If} $miraMigrationBusy == "1"
     Abort
   ${EndIf}
