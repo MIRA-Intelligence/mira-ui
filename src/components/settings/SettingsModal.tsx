@@ -1,7 +1,12 @@
 import { localApiUrl, localWsUrl } from '@/lib/localEndpoint'
+import type { TrayPreferences } from '@/lib/desktopTray'
+import { DEFAULT_GLOBAL_VOICE_SHORTCUT, globalVoiceShortcutError, globalVoiceConflictsWithForeground, globalShortcutErrorLabel, type GlobalVoiceShortcut } from '@/lib/globalVoiceShortcut'
+import { useGlobalVoiceStore } from '@/stores/globalVoiceStore'
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { engineTokenOrigin, useSettingsStore, type DeploymentMode, type Theme, type Language, type SendShortcut } from '@/stores/settingsStore'
+import { engineTokenOrigin, resolveLanguage, useSettingsStore, type LanguagePreference, type DeploymentMode, type Theme, type Language, type SendShortcut } from '@/stores/settingsStore'
+import { bootstrapLocalEngine, hasDesktopEngineManager } from '@/services/desktop'
+import { refreshDesktopEngineToken } from '@/services/engineAuth'
 import { probeEngineCompatibility } from '@/services/engine'
 import {
   fetchRuntimeConfig,
@@ -15,6 +20,7 @@ import { useAgentStore } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useUiStore } from '@/stores/uiStore'
 import { SettingsPanel, SettingsTabs, navigateTabs } from './SettingsTabs'
+import { LiteratureSources } from './LiteratureSources'
 import { EnginePrivacySettings } from './EnginePrivacySettings'
 import { EngineLifecycleControls } from './EngineLifecycleControls'
 import { EngineLoginStartup } from './EngineLoginStartup'
@@ -34,14 +40,17 @@ import {
 } from '@/services/teamServer'
 import { requestTeamServerLogin, useTeamServerStore } from '@/stores/teamServerStore'
 import { useAccountStore } from '@/stores/accountStore'
+import { WelcomeVideo, AcademyLink } from '@/components/account/WelcomeVideo'
 import { AccountPanel } from '@/components/account/AccountPanel'
+import { VoiceSettings } from './VoiceSettings'
+import { DEFAULT_VOICE_SHORTCUT, type VoiceMode, type VoiceShortcut } from '@/lib/voiceShortcut'
 
 
 
 type SettingsDraft = {
   workspacePath: string
   theme: Theme
-  language: Language
+  language: LanguagePreference
   deploymentMode: DeploymentMode
   apiUrl: string
   wsUrl: string
@@ -51,8 +60,14 @@ type SettingsDraft = {
   serverUrl: string
   showProgressMessages: boolean
   showToolCallHistory: boolean
+  autoProfileEnabled: boolean
   streamResponses: boolean
   sendShortcut: SendShortcut
+  voiceMode: VoiceMode
+  voiceShortcut: VoiceShortcut
+  tray: TrayPreferences
+  globalVoiceEnabled: boolean
+  globalVoiceShortcut: GlobalVoiceShortcut
   receivePrereleases: boolean
 }
 
@@ -74,7 +89,7 @@ type SettingsDraftSource = Pick<
   | 'engineTokens'
   | 'workspacePath'
   | 'theme'
-  | 'language'
+  | 'languagePreference'
   | 'deploymentMode'
   | 'apiUrl'
   | 'wsUrl'
@@ -83,8 +98,14 @@ type SettingsDraftSource = Pick<
   | 'serverUrl'
   | 'showProgressMessages'
   | 'showToolCallHistory'
+  | 'autoProfileEnabled'
   | 'streamResponses'
   | 'sendShortcut'
+  | 'voiceMode'
+  | 'voiceShortcut'
+  | 'tray'
+  | 'globalVoiceEnabled'
+  | 'globalVoiceShortcut'
   | 'receivePrereleases'
 >
 
@@ -97,7 +118,7 @@ function createDraft(store: SettingsDraftSource): SettingsDraft {
   return {
     workspacePath: store.workspacePath,
     theme: store.theme,
-    language: store.language,
+    language: store.languagePreference,
     deploymentMode: store.deploymentMode,
     apiUrl: store.apiUrl,
     wsUrl: store.wsUrl,
@@ -107,8 +128,14 @@ function createDraft(store: SettingsDraftSource): SettingsDraft {
     serverUrl: store.serverUrl ?? '',
     showProgressMessages: store.showProgressMessages,
     showToolCallHistory: store.showToolCallHistory ?? false,
+    autoProfileEnabled: store.autoProfileEnabled,
     streamResponses: store.streamResponses ?? true,
     sendShortcut: store.sendShortcut ?? 'enter',
+    voiceMode: store.voiceMode ?? 'toggle',
+    voiceShortcut: store.voiceShortcut ?? DEFAULT_VOICE_SHORTCUT,
+    tray: store.tray,
+    globalVoiceEnabled: store.globalVoiceEnabled ?? false,
+    globalVoiceShortcut: store.globalVoiceShortcut ?? DEFAULT_GLOBAL_VOICE_SHORTCUT,
     receivePrereleases: store.receivePrereleases ?? false,
   }
 }
@@ -189,7 +216,7 @@ export function SettingsModal() {
       engineTokens: s.engineTokens,
       workspacePath: s.workspacePath,
       theme: s.theme,
-      language: s.language,
+      languagePreference: s.languagePreference,
       deploymentMode: s.deploymentMode,
       apiUrl: s.apiUrl,
       wsUrl: s.wsUrl,
@@ -198,15 +225,27 @@ export function SettingsModal() {
       serverUrl: s.serverUrl,
       showProgressMessages: s.showProgressMessages,
       showToolCallHistory: s.showToolCallHistory,
+      autoProfileEnabled: s.autoProfileEnabled,
       streamResponses: s.streamResponses,
       sendShortcut: s.sendShortcut,
+      voiceMode: s.voiceMode,
+      voiceShortcut: s.voiceShortcut,
+      tray: s.tray,
+      setTray: s.setTray,
+      globalVoiceEnabled: s.globalVoiceEnabled,
+      globalVoiceShortcut: s.globalVoiceShortcut,
       receivePrereleases: s.receivePrereleases,
       setTheme: s.setTheme,
       setLanguage: s.setLanguage,
       setShowProgressMessages: s.setShowProgressMessages,
       setShowToolCallHistory: s.setShowToolCallHistory,
+      setAutoProfileEnabled: s.setAutoProfileEnabled,
       setStreamResponses: s.setStreamResponses,
       setSendShortcut: s.setSendShortcut,
+      setVoiceMode: s.setVoiceMode,
+      setVoiceShortcut: s.setVoiceShortcut,
+      setGlobalVoiceEnabled: s.setGlobalVoiceEnabled,
+      setGlobalVoiceShortcut: s.setGlobalVoiceShortcut,
       setReceivePrereleases: s.setReceivePrereleases,
       setEngineToken: s.setEngineToken,
       setDeploymentMode: s.setDeploymentMode,
@@ -223,6 +262,7 @@ export function SettingsModal() {
     })),
   )
   const { settingsOpen, closeSettings } = store
+  const shortcutRecording = useGlobalVoiceStore(s => s.shortcutRecording)
   const remoteSshStatus = useRemoteSshStore((s) => s.status)
   const [sshHosts, setSshHosts] = useState<string[]>([])
   const openProviders = useUiStore((s) => s.openProviders)
@@ -233,6 +273,8 @@ export function SettingsModal() {
 
   const [draft, setDraft] = useState<SettingsDraft>(() => createDraft(store))
   const [busy, setBusy] = useState(false)
+  // Previewing Local must not read or replace the active remote profile.
+  const [localPreview, setLocalPreview] = useState<RuntimeConfigPayload | null>(null)
   const [runtimeLoading, setRuntimeLoading] = useState(false)
   const [feedback, setFeedback] = useState<string | null>(null)
   const [feedbackError, setFeedbackError] = useState(false)
@@ -249,8 +291,9 @@ export function SettingsModal() {
   // slow response from a previous open/refresh can't clobber a newer one.
   const loadTokenRef = useRef(0)
 
-  const curLang = draft.language
-  const projectLocation = store.runtimeConfig?.project_location
+  const curLang = resolveLanguage(draft.language)
+  const activeLocal = store.deploymentMode === 'localBundle'
+  const projectLocation = (draft.deploymentMode === 'localBundle' ? localPreview : store.runtimeConfig)?.project_location
   const customProjectDirsAllowed = projectLocation?.custom_dir_allowed ?? true
 
   const loadRuntimeConfig = async (
@@ -260,6 +303,7 @@ export function SettingsModal() {
     preserveEdits = false,
   ) => {
     const token = ++loadTokenRef.current
+    if (mode === 'localBundle') setLocalPreview(null)
     setRuntimeLoading(true)
     setFeedback(null)
     setFeedbackError(false)
@@ -271,6 +315,7 @@ export function SettingsModal() {
 
       const payload = await fetchRuntimeConfig(targetApiUrl)
       if (loadTokenRef.current !== token) return
+      if (mode === 'localBundle') setLocalPreview(payload)
       if (commitToStore) {
         store.setRuntimeConfig(payload)
         store.setRuntimeConfigLoaded(true)
@@ -308,6 +353,7 @@ export function SettingsModal() {
 
   useEffect(() => {
     if (!settingsOpen) return
+    setLocalPreview(null)
     const nextDraft = createDraft(store)
     seedRef.current = nextDraft
     setDraft(nextDraft)
@@ -337,6 +383,11 @@ export function SettingsModal() {
 
   const handleSwitchMode = (mode: DeploymentMode) => {
     if (busy) return
+    // SSH and Team previews don't fetch here. Invalidate earlier responses too.
+    ++loadTokenRef.current
+    setRuntimeLoading(false)
+    setLocalPreview(null)
+    setFeedback(null)
     if (mode === 'teamServer') {
       const storedServer = latestStoredProfile(store.engineProfiles, 'teamServer')
       setDraft((current) => ({
@@ -379,7 +430,9 @@ export function SettingsModal() {
         wsUrl: mode === 'localBundle'
           ? localWsUrl()
           : storedRemote?.wsUrl ?? (current.wsUrl === localWsUrl() || current.deploymentMode === 'teamServer' ? remoteWsFallback() : current.wsUrl),
-        workspacePath: storedRemote?.workspacePath ?? base.workspacePath,
+        workspacePath: mode === 'localBundle'
+          ? store.engineProfiles.localBundle?.workspacePath ?? ''
+          : storedRemote?.workspacePath ?? base.workspacePath,
         engineToken: mode === 'localBundle'
           ? current.engineToken
           : storedEngineToken(store, storedRemote?.apiUrl ?? current.apiUrl),
@@ -429,6 +482,17 @@ export function SettingsModal() {
     const switchedEngine = store.deploymentMode !== draft.deploymentMode
       || endpointChanged(previousApiUrl, previousWsUrl, targetApiUrl, targetWsUrl)
 
+    // An explicit switch to Local may need to install or update the bundle
+    // before /api/config is reachable. Never start on open, preview or a
+    // preferences-only save after the user stopped an active local engine.
+    if (local && !activeLocal && hasDesktopEngineManager()) {
+      const state = await bootstrapLocalEngine()
+      if (!state || state.phase !== 'ready') {
+        throw new Error(state?.message || t('localBundleDesktopBridgeUnavailable', curLang))
+      }
+      await refreshDesktopEngineToken()
+    }
+
     // Provider credentials, model lists, and runtime knobs all live on the
     // dedicated Providers page now and persist to whichever engine is active,
     // so local and remote behave identically. Settings only reads the config
@@ -448,6 +512,7 @@ export function SettingsModal() {
     if (workspaceChanged) {
       resetWorkspaceScopedState()
     }
+    if (local) setLocalPreview(payload)
     store.setDeploymentMode(draft.deploymentMode)
     store.setConnectionEndpoints(targetApiUrl, targetWsUrl)
     store.setRuntimeConfig(payload)
@@ -475,17 +540,52 @@ export function SettingsModal() {
   }
 
   const handleSave = async () => {
+    if (useGlobalVoiceStore.getState().shortcutRecording) return
     setBusy(true)
     setFeedback(null)
     setFeedbackError(false)
     try {
+      if (draft.globalVoiceEnabled) {
+        const mac = window.electronAPI?.platform === 'darwin'
+        const error = globalVoiceShortcutError(draft.globalVoiceShortcut, mac) ||
+          (draft.voiceMode === 'hold' && globalVoiceConflictsWithForeground(draft.globalVoiceShortcut, draft.voiceShortcut, mac) ? 'foreground_conflict' : null)
+        if (error) {
+          store.setSettingsTab('general'); setFeedbackError(true)
+          setFeedback(globalShortcutErrorLabel(error, curLang === 'zh')); return
+        }
+      }
       if (needsConnectionSave) await saveConnection()
+      if (window.electronAPI?.configureGlobalVoice && (draft.globalVoiceEnabled !== store.globalVoiceEnabled
+        || draft.globalVoiceShortcut !== store.globalVoiceShortcut
+        || (useGlobalVoiceStore.getState().registration.error && draft.tray === seedRef.current.tray))) {
+        const result = await window.electronAPI.configureGlobalVoice({ enabled: draft.globalVoiceEnabled, shortcut: draft.globalVoiceShortcut })
+        useGlobalVoiceStore.setState({ registration: result, ...(!result.error && { paused: false }) })
+        if (result.error) {
+          store.setSettingsTab('general')
+          setFeedbackError(true)
+          setFeedback(result.error === 'permission_required'
+            ? curLang === 'zh' ? '请先允许 MIRA 的输入监控权限，再保存。' : 'Allow MIRA Input Monitoring permission before saving.'
+            : curLang === 'zh' ? '全局快捷键不可用或已被占用，请更换后保存。' : 'Global shortcut unavailable or in use. Choose another and save.')
+          return
+        }
+      }
       store.setTheme(draft.theme)
       store.setLanguage(draft.language)
       store.setShowProgressMessages(draft.showProgressMessages)
       store.setShowToolCallHistory(draft.showToolCallHistory)
+      store.setAutoProfileEnabled(draft.autoProfileEnabled)
       store.setStreamResponses(draft.streamResponses)
       store.setSendShortcut(draft.sendShortcut)
+      store.setVoiceMode(draft.voiceMode)
+      store.setVoiceShortcut(draft.voiceShortcut)
+      // A tray click while Settings was open must survive saving unrelated edits.
+      const patch: Partial<TrayPreferences> = {}
+      for (const key of Object.keys(draft.tray) as (keyof TrayPreferences)[]) {
+        if (seedRef.current.tray[key] !== draft.tray[key]) patch[key] = draft.tray[key]
+      }
+      if (Object.keys(patch).length) store.setTray(patch)
+      store.setGlobalVoiceShortcut(draft.globalVoiceShortcut)
+      store.setGlobalVoiceEnabled(draft.globalVoiceEnabled)
       store.setReceivePrereleases(draft.receivePrereleases)
       closeSettings()
     } catch (error) {
@@ -677,26 +777,32 @@ export function SettingsModal() {
                     <p className="text-sm text-[var(--color-text-primary)]">
                       Phase: <span className="font-medium">{store.localEnginePhase}</span>
                     </p>
-                    <p className="text-xs text-[var(--color-text-muted)]">
-                      {store.engineVersion ? `Version ${store.engineVersion}` : 'Version unknown'}
-                    </p>
-                    {store.localEngineExecutablePath && (
-                      <p className="text-[11px] text-[var(--color-text-muted)] break-all">
-                        Executable: {store.localEngineExecutablePath}
+                    {activeLocal && <>
+                      <p className="text-xs text-[var(--color-text-muted)]">
+                        {store.engineVersion ? `Version ${store.engineVersion}` : 'Version unknown'}
                       </p>
-                    )}
-                    {showEngineWarning && (
-                      <p className="text-[11px] text-[var(--color-notice-text)] leading-relaxed">
-                        {store.engineMessage || 'Local engine needs provider setup or an engine update.'}
-                      </p>
-                    )}
-                    {store.runtimeConfig?.config_path && (
+                      {store.localEngineExecutablePath && (
+                        <p className="text-[11px] text-[var(--color-text-muted)] break-all">
+                          Executable: {store.localEngineExecutablePath}
+                        </p>
+                      )}
+                      {showEngineWarning && (
+                        <p className="text-[11px] text-[var(--color-notice-text)] leading-relaxed">
+                          {store.engineMessage || 'Local engine needs provider setup or an engine update.'}
+                        </p>
+                      )}
+                    </>}
+                    {localPreview?.config_path && (
                       <p className="text-[11px] text-[var(--color-text-muted)] break-all">
-                        Runtime config path: {store.runtimeConfig.config_path}
+                        Runtime config path: {localPreview.config_path}
                       </p>
                     )}
                   </div>
-                  <EngineLifecycleControls busy={busy || runtimeLoading} onBusyChange={setBusy} />
+                  <EngineLifecycleControls busy={busy || runtimeLoading} onBusyChange={setBusy}
+                    onStatusChange={(running) => {
+                      if (!running) setLocalPreview(null)
+                      else void loadRuntimeConfig('localBundle', localApiUrl(), activeLocal, workspaceEdited)
+                    }} />
                 </div>
               )}
 
@@ -899,9 +1005,10 @@ export function SettingsModal() {
             <Label text={t('language', curLang)} className="mt-4" />
             <div className="flex gap-2">
               {([
-                { value: 'en' as Language, label: 'English' },
-                { value: 'zh' as Language, label: '中文' },
-              ]).map((opt) => (
+                { value: 'system', label: t('languageSystem', curLang) },
+                { value: 'en', label: 'English' },
+                { value: 'zh', label: '中文' },
+              ] as const).map((opt) => (
                 <button
                   key={opt.value}
                   aria-pressed={draft.language === opt.value}
@@ -917,6 +1024,16 @@ export function SettingsModal() {
                 </button>
               ))}
             </div>
+
+            <ToggleRow
+              className="mt-4"
+              label={t('autoProfileSetting', curLang)}
+              checked={draft.autoProfileEnabled}
+              onToggle={() => setDraft(current => ({ ...current, autoProfileEnabled: !current.autoProfileEnabled }))}
+            />
+            <p className="text-xs text-[var(--color-text-secondary)] mt-1">
+              {t('autoProfileSettingHint', curLang)}
+            </p>
 
             <ToggleRow
               className="mt-4"
@@ -970,8 +1087,33 @@ export function SettingsModal() {
                 </button>
               ))}
             </div>
+            {window.electronAPI?.updateTray && ['darwin', 'win32'].includes(window.electronAPI.platform) && (
+              <fieldset className="mt-5 space-y-3 border-t border-[var(--color-border)] pt-4">
+                <legend className="text-sm font-medium text-[var(--color-text-primary)]">{curLang === 'zh' ? '桌面托盘' : 'Desktop tray'}</legend>
+                {([
+                  ['visible', '显示菜单栏或系统托盘图标', 'Show menu bar or system tray icon'],
+                  ['background', '关闭主窗口后继续在后台运行', 'Keep running after closing the main window'],
+                  ['quiet', '勿扰模式（后台任务不自动弹窗）', 'Do not disturb (no automatic task windows)'],
+                  ['hideTitles', '在托盘中隐藏任务标题', 'Hide task titles in the tray'],
+                ] as const).map(([key, zh, en]) => <ToggleRow key={key} label={curLang === 'zh' ? zh : en}
+                  checked={draft.tray[key]} onToggle={() => setDraft(d => ({ ...d, tray: { ...d.tray, [key]: !d.tray[key] } }))} />)}
+                <p className="text-xs text-[var(--color-text-secondary)]">{curLang === 'zh'
+                  ? '私密对话始终隐藏标题。Windows 隐藏托盘图标且开启后台运行时，关窗会最小化到任务栏。'
+                  : 'Private titles are always hidden. On Windows, closing minimizes to the taskbar when background mode is on and the tray is hidden.'}</p>
+              </fieldset>
+            )}
+            <VoiceSettings mode={draft.voiceMode} shortcut={draft.voiceShortcut} zh={curLang === 'zh'}
+              globalEnabled={draft.globalVoiceEnabled} globalShortcut={draft.globalVoiceShortcut}
+              onGlobalEnabled={globalVoiceEnabled => setDraft(current => ({ ...current, globalVoiceEnabled }))}
+              onGlobalShortcut={globalVoiceShortcut => setDraft(current => ({ ...current, globalVoiceShortcut }))}
+              onMode={voiceMode => setDraft(current => ({ ...current, voiceMode }))}
+              onShortcut={voiceShortcut => setDraft(current => ({ ...current, voiceShortcut }))} />
           </div>
         </SettingsPanel>
+        <SettingsPanel id="literature">
+          <LiteratureSources lang={curLang} />
+        </SettingsPanel>
+
         <SettingsPanel id="vault">
           <EnginePrivacySettings page="vault" lang={curLang} />
         </SettingsPanel>
@@ -1024,10 +1166,10 @@ export function SettingsModal() {
           </button>
           <button
             onClick={() => void handleSave()}
-            disabled={busy || (needsConnectionSave && runtimeLoading)}
+            disabled={busy || shortcutRecording || (needsConnectionSave && runtimeLoading)}
             className={cn(
               'px-4 py-2 text-sm rounded-lg bg-[var(--color-accent)] text-white font-medium transition-colors',
-              busy || (needsConnectionSave && runtimeLoading) ? 'opacity-60 cursor-not-allowed' : 'hover:bg-[var(--color-accent)]/80',
+              busy || shortcutRecording || (needsConnectionSave && runtimeLoading) ? 'opacity-60 cursor-not-allowed' : 'hover:bg-[var(--color-accent)]/80',
             )}
           >
             {busy ? 'Saving...' : t('save', curLang)}
@@ -1202,6 +1344,7 @@ function ToggleRow(
       <button
         type="button"
         role="switch"
+        aria-label={label}
         aria-checked={checked}
         onClick={onToggle}
         className={cn(
@@ -1383,6 +1526,7 @@ function FeedbackSection({ lang, onClose }: { lang: Language; onClose: () => voi
   const pendingCount = useFeedbackStore((s) => s.pendingCount)
   const flushPending = useFeedbackStore((s) => s.flushPending)
   const discardPending = useFeedbackStore((s) => s.discardPending)
+  const [showWelcome, setShowWelcome] = useState(false)
   const [resending, setResending] = useState(false)
 
   const handleOpenForm = () => {
@@ -1392,6 +1536,22 @@ function FeedbackSection({ lang, onClose }: { lang: Language; onClose: () => voi
 
   return (
     <Section title={t('feedbackHelpSection', lang)}>
+      {window.electronAPI && (
+        <div className="mb-4 space-y-3">
+          <div className="flex flex-wrap gap-4">
+            <button
+              type="button"
+              aria-expanded={showWelcome}
+              className="text-sm text-[var(--color-accent)] hover:underline"
+              onClick={() => setShowWelcome(!showWelcome)}
+            >
+              {t('welcomeVideo', lang)}
+            </button>
+            <AcademyLink lang={lang} />
+          </div>
+          {showWelcome && <WelcomeVideo lang={lang} />}
+        </div>
+      )}
       <div className="flex items-start justify-between gap-3">
         <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed flex-1">
           {t('feedbackHelpHint', lang)}

@@ -2,10 +2,11 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { resolve } from 'path'
+import { execFileSync } from 'node:child_process'
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin(), { name: 'mira-voice-native', closeBundle() { execFileSync(process.execPath, [resolve(__dirname, 'scripts/build-voice-native.mjs')], { stdio: 'inherit' }) } }],
     build: {
       sourcemap: 'hidden',
       outDir: 'dist-electron',
@@ -20,7 +21,7 @@ export default defineConfig({
       outDir: 'dist-electron',
       emptyOutDir: false,
       rollupOptions: {
-        input: resolve(__dirname, 'electron/preload.ts'),
+        input: { preload: resolve(__dirname, 'electron/preload.ts'), trayPreload: resolve(__dirname, 'electron/trayPreload.ts') },
       },
     },
   },
@@ -36,7 +37,7 @@ export default defineConfig({
       sourcemap: 'hidden',
       outDir: 'dist',
       rollupOptions: {
-        input: resolve(__dirname, 'index.html'),
+        input: { index: resolve(__dirname, 'index.html'), tray: resolve(__dirname, 'tray.html') },
       },
     },
   },

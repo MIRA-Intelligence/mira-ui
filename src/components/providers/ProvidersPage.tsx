@@ -20,6 +20,7 @@ import type { I18nKey } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { FullScreenPage } from '@/components/layout/FullScreenPage'
 import { ProviderIcon } from './ProviderIcon'
+import { ProviderOAuth } from './ProviderOAuth'
 import { providerDescription, providerDocsUrl, providerNotice } from './catalog'
 import { useCreditBalances } from '@/components/account/AccountBits'
 import { MiraAIProviderCard } from '@/components/account/MiraAIProviderCard'
@@ -1056,6 +1057,9 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                 </p>
               ) : selectedSettings.is_account ? (
                 <MiraAIProviderCard lang={lang} />
+              ) : selectedSettings.is_oauth && engine && payload?.scope !== 'team' &&
+                (selected === 'openai_codex' || selected === 'github_copilot') ? (
+                <ProviderOAuth key={selected} provider={selected} name={selectedSettings.display_name} engine={engine} />
               ) : selectedSettings.is_oauth ? (
                 <p className="text-[11px] text-[var(--color-text-muted)]">
                   {t('providersOauthNote', lang, { provider: selectedSettings.display_name })}
@@ -1108,7 +1112,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                         {testing ? t('providersTesting', lang) : t('providersTest', lang)}
                       </SmallButton>
                     )}
-                    {!teamManaged && (
+                    {!teamManaged && selected !== 'openai_codex' && (
                       <SmallButton disabled={fetchingModels || selectedUnsaved} title={selectedUnsaved ? t('providersSaveFirst', lang) : undefined} onClick={() => void handleFetchModels(selected)}>
                         {fetchingModels ? t('providersFetching', lang) : t('providersFetchModels', lang)}
                       </SmallButton>
@@ -1117,7 +1121,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                 </div>
 
                 {selectedModels.length === 0 ? (
-                  <p className="text-[11px] text-[var(--color-text-muted)] mb-2">{t(accountManaged ? 'providersMiraNoModels' : 'providersNoModels', lang)}</p>
+                  <p className="text-[11px] text-[var(--color-text-muted)] mb-2">{t(accountManaged ? 'providersMiraNoModels' : selected === 'openai_codex' ? 'providersOauthCodexModels' : 'providersNoModels', lang)}</p>
                 ) : (
                   <ul className="space-y-1 mb-2">
                     {selectedModels.map((model) => (
@@ -1237,7 +1241,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                       }
                     }}
                     placeholder={t('providersModelPlaceholder', lang)}
-                    className={cn(inputClass, 'h-9')}
+                    className={cn(inputClass, 'h-9 min-w-0 flex-1')}
                   />
                   <SmallButton onClick={() => addModel(selected, newModel)}>{t('providersAddModel', lang)}</SmallButton>
                 </div>

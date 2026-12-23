@@ -6,6 +6,8 @@ const electronMock = vi.hoisted(() => {
   const trays: MockTray[] = []
   class MockTray {
     handlers = new Map<string, (...args: any[]) => void>()
+    setImage = vi.fn()
+    destroy = vi.fn()
     setToolTip = vi.fn()
     popUpContextMenu = vi.fn()
     on = vi.fn((event: string, handler: (...args: any[]) => void) => this.handlers.set(event, handler))
@@ -17,17 +19,24 @@ const electronMock = vi.hoisted(() => {
     static getFocusedWindow = vi.fn(() => windows.at(-1) ?? null)
 
     isMinimized = vi.fn(() => true)
+    isDestroyed = vi.fn(() => false)
     restore = vi.fn()
+    isVisible = vi.fn(() => true)
+    hide = vi.fn()
+    minimize = vi.fn()
     show = vi.fn()
     focus = vi.fn()
     loadURL = vi.fn()
     loadFile = vi.fn()
     on = vi.fn()
     webContents = {
+      session: { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() },
+      getURL: vi.fn(() => 'file:///mira/index.html'),
       setWindowOpenHandler: vi.fn(),
       on: vi.fn(),
       send: vi.fn(),
       isDestroyed: vi.fn(() => false),
+      setBackgroundThrottling: vi.fn(),
     }
 
     constructor(public options?: { show?: boolean }) {
@@ -45,11 +54,14 @@ const electronMock = vi.hoisted(() => {
       requestSingleInstanceLock: vi.fn(() => electronMock.hasLock),
       quit: vi.fn(),
       on: vi.fn((event: string, handler: (...args: unknown[]) => void) => {
-        handlers.set(event, handler)
+        const previous = handlers.get(event)
+        handlers.set(event, previous ? (...args) => { previous(...args); handler(...args) } : handler)
       }),
       whenReady: vi.fn(() => new Promise<void>(() => {})),
       isReady: vi.fn(() => true),
+      getAppPath: vi.fn(() => '/app'),
       getFileIcon: vi.fn(async () => ({})),
+      getPreferredSystemLanguages: vi.fn(() => ['zh-Hans-CN']),
       exit: vi.fn(),
     },
     BrowserWindow: MockBrowserWindow,
@@ -82,6 +94,10 @@ const electronMock = vi.hoisted(() => {
 })
 
 vi.mock('electron', () => ({
+  nativeImage: {
+    createFromPath: () => ({ isEmpty: () => false, resize: () => ({ toBitmap: () => Buffer.alloc(36 * 36 * 4) }) }),
+    createFromBitmap: vi.fn(),
+  },
   app: electronMock.app,
   Tray: electronMock.Tray,
   BrowserWindow: electronMock.BrowserWindow,
@@ -189,6 +205,8 @@ describe('Electron single-instance lifecycle', () => {
     electronMock.windows.length = 0
     electronMock.trays.length = 0
     engineMock.userBundle = false
+    engineMock.desktop.running = false
+    engineMock.desktop.stop.mockResolvedValue(undefined)
     loginMock.enabled = true
     loginMock.blockedBySystem = false
     electronMock.hasLock = true
@@ -319,24 +337,37 @@ describe('Electron single-instance lifecycle', () => {
     electronMock.app.whenReady.mockReturnValueOnce(Promise.resolve())
     Object.assign(electronMock.app, { getPath: vi.fn(() => '/home/test') })
     await import('./main')
-    await vi.waitFor(() => expect(electronMock.trays).toHaveLength(1))
+    await vi.waitFor(() => expect(electronMock.windows).toHaveLength(1))
     const window = electronMock.windows[0] as unknown as { webContents: { mainFrame?: object; send: ReturnType<typeof vi.fn> } }
     window.webContents.mainFrame = {}
     const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
     const handlers = new Map(vi.mocked(electronMock.ipcMain.handle).mock.calls as Array<[string, (...args: unknown[]) => unknown]>)
-    const menu = electronMock.Menu.buildFromTemplate.mock.results.at(-1)!.value
-    const item = menu.getMenuItemById('engine-login')!
+    const ipcEvents = new Map(vi.mocked(electronMock.ipcMain.on).mock.calls as Array<[string, (...args: unknown[]) => unknown]>)
+    ipcEvents.get('tray:state')!(event, { scope: 'local', visible: true, background: true,
+      connected: true, voice: 'ready', quiet: false, zh: true, tasks: [] })
+    expect(electronMock.trays).toHaveLength(1)
+    const openMenu = () => {
+      electronMock.trays[0].handlers.get('right-click')!()
+      return electronMock.Menu.buildFromTemplate.mock.results.at(-1)!.value
+    }
+    let menu = openMenu()
+    let item = menu.getMenuItemById('engine-login')!
     expect(item.checked).toBe(true)
     await handlers.get('engine:set-login-settings')!(event, false)
+    menu = openMenu()
+    item = menu.getMenuItemById('engine-login')!
     expect(item.checked).toBe(false)
     expect(window.webContents.send).toHaveBeenLastCalledWith('engine:login-settings-changed', expect.objectContaining({ enabled: false }))
     item.checked = true
     item.click!(item)
     expect(await handlers.get('engine:login-settings')!(event)).toMatchObject({ enabled: true })
     loginMock.enabled = false; loginMock.blockedBySystem = true
-    electronMock.trays[0].handlers.get('right-click')!()
+    menu = openMenu()
+    item = menu.getMenuItemById('engine-login')!
     expect(item.checked).toBe(false)
     expect(electronMock.trays[0].popUpContextMenu).toHaveBeenCalledWith(menu)
+    expect(electronMock.trays).toHaveLength(1)
+    expect(menu.items).toEqual(expect.arrayContaining([expect.objectContaining({ label: '快速提问' }), expect.objectContaining({ label: '任务完成后退出' })]))
     expect(engineMock.desktop.stop).not.toHaveBeenCalled()
     expect(engineMock.bootstrapLocalEngine).not.toHaveBeenCalled()
     await expect(handlers.get('engine:set-login-settings')!(event, 'yes')).rejects.toThrow('Invalid engine login setting')

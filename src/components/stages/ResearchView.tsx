@@ -1,4 +1,5 @@
-import type { InitiationResearchResult, LogEntry, ResearchData, Reference } from '@/types'
+import { sourceName } from '@/services/literature'
+import type { InitiationResearchResult, LiteratureSearchRecord, LogEntry, ResearchData, Reference } from '@/types'
 import { LogEntry as AgentLogEntryView } from '@/components/agent/LogEntry'
 import { useAgentStore } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
@@ -7,15 +8,6 @@ import { useWorkflowStore } from '@/stores/workflowStore'
 import { t } from '@/i18n'
 
 const EMPTY_RUN_LOGS: LogEntry[] = []
-
-const LITERATURE_SOURCE_LABELS: Record<string, string> = {
-  pubmed: 'PubMed',
-  google_scholar: 'Google Scholar',
-  arxiv: 'arXiv',
-  semantic_scholar: 'Semantic Scholar',
-  crossref: 'Crossref',
-  europe_pmc: 'Europe PMC',
-}
 
 function ReferenceCard({ reference: r, lang }: { reference: Reference; lang: ReturnType<typeof useSettingsStore.getState>['language'] }) {
   const legacyDoiMarker = ' (DOI: '
@@ -91,6 +83,7 @@ export function ResearchView({ data, coreQuestion }: {
     ? selectedRun.module_data.literature_review as {
       enabled?: boolean
       sources?: string[]
+      custom?: Record<string, { label: string }>
     } | undefined
     : undefined
   const moduleResearchActive = selectedRun?.module_type === 'initiation'
@@ -98,7 +91,7 @@ export function ResearchView({ data, coreQuestion }: {
   const importedFromLegacy = moduleResearchActive && Boolean(selectedRun.module_data.legacy_import)
   const literatureEnabled = literature?.enabled !== false
   const sourceLabels = (literature?.sources ?? []).map(
-    (source) => LITERATURE_SOURCE_LABELS[source] ?? source,
+    (source) => sourceName(source, literature?.custom),
   )
   const userReferences = moduleResearchActive
     && typeof selectedRun.module_data.references === 'string'
@@ -116,9 +109,10 @@ export function ResearchView({ data, coreQuestion }: {
     && Array.isArray((rawResearchResult as { gaps?: unknown }).gaps)
     && Array.isArray((rawResearchResult as { directions?: unknown }).directions)
   ) ? rawResearchResult as InitiationResearchResult : undefined
-  const searchRecords = structuredResult && Array.isArray(structuredResult.searches)
-    ? structuredResult.searches
-    : []
+  const liveSearches = moduleResearchActive ? selectedRun.module_data.research_searches : undefined
+  const searchRecords: LiteratureSearchRecord[] = Array.isArray(liveSearches) && liveSearches.length
+    ? liveSearches
+    : Array.isArray(structuredResult?.searches) ? structuredResult.searches : []
   const displayData: ResearchData = structuredResult
     ? {
         survey: structuredResult.survey,
@@ -262,12 +256,14 @@ export function ResearchView({ data, coreQuestion }: {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-medium text-[var(--color-text-primary)]">
-                      {LITERATURE_SOURCE_LABELS[search.source] ?? search.source}
+                      {sourceName(search.source, literature?.custom)}
                     </span>
                     <span className="text-[10px] text-[var(--color-text-muted)]">
                       {search.status === 'completed'
                         ? `${search.result_count} ${lang === 'zh' ? '条结果' : 'results'}`
-                        : search.status}
+                        : lang === 'zh'
+                          ? (search.status === 'unavailable' ? '不可用' : '检索失败')
+                          : search.status}
                     </span>
                   </div>
                   <p className="mt-1 break-words font-mono text-[11px] text-[var(--color-text-secondary)]">

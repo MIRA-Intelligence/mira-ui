@@ -204,6 +204,39 @@ describe('WorkflowWorkspace module entry', () => {
     expect(wsClient.send).not.toHaveBeenCalled()
   })
 
+  it('selects a new website immediately and sends its name without credentials', async () => {
+    const source = { key: 'custom_ieee', label: 'IEEE Xplore', domain: 'ieeexplore.ieee.org', kind: 'web' }
+    let saved = false
+    const mock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+      if (init?.method === 'POST') {
+        const { key: _key, ...input } = source
+        expect(JSON.parse(String(init.body))).toEqual(input)
+        saved = true
+      }
+      return Response.json({ sources: saved ? [source] : [], tools: [], changed: source.key })
+    })
+    try {
+      render(<WorkflowWorkspace />)
+      fireEvent.click(screen.getByRole('button', { name: /Research.*Start module/i }))
+      fireEvent.click(screen.getByText(/Add literature source/))
+      expect(screen.getByText('Start and open module')).toBeDisabled()
+      fireEvent.change(screen.getByLabelText('Source name'), { target: { value: source.label } })
+      fireEvent.change(screen.getByLabelText('Website domain'), { target: { value: source.domain } })
+      fireEvent.click(screen.getByText('Save source'))
+      expect(await screen.findByRole('checkbox', { name: source.label })).toBeChecked()
+      fireEvent.click(screen.getByText('Start and open module'))
+      await waitFor(() => expect(createWorkflowRun).toHaveBeenCalled())
+      const data = vi.mocked(createWorkflowRun).mock.calls[0][1].moduleData
+      expect(data?.literature_review).toMatchObject({
+        sources: expect.arrayContaining(['pubmed', 'custom_ieee']),
+        custom: { custom_ieee: { label: source.label } },
+      })
+      expect(wsClient.send).toHaveBeenCalledWith(expect.objectContaining({
+        content: expect.stringContaining('Europe PMC, IEEE Xplore'),
+      }))
+    } finally { mock.mockRestore() }
+  })
+
   it('collects a goal, creates an enqueued run, opens its module, and sends the first message', async () => {
     useProjectStore.setState({ agentProfile: 'team' })
     render(<WorkflowWorkspace />)

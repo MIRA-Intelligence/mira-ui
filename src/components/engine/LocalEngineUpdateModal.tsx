@@ -1,4 +1,5 @@
 import { useSettingsStore } from '@/stores/settingsStore'
+import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
 
 const ACTIVE_UPDATE_PHASES = new Set([
@@ -11,6 +12,7 @@ const ACTIVE_UPDATE_PHASES = new Set([
 ])
 
 export function LocalEngineUpdateModal() {
+  const lang = useSettingsStore((s) => s.language)
   const deploymentMode = useSettingsStore((s) => s.deploymentMode)
   const operation = useSettingsStore((s) => s.localEngineOperation)
   const phase = useSettingsStore((s) => s.localEnginePhase)
@@ -25,6 +27,8 @@ export function LocalEngineUpdateModal() {
   if (!visible) return null
 
   const failed = phase === 'error'
+  const step = phase === 'checking' ? 'localUpdateChecking'
+    : phase === 'starting' ? 'localUpdateStarting' : 'localUpdateReplacing'
 
   return (
     <div
@@ -44,26 +48,25 @@ export function LocalEngineUpdateModal() {
               aria-hidden
             />
             <h2 id="local-engine-update-title" className="text-sm font-semibold text-[var(--color-text-primary)]">
-              {failed ? 'Local engine update failed' : 'Updating local engine'}
+              {t(failed ? 'localUpdateFailed' : 'localUpdateTitle', lang)}
             </h2>
           </div>
-          <p className="mt-2 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-            MIRA is replacing the background engine with the version bundled in this app.
-          </p>
+          {!failed && (
+            <p role="status" className="mt-2 text-xs leading-relaxed text-[var(--color-text-secondary)]">
+              {t(step, lang)}
+            </p>
+          )}
         </div>
 
         <div className="px-4 py-3 space-y-2 text-xs">
-          <p className="text-[var(--color-text-primary)]">
-            Phase: <span className="font-medium">{phase}</span>
-          </p>
-          {message && (
+          {message && (failed || !['Checking local engine service ownership...', 'Updating local engine service...', 'Verifying updated local engine health...'].includes(message)) && (
             <p className={cn('leading-relaxed', failed ? 'text-red-300' : 'text-[var(--color-text-muted)]')}>
               {message}
             </p>
           )}
           {executablePath && (
             <p className="break-all text-[11px] text-[var(--color-text-muted)]">
-              Executable: {executablePath}
+              {executablePath}
             </p>
           )}
         </div>
@@ -75,7 +78,7 @@ export function LocalEngineUpdateModal() {
               onClick={openSettings}
               className="h-7 px-3 rounded-md border border-[var(--color-border)] text-xs text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
             >
-              Open settings
+              {t('localUpdateSettings', lang)}
             </button>
           </div>
         )}

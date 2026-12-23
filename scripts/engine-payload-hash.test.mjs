@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -22,6 +22,23 @@ describe('engine payload hashing', () => {
     await writeFile(path.join(root, '_internal', 'engine.pyc'), 'engine-code-v1')
     await writeFile(path.join(root, '_internal', 'libdep.dll'), 'native-bytes')
   }
+
+  it.skipIf(process.platform !== 'darwin')('tracks relocatable framework links and rejects broken links', async () => {
+    await seedOneDirPayload(dir)
+    const link = path.join(dir, 'Python')
+    const hash = () => sha256Directory(dir, { includeLinks: true })
+    await symlink('_internal/engine.pyc', link)
+    const first = await hash()
+    await rm(link)
+    await symlink('_internal/libdep.dll', link)
+    expect((await hash()).sha256).not.toBe(first.sha256)
+    await rm(link)
+    await symlink('/tmp', link)
+    await expect(hash()).rejects.toThrow('Non-portable')
+    await rm(link)
+    await symlink('missing', link)
+    await expect(hash()).rejects.toThrow()
+  })
 
   it('produces a stable digest covering every file in the tree', async () => {
     await seedOneDirPayload(dir)

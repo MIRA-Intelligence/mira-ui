@@ -9,10 +9,12 @@ module.exports = {
     output: 'release-bundle',
   },
   asar: true,
+  asarUnpack: ['dist-electron/native/*.node'],
   files: [
     'dist/**',
     'dist-electron/**',
     'package.json',
+    'build/icon.png',
   ],
   extraResources: [
     ...(process.platform === 'win32' ? [{ from: 'build/nsis/user-engine.json', to: 'user-engine.json' }] : []),
@@ -23,6 +25,7 @@ module.exports = {
     },
   ],
   mac: {
+    extendInfo: { NSMicrophoneUsageDescription: "MIRA uses your microphone for voice input." },
     icon: "build/icon.icns",
     identity: null,
     target: [

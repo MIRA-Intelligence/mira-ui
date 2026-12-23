@@ -1,0 +1,38 @@
+name: Voice native
+
+on:
+  pull_request:
+    paths:
+      - 'electron/native/**'
+      - 'electron/globalVoice*'
+      - 'src/lib/globalVoiceShortcut*'
+      - 'scripts/build-voice-native.mjs'
+      - 'scripts/test-voice-native.cjs'
+      - '.github/workflows/voice-native.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Windows'
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: node scripts/build-voice-native.mjs
+      - run: node scripts/test-voice-native.cjs
+      - run: npx vitest run src/lib/globalVoiceShortcut.test.ts electron/globalVoiceHold.test.ts electron/globalVoice.test.ts

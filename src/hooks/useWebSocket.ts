@@ -322,17 +322,20 @@ export function useWebSocket() {
           })
           const bootstrapPromise = bootstrapLocalEngine()
           let pollInFlight = false
-          bootstrapPoll = setInterval(() => {
+          const pollBootstrap = () => {
             if (pollInFlight) return
             pollInFlight = true
             void getBootstrapState()
               .then((snapshot) => {
-                if (!disposed && snapshot) applyLocalState(snapshot)
+                if (!disposed && bootstrapPoll && snapshot) applyLocalState(snapshot)
               })
               .finally(() => {
                 pollInFlight = false
               })
-          }, 500)
+          }
+          bootstrapPoll = setInterval(pollBootstrap, 500)
+          // Desktop prewarming may already be updating launchd when React mounts.
+          pollBootstrap()
           const localState = await bootstrapPromise
           clearBootstrapPoll()
           if (!localState || disposed) return

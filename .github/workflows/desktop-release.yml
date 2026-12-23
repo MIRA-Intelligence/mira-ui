@@ -44,7 +44,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # node-gyp 11 needs Visual Studio 2022 for the native voice module.
+        os: [macos-latest, macos-15-intel, windows-2022]
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -91,17 +92,17 @@ jobs:
         run: echo "Standalone version = ${{ env.DESKTOP_VERSION }}"
 
       - name: Build macOS standalone artifacts
-        if: matrix.os == 'macos-latest'
+        if: runner.os == 'macOS'
         run: npm run dist:mac -- -c.publish.provider=github -c.publish.owner=MIRA-Intelligence -c.publish.repo=mira-ui -c.publish.channel=${{ env.RELEASE_CHANNEL }}
 
       - name: Build Windows standalone artifacts
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         # Quote dotted options; keep native Windows tar on PATH for bundles.
         shell: pwsh
         run: npm run dist:win -- '-c.publish.provider=github' '-c.publish.owner=MIRA-Intelligence' '-c.publish.repo=mira-ui' '-c.publish.channel=${{ env.RELEASE_CHANNEL }}'
 
       - name: Package Windows standalone setup as zip
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         shell: pwsh
         run: |
           $setupExe = Get-ChildItem -Path release -Filter "MIRA-standalone-*-win-*-setup.exe" | Select-Object -First 1
@@ -112,16 +113,20 @@ jobs:
           $setupZip = [System.IO.Path]::ChangeExtension($setupExe.FullName, ".zip")
           Compress-Archive -Path $setupExe.FullName -DestinationPath $setupZip -Force
 
+      - name: Verify macOS standalone architecture
+        if: runner.os == 'macOS'
+        run: bash scripts/verify-mac-build.sh standalone
+
       - name: Upload macOS standalone release assets
-        if: matrix.os == 'macos-latest'
+        if: runner.os == 'macOS'
         uses: actions/upload-artifact@v4
         with:
-          name: miraui-release-standalone-macos
+          name: miraui-release-standalone-macos-${{ runner.arch }}
           path: release/MIRA-standalone-*-mac-*.dmg
           if-no-files-found: error
 
       - name: Upload Windows standalone release assets
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         uses: actions/upload-artifact@v4
         with:
           name: miraui-release-standalone-windows
@@ -133,7 +138,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, macos-15-intel, windows-2022]
 
     runs-on: ${{ matrix.os }}
     env:
@@ -190,8 +195,9 @@ jobs:
           echo "Bundle version = $DESKTOP_VERSION using pinned engine $ENGINE_TAG"
 
       - name: Build macOS bundle artifacts
-        if: matrix.os == 'macos-latest'
+        if: runner.os == 'macOS'
         env:
+          MIRA_MACOS_ONEDIR: '1'
           GH_TOKEN: ${{ github.token }}
           MIRA_FEISHU_WEBHOOK_URL: ${{ secrets.MIRA_FEISHU_WEBHOOK_URL }}
           MIRA_FEISHU_WEBHOOK_SECRET: ${{ secrets.MIRA_FEISHU_WEBHOOK_SECRET }}
@@ -201,7 +207,7 @@ jobs:
         run: npm run dist:bundle:mac -- -c.publish.provider=github -c.publish.owner=MIRA-Intelligence -c.publish.repo=mira-ui -c.publish.channel=${{ env.RELEASE_CHANNEL }}
 
       - name: Build Windows bundle artifacts
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         shell: pwsh
         env:
           MIRA_SIGN_RELEASE: '1'
@@ -216,12 +222,12 @@ jobs:
         run: npm run dist:bundle:win -- '-c.publish.provider=github' '-c.publish.owner=MIRA-Intelligence' '-c.publish.repo=mira-ui' '-c.publish.channel=${{ env.RELEASE_CHANNEL }}'
 
       - name: Verify Windows bundle signatures before upload
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         shell: pwsh
         run: ./scripts/check-windows-release.ps1
 
       - name: Package Windows bundle setup as zip
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         shell: pwsh
         run: |
           $setupExe = Get-ChildItem -Path release-bundle -Filter "MIRA-bundle-*-win-*-setup.exe" | Select-Object -First 1
@@ -232,16 +238,20 @@ jobs:
           $setupZip = [System.IO.Path]::ChangeExtension($setupExe.FullName, ".zip")
           Compress-Archive -Path $setupExe.FullName -DestinationPath $setupZip -Force
 
+      - name: Verify macOS bundle architecture and onedir Engine
+        if: runner.os == 'macOS'
+        run: bash scripts/verify-mac-build.sh bundle
+
       - name: Upload macOS bundle release assets
-        if: matrix.os == 'macos-latest'
+        if: runner.os == 'macOS'
         uses: actions/upload-artifact@v4
         with:
-          name: miraui-release-bundle-macos
+          name: miraui-release-bundle-macos-${{ runner.arch }}
           path: release-bundle/MIRA-bundle-*-mac-*.dmg
           if-no-files-found: error
 
       - name: Upload Windows bundle release assets
-        if: matrix.os == 'windows-latest'
+        if: matrix.os == 'windows-2022'
         uses: actions/upload-artifact@v4
         with:
           name: miraui-release-bundle-windows
@@ -270,7 +280,7 @@ jobs:
           prerelease: ${{ contains(env.RELEASE_TAG, 'rc') }}
           make_latest: ${{ contains(env.RELEASE_TAG, 'rc') && 'false' || 'true' }}
           generate_release_notes: true
-          # One installer per platform: macOS .dmg, Windows setup .zip.
+          # One DMG per Mac architecture and one Windows setup ZIP.
           files: |
             release-assets/*.dmg
             release-assets/*-setup.zip

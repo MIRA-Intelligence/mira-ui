@@ -17,11 +17,13 @@ export function KnowledgePicker({
   scope,
   lang,
   disabled,
+  compact = false,
 }: {
   sessionId: string | null
   scope: 'project' | 'chat'
   lang: ReturnType<typeof useSettingsStore.getState>['language']
   disabled?: boolean
+  compact?: boolean
 }) {
   const bases = useKnowledgeStore((s) => s.bases)
   const loaded = useKnowledgeStore((s) => s.loaded)
@@ -71,7 +73,7 @@ export function KnowledgePicker({
   }
 
   return (
-    <div ref={rootRef} className="relative self-end">
+    <div ref={rootRef} className="relative order-2 self-end">
       <button
         type="button"
         disabled={!sessionId || disabled}
@@ -80,16 +82,16 @@ export function KnowledgePicker({
           if (!open) void loadBases()
         }}
         className={cn(
-          'h-10 rounded-lg border px-2 text-sm hover:bg-[var(--color-bg-hover)] disabled:opacity-50',
+          compact ? 'flex size-9 items-center justify-center rounded-md hover:bg-[var(--color-bg-hover)] disabled:opacity-50' : 'h-10 rounded-lg border px-2 text-sm hover:bg-[var(--color-bg-hover)] disabled:opacity-50',
           active.length
             ? 'border-[var(--color-accent)]/40 text-[var(--color-accent)]'
             : 'border-[var(--color-border)] text-[var(--color-text-secondary)]',
         )}
-        title={names.length ? names.join(', ') : t('knowledgePicker', lang)}
+        title={[t('knowledgePicker', lang), names.join(', ')].filter(Boolean).join(' · ')}
         aria-label={t('knowledgePicker', lang)}
         aria-expanded={open}
       >
-        📚{active.length > 0 && <span className="ml-1 text-xs">{active.length}</span>}
+        {compact ? <svg aria-hidden="true" viewBox="0 0 24 24" className="size-[18px]" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M12 5v15M12 5C8 2 4 3 2 4v15c3-1 6-1 10 1 4-2 7-2 10-1V4c-3-1-6-2-10 1Z" /></svg> : '📚'}{!compact && active.length > 0 && <span className="ml-1 text-xs">{active.length}</span>}
       </button>
       {open && (
         <div className="absolute bottom-12 left-0 z-30 w-72 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-2 shadow-xl">

@@ -1,4 +1,7 @@
-import { app, BrowserWindow, Tray, clipboard, crashReporter, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell } from 'electron'
+import { registerVoiceShortcut } from './voiceShortcut'
+import { registerDesktopTray } from './desktopTray'
+import { registerGlobalVoice } from './globalVoice'
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, shell } from 'electron'
 import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
 import { LocalEngineManager } from './engine/manager'
 import { EngineLoginItem } from './engine/loginItem'
@@ -42,17 +45,14 @@ if (hasSingleInstanceLock) {
   app.on('will-quit', () => diagnostics?.markCleanShutdown())
 }
 const engineManager = hasSingleInstanceLock ? new LocalEngineManager() : null
-let tray: Tray | null = null
 let quitting = false
 const engineLoginItem = new EngineLoginItem({
   app, supported: () => engineManager?.isUserBundle?.() ?? false,
   executable: () => process.execPath, userData: () => app.getPath('userData'),
 })
-let loginMenuItem: Electron.MenuItem | undefined
 
 function refreshEngineLoginSettings() {
   const settings = engineLoginItem.get()
-  if (loginMenuItem) loginMenuItem.checked = settings.enabled
   if (mainWindow && !mainWindow.webContents.isDestroyed()) {
     mainWindow.webContents.send('engine:login-settings-changed', settings)
   }
@@ -61,11 +61,12 @@ function refreshEngineLoginSettings() {
 
 function showDesktop() {
   if (!mainWindow) createWindow()
+  if (mainWindow?.isMinimized()) mainWindow.restore()
   mainWindow?.show()
   mainWindow?.focus()
 }
 
-async function setupWindowsTray(manager: LocalEngineManager) {
+async function setupWindowsEngine(manager: LocalEngineManager) {
   manager.onDesktopState = (state) => {
     if (mainWindow && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.send('engine:desktop-state', state)
   }
@@ -82,44 +83,37 @@ async function setupWindowsTray(manager: LocalEngineManager) {
   })
   try { engineLoginItem.initialize() }
   catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
-  tray = new Tray(await app.getFileIcon(process.execPath))
-  tray.setToolTip('MIRA')
-  tray.on('click', showDesktop)
-  const menu = Menu.buildFromTemplate([
-    { label: '打开 MIRA / Open', click: showDesktop },
-    { id: 'engine-login', label: '登录后启动 / Open at login', type: 'checkbox',
-      checked: false,
+  app.on('browser-window-focus', () => {
+    try { refreshEngineLoginSettings() }
+    catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
+  })
+}
+
+function windowsEngineMenu(zh: boolean): Electron.MenuItemConstructorOptions[] {
+  if (!engineManager?.isUserBundle?.()) return []
+  let enabled = false
+  try { enabled = refreshEngineLoginSettings().enabled }
+  catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
+  return [
+    { id: 'engine-login', label: zh ? '登录 Windows 后启动 MIRA Engine' : 'Start MIRA Engine at login',
+      type: 'checkbox', checked: enabled,
       click: (item) => {
         try { engineLoginItem.set(item.checked) }
         catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
         finally {
-          try { refreshEngineLoginSettings() }
+          try { item.checked = refreshEngineLoginSettings().enabled }
           catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
         }
       } },
+    { label: zh ? '任务完成后退出' : 'Quit when idle', click: () => {
+      void engineManager.desktop.stop(true).then(() => app.quit()).catch(() => showDesktop())
+    } },
     { type: 'separator' },
-    { label: '任务完成后退出 / Quit when idle', click: () => {
-      void manager.desktop.stop(true).then(() => app.quit()).catch(() => showDesktop())
-    } },
-    { label: '退出 / Quit', click: () => {
-      if (manager.desktop.running && dialog.showMessageBoxSync({
-        type: 'warning', message: '退出会中断运行中的任务。Quit and interrupt running tasks?',
-        buttons: ['取消 / Cancel', '退出 / Quit'], defaultId: 0, cancelId: 0,
-      }) !== 1) return
-      app.quit()
-    } },
-  ])
-  loginMenuItem = menu.getMenuItemById('engine-login') ?? undefined
-  const refresh = () => {
-    try { refreshEngineLoginSettings() }
-    catch (err) { logDesktopEvent('engine.login_item_failed', {}, err) }
-  }
-  refresh()
-  // Refresh immediately before opening, including Task Manager changes.
-  tray.on('right-click', () => { refresh(); tray?.popUpContextMenu(menu) })
-  app.on('browser-window-focus', refresh)
+  ]
 }
 let mainWindow: BrowserWindow | null = null
+let desktopTray: ReturnType<typeof registerDesktopTray> | undefined
+let globalVoice: ReturnType<typeof registerGlobalVoice> | undefined
 // Remote-SSH login prompts (password, passphrase, one-time code, unknown host
 // key) are shown by the renderer; answers go straight back to ssh.
 const sshPrompts = new SshPromptBroker({
@@ -173,11 +167,34 @@ function createWindow() {
     backgroundColor: '#0d1117',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      // Pass the user's display language before the first render. Chromium's
+      // locale can instead reflect the app bundle or regional formatting.
+      additionalArguments: [`--mira-system-language=${app.getPreferredSystemLanguages()[0] || app.getLocale()}`],
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
     },
   })
+
+  const trustedMediaFrame = (url: string) => {
+    try {
+      const requested = new URL(url)
+      const own = new URL(win.webContents.getURL())
+      return requested.protocol === own.protocol && requested.host === own.host
+        && requested.pathname === own.pathname
+    } catch { return false }
+  }
+  win.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const trusted = contents === win.webContents && details.isMainFrame
+      && trustedMediaFrame(details.requestingUrl)
+    callback(trusted && (permission === 'clipboard-sanitized-write'
+      || (permission === 'media' && 'mediaTypes' in details
+        && details.mediaTypes?.includes('audio') === true && !details.mediaTypes?.includes('video'))))
+  })
+  win.webContents.session.setPermissionCheckHandler((contents, permission, _origin, details) =>
+    contents === win.webContents && details.isMainFrame === true
+    && trustedMediaFrame(details.requestingUrl ?? '')
+    && (permission === 'clipboard-sanitized-write' || (permission === 'media' && details.mediaType === 'audio')))
 
   // New windows open in the system browser (Mira account sign-in, docs,
   // artifacts), and only for http(s) pages.
@@ -201,6 +218,10 @@ function createWindow() {
     }
   })
   win.webContents.on('render-process-gone', (_event, details) => {
+    desktopTray?.reset()
+    // A hidden crashed window must remain reachable after its tray disappears.
+    if (mainWindow === win && win.isVisible?.() === false) win.show()
+    globalVoice?.rendererUnavailable()
     logDesktopEvent('renderer.process_gone', { window_id: win.id, reason: details.reason, exit_code: details.exitCode }, undefined, 'CRITICAL')
   })
   win.webContents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
@@ -210,7 +231,10 @@ function createWindow() {
   win.on('responsive', () => logDesktopEvent('renderer.responsive', { window_id: win.id }))
   win.on('session-end', () => diagnostics?.markCleanShutdown())
   // A reloaded renderer has lost its prompt dialog; cancel instead of waiting.
-  win.webContents.on('did-start-loading', () => sshPrompts.cancelAll())
+  win.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) desktopTray?.reset()
+  })
+  win.webContents.on('did-start-loading', () => { sshPrompts.cancelAll(); globalVoice?.rendererUnavailable() })
 
   // Load failures are also reported through did-fail-load; never let the
   // returned promise become an unhandled rejection.
@@ -220,14 +244,11 @@ function createWindow() {
   void loading?.catch((error) => logDesktopEvent('renderer.load_rejected', { window_id: win.id }, error, 'ERROR'))
 
   mainWindow = win
-  if (engineManager?.isUserBundle?.()) win.on('close', (event) => {
-    if (tray && !quitting) {
-      event.preventDefault()
-      win.hide()
-    }
+  win.on('close', event => {
+    if (desktopTray?.close(win)) event.preventDefault()
   })
   win.on('closed', () => {
-    if (mainWindow === win) mainWindow = null
+    if (mainWindow === win) { mainWindow = null; desktopTray?.reset(); globalVoice?.windowClosed() }
   })
 }
 
@@ -266,6 +287,13 @@ function initializeApp() {
   const requireTrustedMainFrame = (event: IpcMainInvokeEvent, label: string) => {
     if (!isTrustedMainFrame(event)) throw new Error(`Invalid ${label} sender`)
   }
+
+  ipcMain.handle('window:reveal', event => {
+    if (!isTrustedMainFrame(event) || !mainWindow || mainWindow.isDestroyed()) return
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  })
 
   let received = 0
   let dropped = 0
@@ -456,11 +484,12 @@ function initializeApp() {
     return result.filePaths[0] ?? null
   })
   if (engineManager.isUserBundle?.()) {
-    void setupWindowsTray(engineManager).catch((err) => {
+    void setupWindowsEngine(engineManager).catch((err) => {
       logDesktopEvent('engine.tray_failed', {}, err)
       mainWindow?.show()
     })
   }
+  registerVoiceShortcut(() => mainWindow?.webContents)
   registerUpdateCheck(() => mainWindow)
   // Ordinary launches pre-warm only the last local connection (or first run).
   // Explicit Windows login startup also warms Engine after a remote session;
@@ -472,6 +501,8 @@ function initializeApp() {
     await engineManager.bootstrapLocalEngine().catch((error) => logDesktopEvent('engine.prewarm_failed', {}, error))
   })()
   createWindow()
+  globalVoice = registerGlobalVoice(() => mainWindow)
+  desktopTray = registerDesktopTray(() => mainWindow, () => globalVoice?.cancel(), { extraMenu: windowsEngineMenu })
   // Renderer carries the "include prereleases" preference; on first boot we
   // default to stable-only and let the renderer re-trigger via IPC after it
   // has hydrated its persisted setting.
@@ -501,6 +532,7 @@ if (!hasSingleInstanceLock) {
   })
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (!mainWindow) createWindow()
+    else { mainWindow.show(); mainWindow.focus() }
   })
 }

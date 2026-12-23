@@ -400,7 +400,7 @@ export function ExperimentDetail({ experiment }: { experiment: Experiment }) {
         {taskPlanContract && viewedExperiment.status === 'completed' && (
           <Section icon="🧭" label={t('contractRequirements', lang)}>
             <p className="text-[var(--color-text-muted)] mb-2">
-              {selectedTask?.agentProfile ?? taskPlanContract.profile} · v{taskPlanContract.contract_version}
+              {selectedTask?.agentProfile === 'auto' ? taskPlanContract.profile : selectedTask?.agentProfile ?? taskPlanContract.profile} · v{taskPlanContract.contract_version}
               {isHypothesisRejected ? ` · ${t('hypothesisRejected', lang)}` : ''}
             </p>
             {requiredFields.length === 0 ? (

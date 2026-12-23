@@ -7,18 +7,18 @@ permissions:
   contents: read
 jobs:
   bundle:
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 45
     env:
-      MIRA_UI_BUNDLE_VERSION: 0.7.0-rc.1
-      MIRA_ENGINE_RELEASE_TAG: v0.7.0rc1
-      MIRA_EXPECT_ENGINE_VERSION: 0.7.0rc1
+      MIRA_UI_BUNDLE_VERSION: 0.7.0
+      MIRA_ENGINE_RELEASE_TAG: v0.7.0
+      MIRA_EXPECT_ENGINE_VERSION: 0.7.0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
           repository: MIRA-Intelligence/mira
-          ref: 910ea13ac21c6c66344857977ba5cafa9303af1e
+          ref: 5f86a9f08694258083fc302038ba78c5e407087d
           path: engine-src
           submodules: recursive
           fetch-depth: 0

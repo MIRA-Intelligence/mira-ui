@@ -148,7 +148,17 @@ npm run dist:all
 
 `MiraUI-bundle` is the local-first desktop flavor. It ships a bundled `mira-engine`, runs the Windows gateway under the signed-in user, and exposes the local runtime config inside the UI.
 
-By default the bundle build script downloads the platform-specific `mira-engine` asset directly from the `MIRA-Intelligence/mira` GitHub Releases feed. Windows uses the PyInstaller one-dir release zip (`mira-engine-windows-x86_64.zip`) and installs the launcher from `bundled-engine/win32/mira-engine/mira-engine.exe`; macOS/Linux keep a single bundled executable. On Windows the desktop owns the Engine process, keeps it warm in the system tray and offers a login-startup switch in **Settings → General** and the tray. Changes save immediately and reflect Windows Task Manager startup settings. Signing in starts Engine in the background without opening the main window; turning the option off leaves current tasks running. Quit MIRA from the tray before updating. No service registration or elevation is required. You can override the sources with:
+Starting with 0.6.2, the macOS release and bundle rebuild workflows set `MIRA_MACOS_ONEDIR=1`. The release workflow pins the Engine tag from `compatibility.json`. Publish that Engine first. Both Mac runners require the matching `mira-engine-macos-{arm64,x86_64}-onedir.tar.gz` and `SHA256SUMS.txt`. The build checks the archive, native architecture and packaged runtime before uploading the DMG. A missing archive stops the build.
+
+To reproduce the macOS release download locally, use a published Engine tag that includes the archives.
+
+```bash
+MIRA_MACOS_ONEDIR=1 MIRA_ENGINE_RELEASE_TAG=v0.6.2 npm run dist:bundle:mac
+```
+
+For a local Engine preview, leave `MIRA_MACOS_ONEDIR` unset in the UI environment so the build can use the local paths below.
+
+By default the bundle build script downloads the platform-specific `mira-engine` asset directly from the `MIRA-Intelligence/mira` GitHub Releases feed. Windows uses the PyInstaller one-dir release zip (`mira-engine-windows-x86_64.zip`) and installs the launcher from `bundled-engine/win32/mira-engine/mira-engine.exe`; Linux uses a single executable. On Windows the desktop owns the Engine process, keeps it warm in the system tray and offers a login-startup switch in **Settings → General** and the tray. Changes save immediately and reflect Windows Task Manager startup settings. Signing in starts Engine in the background without opening the main window; turning the option off leaves current tasks running. Quit MIRA from the tray before updating. No service registration or elevation is required. You can override the sources with:
 
 ```bash
 # Use a specific mira release asset
@@ -157,12 +167,22 @@ export MIRA_ENGINE_RELEASE_TAG=v0.7.0rc1
 # Or inject a locally built binary on macOS/Linux
 export MIRA_ENGINE_LOCAL_BINARY=/absolute/path/to/mira-engine
 
-# Windows only: inject a locally built PyInstaller one-dir payload
+# Windows or macOS local preview with a PyInstaller one-dir payload
 export MIRA_ENGINE_LOCAL_DIR=/absolute/path/to/dist/mira-engine
 
 ```
 
-Then build with:
+To test the macOS directory layout, build the Engine from its own checkout in a separate output directory. Run the smoke test with the build environment active.
+
+```bash
+MIRA_MACOS_ONEDIR=1 python -m PyInstaller --clean --distpath dist-bundle mira-engine.spec
+MIRA_FROZEN_ENGINE="$PWD/dist-bundle/mira-engine" python scripts/smoke_frozen_tls.py
+export MIRA_ENGINE_LOCAL_DIR="$PWD/dist-bundle/mira-engine"
+```
+
+The desktop build checks the staged CLI for `--checked-update` before enabling the combined ownership check and service update. The executable stays at `bundled-engine/darwin/mira-engine`. Keep its sibling `_internal` directory and framework symlinks intact. To return to the single-file build, unset `MIRA_ENGINE_LOCAL_DIR` and supply `MIRA_ENGINE_LOCAL_BINARY` or select a release tag.
+
+From the MiraUI checkout, run the command for your platform.
 
 ```bash
 # macOS bundle artifacts

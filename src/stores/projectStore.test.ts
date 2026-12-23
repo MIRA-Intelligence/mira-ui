@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useSettingsStore } from './settingsStore'
 import { useAgentStore } from './agentStore'
 import { useProjectStore } from './projectStore'
 
@@ -67,11 +68,26 @@ describe('projectStore runtime preferences', () => {
     selectTask('team')
     expect(useProjectStore.getState().agentProfile).toBe('team')
     selectTask('legacy')
-    expect(useProjectStore.getState().agentProfile).toBe('research')
+    expect(useProjectStore.getState().agentProfile).toBe('auto')
     selectTask('review')
     expect(useProjectStore.getState().agentProfile).toBe('custom:review_2')
     resetWorkspaceState()
-    expect(useProjectStore.getState().agentProfile).toBe('research')
+    expect(useProjectStore.getState().agentProfile).toBe('auto')
+  })
+
+  it('hydrates the manual selection behind Auto and keeps it on a failed project update', async () => {
+    const store = useProjectStore.getState()
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ projects: [{
+      id: 'PRJ-0001', agent_profile: 'auto', manual_agent_profile: 'engineer', run_mode: 'manual',
+    }] }))
+    await store.loadProjects()
+    expect(useProjectStore.getState().tasks[0]).toMatchObject({
+      agentProfile: 'auto', manualAgentProfile: 'engineer',
+    })
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('', { status: 500 }))
+    store.setAgentProfile('normal')
+    await vi.waitFor(() => expect(useProjectStore.getState().agentProfile).toBe('auto'))
+    expect(useProjectStore.getState().tasks[0].manualAgentProfile).toBe('engineer')
   })
 
   it('copies the source profile when duplicating a project from a different Team session', () => {
@@ -100,7 +116,20 @@ describe('projectStore runtime preferences', () => {
     store.resetWorkspaceState()
     await previousWorkspace
     expect(useProjectStore.getState().tasks).toEqual([])
-    expect(useProjectStore.getState().agentProfile).toBe('research')
+    expect(useProjectStore.getState().agentProfile).toBe('auto')
+  })
+
+  it('creates a manual Normal project when Auto Profile is off without changing automatic execution', async () => {
+    const create = vi.fn().mockResolvedValue(Response.json({ id: 'PRJ-0002', display_name: 'New' }))
+    vi.stubGlobal('fetch', create)
+    useSettingsStore.setState({ autoProfileEnabled: false })
+    try {
+      await useProjectStore.getState().createProjectShell('New')
+      expect(JSON.parse(create.mock.calls[0][1].body)).toMatchObject({ agent_profile: 'normal', run_mode: 'auto' })
+      expect(useProjectStore.getState().agentProfile).toBe('normal')
+    } finally {
+      useSettingsStore.setState({ autoProfileEnabled: true })
+    }
   })
 
   it('keeps one project entry when reusing an already registered directory', async () => {
@@ -155,6 +184,8 @@ describe('projectStore runtime preferences', () => {
     })
 
     expect(useProjectStore.getState().selectedTaskId).toBe('PRJ-0002')
+    expect(useProjectStore.getState().agentProfile).toBe('auto')
+    expect(useProjectStore.getState().tasks[0]?.agentProfile).toBe('auto')
     expect(useProjectStore.getState().tasks[0]?.projectDir).toBe('/tmp/projects/PRJ-0002')
     expect(useAgentStore.getState().logsByProject['PRJ-0002']).toBeUndefined()
   })

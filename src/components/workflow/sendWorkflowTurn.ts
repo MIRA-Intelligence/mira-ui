@@ -1,3 +1,4 @@
+import { profileForRequest } from '@/lib/profileChoice'
 import { createUuid } from '@/lib/uuid'
 import { wsClient } from '@/services/websocket'
 import { useAgentStore } from '@/stores/agentStore'
@@ -42,7 +43,7 @@ export function sendWorkflowTurn({
     loop_mode: 'project',
     stream: useSettingsStore.getState().streamResponses,
     mode,
-    agent_profile: agentProfile,
+    agent_profile: profileForRequest(agentProfile, 'research'),
     turn_id: turnId,
     ...run,
   })

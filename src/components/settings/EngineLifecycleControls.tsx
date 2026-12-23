@@ -7,7 +7,11 @@ import { useAgentStore } from '@/stores/agentStore'
 
 type Action = 'start' | 'stop' | 'restart' | 'status'
 
-export function EngineLifecycleControls({ busy, onBusyChange }: { busy: boolean; onBusyChange: (busy: boolean) => void }) {
+export function EngineLifecycleControls({ busy, onBusyChange, onStatusChange }: {
+  busy: boolean
+  onBusyChange: (busy: boolean) => void
+  onStatusChange?: (running: boolean) => void
+}) {
   const language = useSettingsStore((s) => s.language)
   const zh = language === 'zh'
   const desktop = hasDesktopEngineManager()
@@ -87,6 +91,7 @@ export function EngineLifecycleControls({ busy, onBusyChange }: { busy: boolean;
         }
         if (probe.status !== 'compatible') throw new Error(probe.message)
       }
+      onStatusChange?.(Boolean(payload.running && payload.healthy !== false))
       setMessage(zh ? `${labels[action]}完成。` : `${labels[action]} completed.`)
     } catch (err) {
       setError(true)

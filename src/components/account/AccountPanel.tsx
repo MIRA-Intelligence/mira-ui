@@ -125,12 +125,14 @@ function AccountUsagePanel({ lang }: { lang: Language }) {
 
   return (
     <div className="px-4 py-3 space-y-3" aria-label={t('accountUsageTitle', lang)}>
+      {!!usage?.speech?.recent.length && <section><p className="text-xs font-medium">{lang==='zh'?'语音输入':'Voice input'} · {formatCredits(usage.speech.totals.cost_units)}</p><p className="text-[11px] text-[var(--color-text-secondary)]">{lang==='zh'?'总消费':'Total spend'}: {formatCredits(usage.total_cost_units ?? usage.totals.cost_units)}</p><div className="mt-2 max-h-40 space-y-1 overflow-y-auto">{usage.speech.recent.map(row=><div key={row.id} className="flex justify-between gap-2 text-[11px]"><span>{new Date(row.created_at).toLocaleString()} · {row.device_name}</span><span>{Math.ceil(row.duration_ms/1000)}s · {formatCredits(row.cost_units)}{row.closed?'':lang==='zh'?'（结算中）':' (pending)'}</span></div>)}</div></section>}
+
       <p className="text-xs font-medium text-[var(--color-text-secondary)]">{t('accountUsageTitle', lang)}</p>
       {!usage ? (
         <p className={cn('text-[11px]', error ? 'text-red-400' : 'text-[var(--color-text-muted)]')}>
           {error ? t('accountUsageFailed', lang, { error }) : t('accountUsageLoading', lang)}
         </p>
-      ) : usage.totals.requests === 0 ? (
+      ) : usage.totals.requests === 0 && !usage.speech?.recent.length ? (
         <p className="text-[11px] text-[var(--color-text-muted)]">{t('accountUsageEmpty', lang)}</p>
       ) : (
         <>
