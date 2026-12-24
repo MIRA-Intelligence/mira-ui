@@ -41,6 +41,10 @@ jobs:
 
   build-standalone:
     needs: verify-compatibility
+    env:
+      # v0.7.1 is explicitly distributed unsigned while credentials are pending.
+      # Later releases still require signing; configured credentials take priority.
+      MIRA_SIGN_RELEASE: ${{ (inputs.release_tag || github.ref_name) == 'v0.7.1' && secrets.WIN_CSC_LINK == '' && '0' || '1' }}
     strategy:
       fail-fast: false
       matrix:
@@ -99,7 +103,15 @@ jobs:
         if: matrix.os == 'windows-2022'
         # Quote dotted options; keep native Windows tar on PATH for bundles.
         shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npm run dist:win -- '-c.publish.provider=github' '-c.publish.owner=MIRA-Intelligence' '-c.publish.repo=mira-ui' '-c.publish.channel=${{ env.RELEASE_CHANNEL }}'
+
+      - name: Verify Windows standalone release policy
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        run: ./scripts/check-windows-release.ps1 -Variant standalone
 
       - name: Package Windows standalone setup as zip
         if: matrix.os == 'windows-2022'
@@ -143,6 +155,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       MIRA_ENGINE_REPO: MIRA-Intelligence/mira
+      MIRA_SIGN_RELEASE: ${{ (inputs.release_tag || github.ref_name) == 'v0.7.1' && secrets.WIN_CSC_LINK == '' && '0' || '1' }}
 
     steps:
       - name: Checkout
@@ -210,7 +223,6 @@ jobs:
         if: matrix.os == 'windows-2022'
         shell: pwsh
         env:
-          MIRA_SIGN_RELEASE: '1'
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           GH_TOKEN: ${{ github.token }}
@@ -221,7 +233,7 @@ jobs:
           MIRA_FEISHU_MENTION_NAME: ${{ vars.MIRA_FEISHU_MENTION_NAME || 'MIRAI' }}
         run: npm run dist:bundle:win -- '-c.publish.provider=github' '-c.publish.owner=MIRA-Intelligence' '-c.publish.repo=mira-ui' '-c.publish.channel=${{ env.RELEASE_CHANNEL }}'
 
-      - name: Verify Windows bundle signatures before upload
+      - name: Verify Windows bundle release policy before upload
         if: matrix.os == 'windows-2022'
         shell: pwsh
         run: ./scripts/check-windows-release.ps1
@@ -270,12 +282,46 @@ jobs:
       - build-bundle
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout release notes
+        uses: actions/checkout@v4
+
       - name: Download packaged desktop artifacts
         uses: actions/download-artifact@v4
         with:
           pattern: miraui-release-*
           path: release-assets
           merge-multiple: true
+
+      - name: Verify installer set and generate SHA-256 checksums
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+
+          version = os.environ['RELEASE_TAG'].removeprefix('v')
+          if 'rc' in version:
+              version = version.replace('rc', '-rc.')
+          root = Path('release-assets')
+          expected = {
+              f'MIRA-{kind}-{version}-{suffix}'
+              for kind in ('standalone', 'bundle')
+              for suffix in ('mac-arm64.dmg', 'mac-x64.dmg', 'win-x64-setup.zip')
+          }
+          actual = {p.name for p in root.iterdir() if p.is_file()}
+          if actual != expected:
+              raise SystemExit(f'Installer set mismatch: missing={expected - actual}, unexpected={actual - expected}')
+          checksums = []
+          for name in sorted(expected):
+              path = root / name
+              if not path.stat().st_size:
+                  raise SystemExit(f'Empty installer: {name}')
+              with path.open('rb') as handle:
+                  digest = hashlib.file_digest(handle, 'sha256').hexdigest()
+              checksums.append(f'{digest}  {name}')
+          (root / 'SHA256SUMS.txt').write_text('\n'.join(checksums) + '\n')
+          PY
 
       - name: Publish GitHub release assets
         uses: softprops/action-gh-release@v2
@@ -285,7 +331,9 @@ jobs:
           prerelease: ${{ contains(env.RELEASE_TAG, 'rc') }}
           make_latest: ${{ contains(env.RELEASE_TAG, 'rc') && 'false' || 'true' }}
           generate_release_notes: true
+          body_path: docs/releases/${{ env.RELEASE_TAG }}.md
           # One DMG per Mac architecture and one Windows setup ZIP.
           files: |
             release-assets/*.dmg
             release-assets/*-setup.zip
+            release-assets/SHA256SUMS.txt
