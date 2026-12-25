@@ -81,6 +81,24 @@ describe('ProvidersPage', () => {
     vi.mocked(testProvider).mockResolvedValue({ ok: true, message: 'ok', model_count: 2 })
   })
 
+  it('saves only edited model levels, including reset and explicit disable', async () => {
+    const cfg = payload()
+    cfg.providers.deepseek.models = ['alpha', 'beta', 'gamma', 'delta']
+    cfg.providers.deepseek.reasoning_levels = { alpha: ['low'], delta: ['high'] }
+    vi.mocked(fetchRuntimeConfig).mockResolvedValue(cfg)
+    useUiStore.getState().openProviders()
+    render(<ProvidersPage />)
+    fireEvent.click(await screen.findByText('Custom reasoning levels'))
+    const field = (name: string) => screen.getByLabelText('Custom reasoning levels · ' + name)
+    expect(field('alpha')).toHaveValue('low')
+    fireEvent.change(field('alpha'), { target: { value: '' } })
+    fireEvent.change(field('beta'), { target: { value: 'low，high, ultra' } })
+    fireEvent.change(field('gamma'), { target: { value: '[]' } })
+    fireEvent.click(screen.getByText('Save'))
+    await waitFor(() => expect(vi.mocked(saveProvidersConfig).mock.calls.at(-1)?.[0].providers?.deepseek?.reasoning_levels)
+      .toEqual({ alpha: null, beta: ['low', 'high', 'ultra'], gamma: [] }))
+  })
+
   it('shows a team-managed provider read-only and never saves it', async () => {
     const team = payload()
     team.providers.deepseek = { ...team.providers.deepseek, managed_by: 'team', api_key_preview: null, api_base: 'http://127.0.0.1:8740/llm/deepseek' }
