@@ -28,6 +28,7 @@ import { MiraSwitchPrompt } from '@/components/account/MiraSwitchPrompt'
 import { RedeemDialog } from '@/components/account/RedeemDialog'
 import { useUiStore } from '@/stores/uiStore'
 import { useProjectStore } from '@/stores/projectStore'
+import { useReasoningCatalogue } from '@/hooks/useReasoningCatalogue'
 import { useWebSocket } from '@/hooks/useWebSocket'
 import { useTurnSync } from '@/hooks/useTurnSync'
 import { useUpdateCheck } from '@/hooks/useUpdateCheck'
@@ -170,6 +171,7 @@ export function AppLayout() {
   // tracks the cursor 1:1 instead of easing behind it.
   const [resizing, setResizing] = useState(false)
   useWebSocket()
+  useReasoningCatalogue()
   useWorkflowWebSocket()
   useTurnSync()
   useUpdateCheck()

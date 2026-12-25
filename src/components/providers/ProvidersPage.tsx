@@ -5,6 +5,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import {
   fetchProviderModels,
   fetchRuntimeConfig,
+  mergeReasoning,
   saveProvidersConfig,
   testProvider,
   TEAM_ROLES,
@@ -29,6 +30,7 @@ import { formatCredits } from '@/services/account'
 import { refreshEngineStatus } from '@/services/engine'
 
 interface ProviderDraft {
+  effortEdits?: Record<string, string>
   apiKey: string
   apiBase: string
   models: string[]
@@ -551,14 +553,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
       try {
         const refreshed = await fetchRuntimeConfig(engine.apiUrl, engine.signal)
         if (!currentSelection()) return
-        const withLevels = (current: RuntimeConfigPayload | null) => {
-          if (!current || current.scope !== refreshed.scope || current.runtime.provider !== refreshed.runtime.provider ||
-              current.runtime.model !== refreshed.runtime.model) return current
-          return { ...current, runtime: { ...current.runtime,
-            reasoning_effort_options: refreshed.runtime.reasoning_effort_options,
-            reasoning_effort_source: refreshed.runtime.reasoning_effort_source,
-          } }
-        }
+        const withLevels = (current: RuntimeConfigPayload | null) => mergeReasoning(current, refreshed)
         setPayload(current => current === payload ? withLevels(current) : current)
         if (useSettingsStore.getState().runtimeConfig === beforeRefresh) {
           const updated = beforeRefresh ? withLevels(beforeRefresh) : refreshed
@@ -703,11 +698,23 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
         const enabledChanged = isNew || draft.enabled !== Boolean(original?.enabled)
         const nameChanged = multiCustom && isCustomProvider(name, allSettings[name])
           && (isNew || draft.name.trim() !== (original?.display_name ?? ''))
-        if (!apiKey && !modelsChanged && !apiBaseChanged && !enabledChanged && !nameChanged) continue
+        const levels: Record<string, string[] | null> = Object.create(null)
+        if (!apiBaseChanged) {
+          for (const [model, input] of Object.entries(draft.effortEdits ?? {})) {
+            const value = input.trim()
+            levels[model] = !value ? null : value === '[]' ? [] : value.split(/[,，\s]+/).filter(Boolean)
+          }
+          for (const model of original?.models ?? []) {
+            if (!draft.models.includes(model) && original?.reasoning_levels?.[model]) levels[model] = null
+          }
+        }
+        const levelsChanged = Object.keys(levels).length > 0
+        if (!apiKey && !modelsChanged && !apiBaseChanged && !enabledChanged && !nameChanged && !levelsChanged) continue
         providerUpdates[name] = {
           ...(apiKey ? { api_key: apiKey } : {}),
           api_base: apiBase,
           models: draft.models,
+          ...(levelsChanged ? { reasoning_levels: levels } : {}),
           ...(enabledChanged ? { enabled: draft.enabled } : {}),
           ...(nameChanged ? { name: draft.name.trim() || null } : {}),
         }
@@ -1227,6 +1234,30 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                       </li>
                     ))}
                   </ul>
+                )}
+
+                {!teamManaged && !accountManaged && !selectedUnsaved && payload?.scope !== 'team' &&
+                  selectedSettings.reasoning_levels && selectedModels.length > 0 &&
+                  selectedDraft.apiBase.trim() === (selectedSettings.api_base ?? '') && (
+                  <details className="mb-3 text-xs text-[var(--color-text-secondary)]">
+                    <summary className="cursor-pointer">{t('providersEffortLevels', lang)}</summary>
+                    <p className="my-2 text-[var(--color-text-muted)]">{t('providersEffortLevelsHint', lang)}</p>
+                    {selectedModels.map(model => {
+                      const saved = selectedSettings.reasoning_levels?.[model]
+                      return (
+                        <label key={model} className="mb-1 grid grid-cols-2 items-center gap-2">
+                          <span className="truncate font-mono" title={model}>{model}</span>
+                          <input className={cn(inputClass, 'h-8')} placeholder="low, high, max"
+                            aria-label={t('providersEffortLevels', lang) + ' · ' + model}
+                            value={selectedDraft.effortEdits?.[model] ?? (Array.isArray(saved) ? saved.join(', ') || '[]' : '')}
+                            onChange={e => updateDraft(selected, {
+                              effortEdits: { ...selectedDraft.effortEdits, [model]: e.target.value },
+                            })}
+                          />
+                        </label>
+                      )
+                    })}
+                  </details>
                 )}
 
                 {!teamManaged && !eventScoped && (

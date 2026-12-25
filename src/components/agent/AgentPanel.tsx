@@ -308,6 +308,9 @@ function ChatComposer({
     : preference ?? ''
   const effortHint = teamScope ? t('runtimeReasoningTeam', lang)
     : !effortOptions ? t('runtimeReasoningOlderEngine', lang)
+    : runtime?.reasoning_effort_source === 'rejected' ? t('runtimeReasoningRejected', lang)
+    : runtime?.reasoning_effort_source === 'user' ? t('runtimeReasoningFromUser', lang)
+    : runtime?.reasoning_effort_source === 'inferred' ? t('runtimeReasoningInferred', lang)
     : effortOptions.length === 0 ? t('runtimeReasoningUnavailable', lang)
     : runtime?.reasoning_effort_source === 'model' ? t('runtimeReasoningFromModel', lang)
     : runtime?.reasoning_effort_source === 'provider' ? t('runtimeReasoningFromProvider', lang) : undefined

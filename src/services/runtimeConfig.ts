@@ -10,6 +10,7 @@ export interface RuntimeProviderSettings {
   api_key_preview: string | null
   api_base: string | null
   models: string[]
+  reasoning_levels?: Record<string, string[]>
   configured: boolean
   enabled: boolean
   display_name: string
@@ -45,6 +46,7 @@ export type ProviderUpdate = {
   api_key?: string
   api_base?: string | null
   models?: string[]
+  reasoning_levels?: Record<string, string[] | null>
   enabled?: boolean
   name?: string | null
 } | null
@@ -125,7 +127,8 @@ export interface RuntimeConfigPayload {
     data_terms?: DataTerms | null
     reasoning_effort: ReasoningEffort
     reasoning_effort_options?: string[]
-    reasoning_effort_source?: 'provider' | 'model' | 'unknown'
+    reasoning_effort_source?: 'provider' | 'model' | 'user' | 'inferred' | 'rejected' | 'unknown'
+    reasoning_catalogue?: { provider: string; expires_at: number }
     temperature: number | null
     max_tool_iterations: number
     auto_max_rounds: number
@@ -239,6 +242,17 @@ export async function saveModelParams(
   apiUrl?: string,
 ): Promise<RuntimeConfigPayload> {
   return postRuntimeConfig({ model_params: rules }, apiUrl)
+}
+
+// Merge only the capability fields. A slow refresh must not undo an unrelated save or a route switch.
+export function mergeReasoning(current: RuntimeConfigPayload | null, fresh: RuntimeConfigPayload) {
+  if (!current || current.scope !== fresh.scope || current.runtime.provider !== fresh.runtime.provider ||
+      current.runtime.model !== fresh.runtime.model) return current
+  const name = fresh.runtime.reasoning_catalogue?.provider ?? fresh.runtime.provider
+  if (current.runtime.reasoning_catalogue?.provider !== fresh.runtime.reasoning_catalogue?.provider ||
+      current.providers?.[name]?.api_base !== fresh.providers?.[name]?.api_base) return current
+  const { reasoning_effort_options, reasoning_effort_source, reasoning_catalogue } = fresh.runtime
+  return { ...current, runtime: { ...current.runtime, reasoning_effort_options, reasoning_effort_source, reasoning_catalogue } }
 }
 
 export async function fetchProviderModels(
