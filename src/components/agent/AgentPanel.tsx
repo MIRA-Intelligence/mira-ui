@@ -1175,16 +1175,19 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     ? pendingInteraction.interaction_id ?? null
     : null
   const stickToBottom = useRef(true)
+  const scrollViewKey = useRef(viewKey)
   const handleScroll = () => {
     const el = scrollRef.current
     if (!el) return
     stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < SCROLL_STICK_THRESHOLD_PX
   }
-  useEffect(() => {
-    // A new message or a session switch always re-anchors to the bottom.
+  useLayoutEffect(() => {
+    // Only changing conversations resets the reader's position. Incoming logs,
+    // history refreshes and questions must respect an explicit scroll upward.
+    scrollViewKey.current = viewKey
     stickToBottom.current = true
-  }, [logs.length, conversationId, pendingInteractionId])
-  useEffect(() => {
+  }, [viewKey])
+  useLayoutEffect(() => {
     const el = scrollRef.current
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight
   }, [
@@ -1192,7 +1195,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     tailLength,
     showThinking,
     subagentWait,
-    conversationId,
+    viewKey,
     pendingInteractionId,
   ])
 
@@ -1203,6 +1206,8 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     previousInteractionKey.current = interactionKey
     if (!isNewInteraction || !stickToBottom.current) return
     const frame = requestAnimationFrame(() => {
+      // The user may have started reading history since this frame was queued.
+      if (!stickToBottom.current) return
       const stream = scrollRef.current
       const anchor = interactionAnchorRef.current
       if (!stream || !anchor) return
@@ -1217,7 +1222,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       )
     })
     return () => cancelAnimationFrame(frame)
-  }, [interactionKey])
+  }, [interactionKey, viewKey])
 
   useEffect(() => {
     setCollapsedProgressGroups({})
@@ -1316,6 +1321,9 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
       } catch {
         return false
       }
+      // An explicit send reveals the user's message; an async enqueue for a
+      // conversation they have since left must not change the active reader.
+      if (scrollViewKey.current === viewKey) stickToBottom.current = true
       if (isChat) touchChat(sessionId, text)
       agent.addLog(conversationId, {
         id: `user-${turnId}`,
