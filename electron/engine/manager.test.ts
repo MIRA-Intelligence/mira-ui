@@ -273,6 +273,92 @@ describe('LocalEngineManager', () => {
     expect(statusSpy).not.toHaveBeenCalled()
   })
 
+  describe('Windows desktop upgrade with a retained home', () => {
+    let stateFile: string
+    let configFile: string
+    const config = JSON.stringify({
+      agents: { defaults: { provider: 'deepseek', model: 'deepseek/deepseek-chat', workspace: 'C:/old-workspace' } },
+      providers: { deepseek: { enabled: true }, custom: { enabled: false, apiBase: 'http://127.0.0.1:9/v1' } },
+      channels: { ui: { enabled: true, allowFrom: ['*'] } },
+    })
+    beforeEach(async () => {
+      const restore = mockProcessPlatform('win32')
+      const original = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
+      Object.defineProperty(process, 'resourcesPath', { value: tempDir, configurable: true })
+      const home = path.join(tempDir, '.mira')
+      vi.stubEnv('MIRA_HOME', home)
+      vi.stubEnv('MIRA_CONFIG_PATH', '')
+      await mkdir(path.join(home, 'runtime'), { recursive: true })
+      configFile = path.join(home, 'config.json')
+      stateFile = path.join(home, 'runtime', 'agent-service-state.json')
+      await writeFile(configFile, config)
+      await writeFile(path.join(tempDir, 'user-engine.json'), '{}')
+      const dir = path.join(tempDir, 'bundled-engine', 'win32', 'mira-engine')
+      await mkdir(dir, { recursive: true })
+      await writeFile(path.join(dir, 'mira-engine.exe'), '', { mode: 0o755 })
+      await writeFile(path.join(dir, 'mira-engine.manifest.json'), JSON.stringify({ sha256: 'bundle' }))
+      return () => {
+        restore()
+        if (original) Object.defineProperty(process, 'resourcesPath', original)
+        else Reflect.deleteProperty(process, 'resourcesPath')
+        vi.unstubAllEnvs()
+      }
+    })
+
+    const absent = { service_mode: 'windows-service', installed: false, running: false, state: 'nonexistent' }
+    function prepare(info: object, ok = true) {
+      const manager = new LocalEngineManager()
+      const status = vi.spyOn(manager, 'runCommand').mockResolvedValue({
+        ok, code: ok ? 0 : 1, stdout: JSON.stringify(info), stderr: '', command: ['status'], executablePath: null,
+      })
+      const start = vi.spyOn(manager.desktop, 'start').mockResolvedValue({
+        id: 'desktop', port: 18790, version: '0.7.1', pid: 123,
+      })
+      return { manager, status, start }
+    }
+
+    it('keeps existing settings after a normal service migration without probing the service', async () => {
+      await writeFile(stateFile, JSON.stringify({ installed: false, running: false, service_mode: 'windows-service' }))
+      const { manager, status, start } = prepare(absent)
+      expect((await manager.bootstrapLocalEngine()).phase).toBe('ready')
+      expect(status).not.toHaveBeenCalled()
+      expect(start).toHaveBeenCalledTimes(1)
+      expect(await readFile(configFile, 'utf8')).toBe(config)
+    })
+
+    it('uses a verified old service without starting a second writer', async () => {
+      await writeFile(stateFile, JSON.stringify({ installed: true, service_mode: 'windows-service' }))
+      const { manager, start } = prepare({
+        installed: true, running: true, healthy: true, host: '127.0.0.1', port: 18790, config_path: configFile,
+      })
+      expect((await manager.bootstrapLocalEngine()).runtimeMode).toBe('windows-service')
+      expect(start).not.toHaveBeenCalled()
+    })
+
+    it.each(['', '{"installed":', 'null'])('verifies service removal before recovering from %j', async (raw) => {
+      await writeFile(stateFile, raw)
+      const { manager, status, start } = prepare(absent)
+      expect((await manager.bootstrapLocalEngine()).phase).toBe('ready')
+      expect(status).toHaveBeenCalledExactlyOnceWith(['status'])
+      expect(start).toHaveBeenCalledTimes(1)
+      expect(await readFile(configFile, 'utf8')).toBe(config)
+      expect(await readFile(stateFile, 'utf8')).toBe(raw)
+    })
+
+    it.each([
+      [{ ...absent, installed: true, running: true, state: 'running' }, true],
+      [{ ...absent, state: 'unknown' }, true],
+      [{}, true],
+      [absent, false],
+    ] as const)('never starts a second engine on an unverified service result %j', async (info, ok) => {
+      await writeFile(stateFile, '')
+      const { manager, start } = prepare(info, ok)
+      expect((await manager.bootstrapLocalEngine()).phase).toBe('error')
+      expect(start).not.toHaveBeenCalled()
+      expect(await readFile(configFile, 'utf8')).toBe(config)
+    })
+  })
+
   describe('macOS bundle registration', () => {
     const result = { ok: true, code: 0, stdout: '', stderr: '', command: [], executablePath: null }
     beforeEach(async () => {

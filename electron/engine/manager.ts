@@ -99,6 +99,22 @@ function isRecord(value: unknown): value is JsonRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+async function legacyServiceState(home: string): Promise<'clear' | 'installed' | 'invalid'> {
+  const file = path.join(home, 'runtime', 'agent-service-state.json')
+  let raw: string
+  try {
+    raw = await readFile(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'clear'
+    throw error
+  }
+  let state: unknown
+  try { state = JSON.parse(raw) } catch { return 'invalid' }
+  if (!isRecord(state) || typeof state.installed !== 'boolean' ||
+      (state.installed && typeof state.service_mode !== 'string')) return 'invalid'
+  return state.installed && state.service_mode === 'windows-service' ? 'installed' : 'clear'
+}
+
 function ensureRecord(parent: JsonRecord, key: string): JsonRecord {
   const current = parent[key]
   if (isRecord(current)) {
@@ -300,6 +316,7 @@ export class LocalEngineManager {
     if (this.desktop.instance && this.state.phase === 'ready' && !this.desktop.draining) return this.getState()
     const executable = bundledEngineCandidates()[0]
     const at = Date.now()
+    let stage = 'executable'
     try {
       this.setState({ phase: 'starting', operation: 'bootstrap', executablePath: executable,
         message: 'Starting local engine...', error: null })
@@ -307,14 +324,25 @@ export class LocalEngineManager {
       if (!this.desktop.running) {
         // Never overwrite an old install, silently switch its identity or start a second writer.
         if (!await isExecutable(executable)) throw new Error('Bundled Engine missing. Check protection history or repair MIRA.')
-        const file = path.join(home, 'runtime', 'agent-service-state.json')
-        const old = existsSync(file) ? JSON.parse(await readFile(file, 'utf8')) : null
-        if (old?.installed && old.service_mode === 'windows-service') {
+        stage = 'service_state'
+        const legacy = await legacyServiceState(home)
+        if (legacy !== 'clear') {
+          stage = legacy === 'invalid' ? 'invalid_service_state' : 'legacy_service'
+          // A damaged file is not evidence that Windows removed the service.
+          // Only the bundled Engine's Windows service query can confirm that.
           const status = await this.runCommand(['status'])
-          if (!status.ok) throw new Error('Cannot verify previous MiraEngine service. Check its ownership before migrating.')
-          const info = JSON.parse(status.stdout)
+          const unverified = 'Cannot verify previous MiraEngine service. Check its ownership before migrating.'
+          if (!status.ok) throw new Error(unverified)
+          let info: unknown
+          try { info = JSON.parse(status.stdout) } catch { throw new Error(unverified) }
+          if (!isRecord(info) || typeof info.installed !== 'boolean') throw new Error(unverified)
+          if (legacy === 'invalid') {
+            if (info.service_mode !== 'windows-service' || info.state !== 'nonexistent' ||
+                info.installed || info.running !== false) throw new Error(unverified)
+            logDesktopEvent('engine.legacy_state_invalid', { reason: 'service_absent' }, undefined, 'WARNING')
+          }
           if (info.installed) {
-            if (!info.healthy || !info.running || info.port !== DEFAULT_PORT ||
+            if (info.healthy !== true || info.running !== true || info.port !== DEFAULT_PORT ||
                 info.host !== DEFAULT_HOST || typeof info.config_path !== 'string' ||
                 path.resolve(info.config_path).toLowerCase() !== path.resolve(this.configPath()).toLowerCase()) throw new Error('Existing MiraEngine service requires maintenance. Stop and uninstall the legacy service before migrating.')
             this.legacy = true
@@ -326,12 +354,15 @@ export class LocalEngineManager {
       this.legacy = false
       // Do not seed over an active engine's configuration. The Engine owns
       // stale lease reclamation and starts only after acquiring the home lock.
+      stage = 'config'
       const configPath = this.configPath()
       const seeded = existsSync(path.join(home, 'engine.lease')) && existsSync(configPath)
         ? { ok: true as const, configPath } : await this.ensureBundleRuntimeConfig()
       if (!seeded.ok) throw new Error(seeded.message)
+      stage = 'manifest'
       const manifest = await readEngineManifest(executable)
       if (!manifest?.sha256 || !await isExecutable(executable)) throw new Error('Bundled engine or manifest missing. Check Windows protection history and reinstall the signed package.')
+      stage = 'gateway'
       const live = await this.desktop.start({ executable, home, config: seeded.configPath, sha: manifest.sha256 })
       const state = this.setState({ phase: 'ready', message: 'Local engine is ready.', operation: null,
         healthUrl: 'http://127.0.0.1:' + live.port + '/health', instanceId: live.id, version: live.version,
@@ -340,7 +371,7 @@ export class LocalEngineManager {
       return state
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      logDesktopEvent('engine.user_start_failed', { duration_ms: Date.now() - at }, error, 'ERROR')
+      logDesktopEvent('engine.user_start_failed', { source: stage, duration_ms: Date.now() - at }, error, 'ERROR')
       const state = this.setState({ phase: 'error', operation: null, serviceRunning: false, error: message, message })
       this.onDesktopState?.(state)
       return state
