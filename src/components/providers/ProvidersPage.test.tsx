@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/services/runtimeConfig', async (importOriginal) => {
@@ -79,6 +79,39 @@ describe('ProvidersPage', () => {
     vi.mocked(saveProvidersConfig).mockResolvedValue(payload())
     vi.mocked(fetchProviderModels).mockResolvedValue({ provider: 'deepseek', api_base: null, models: ['deepseek/deepseek-reasoner'], cached: false })
     vi.mocked(testProvider).mockResolvedValue({ ok: true, message: 'ok', model_count: 2 })
+  })
+
+  it('explains a disconnected engine and reloads on recovery at the same URL', async () => {
+    useSettingsStore.setState({ deploymentMode: 'localBundle', engineStatus: 'unreachable' })
+    vi.mocked(fetchRuntimeConfig).mockRejectedValueOnce(new Error('offline'))
+    useUiStore.getState().openProviders()
+    render(<ProvidersPage />)
+    expect(await screen.findByText(/Connect to MIRA Engine to load providers/)).toBeInTheDocument()
+    expect(screen.queryByText('Select a provider to configure it.')).not.toBeInTheDocument()
+    expect(screen.getByText('Save')).toBeDisabled()
+    act(() => useSettingsStore.setState({ engineStatus: 'setup_required' }))
+    expect(await screen.findByRole('heading', { name: 'DeepSeek' })).toBeInTheDocument()
+    act(() => useSettingsStore.setState({ engineStatus: 'compatible' }))
+    expect(fetchRuntimeConfig).toHaveBeenCalledTimes(2)
+  })
+
+  it('allows retrying a failed config request without reopening the page', async () => {
+    vi.mocked(fetchRuntimeConfig).mockRejectedValueOnce(new Error('unavailable'))
+    useUiStore.getState().openProviders()
+    render(<ProvidersPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry loading providers' }))
+    expect(await screen.findByRole('heading', { name: 'DeepSeek' })).toBeInTheDocument()
+    expect(screen.getByText('Save')).toBeEnabled()
+  })
+
+  it('waits for local startup before fetching the saved providers', async () => {
+    useSettingsStore.setState({ deploymentMode: 'localBundle', localEngineOperation: 'bootstrap' })
+    useUiStore.getState().openProviders()
+    render(<ProvidersPage />)
+    expect(screen.getByText('Engine starting')).toBeInTheDocument()
+    expect(fetchRuntimeConfig).not.toHaveBeenCalled()
+    act(() => useSettingsStore.setState({ localEngineOperation: null, localEnginePhase: 'ready' }))
+    expect(await screen.findByRole('heading', { name: 'DeepSeek' })).toBeInTheDocument()
   })
 
   it('saves only edited model levels, including reset and explicit disable', async () => {

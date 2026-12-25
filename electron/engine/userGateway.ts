@@ -84,6 +84,12 @@ export class UserGateway {
         let event
         try { event = JSON.parse(line.slice(13)) } catch { return }
         if (event.instance !== id || event.pid !== child.pid) return
+        if (event.event === 'workspace-error') {
+          reason = event.winerror === 17
+            ? 'MIRA Engine could not migrate workspace data between drives (WinError 17). Keep your .mira folder and update MIRA.'
+            : 'MIRA Engine could not initialize the workspace. Check the drive, free space and folder permissions.'
+          return
+        }
         if (event.event === 'agent-ready') agent = true
         if (event.event === 'listening' && Number.isInteger(event.port) && event.port > 0 && event.port <= 65535) port = event.port
         if (!port || !agent) return
