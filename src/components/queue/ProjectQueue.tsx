@@ -70,17 +70,20 @@ export function ProjectQueue() {
   const [folderDraft, setFolderDraft] = useState('')
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set())
   const [createProjectOpen, setCreateProjectOpen] = useState(false)
-  const [selectedChats, setSelectedChats] = useState<Set<string>>(new Set())
+  // null means ordinary navigation; an empty Set means explicitly deselected.
+  const [explicitSelection, setSelectedChats] = useState<Set<string> | null>(null)
+  const selectedChats = explicitSelection ?? new Set<string>()
   const [pendingChatDelete, setPendingChatDelete] = useState<string[] | null>(null)
   const [bulkBusy, setBulkBusy] = useState(false)
   const bulkOperation = useRef(false)
   const selectionAnchor = useRef<string | null>(null)
   useEffect(() => {
-    setSelectedChats(new Set())
+    setSelectedChats(null)
     selectionAnchor.current = null
   }, [workspaceKey, tab, search, collapsedFolders])
   useEffect(() => {
-    setSelectedChats((current) => new Set([...current].filter((id) => chats.some((chat) => chat.id === id))))
+    setSelectedChats((current) => current === null ? null
+      : new Set([...current].filter((id) => chats.some((chat) => chat.id === id))))
   }, [chats])
   useEffect(() => {
     setTab(isChatActive ? 'chats' : 'projects')
@@ -203,24 +206,21 @@ export function ProjectQueue() {
       const from = visibleChatIds.indexOf(anchor)
       const to = visibleChatIds.indexOf(id)
       const range = from < 0 || to < 0 ? [id] : visibleChatIds.slice(Math.min(from, to), Math.max(from, to) + 1)
-      setSelectedChats((current) => new Set(event.metaKey || event.ctrlKey ? [...current, ...range] : range))
+      setSelectedChats((current) => new Set(event.metaKey || event.ctrlKey ? [...(current ?? []), ...range] : range))
       selectionAnchor.current = from < 0 ? id : anchor
     } else if (event.metaKey || event.ctrlKey) {
       setSelectedChats((current) => {
-        // Retain singleton state for subsequent toggles (including with no
-        // active chat); plain navigation and view resets clear it. Bulk UI
-        // remains hidden until at least two conversations are selected.
         // Extend normal navigation on the first modifier-click, but never
-        // implicitly include an active chat hidden by filtering/collapse.
-        const next = new Set(current.size > 0 ? current
-          : activeChatId && visibleChatIds.includes(activeChatId) ? [activeChatId] : [])
+        // reselect explicitly deselected rows or a hidden active chat.
+        const next = new Set(current
+          ?? (activeChatId && visibleChatIds.includes(activeChatId) ? [activeChatId] : []))
         if (next.has(id)) next.delete(id)
         else next.add(id)
         return next
       })
       selectionAnchor.current = id
     } else {
-      setSelectedChats(new Set())
+      setSelectedChats(null)
       selectionAnchor.current = id
       selectChat(id)
     }

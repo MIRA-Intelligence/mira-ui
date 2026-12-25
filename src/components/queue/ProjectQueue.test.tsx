@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ProjectQueue } from './ProjectQueue'
 import { useProjectStore } from '@/stores/projectStore'
@@ -7,6 +7,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useUiStore } from '@/stores/uiStore'
 import { useChatStore } from '@/stores/chatStore'
 import { useOrganizationStore } from '@/stores/organizationStore'
+import { installLocalStorage } from '@/test/localStorage'
 
 const initialProjectState = useProjectStore.getState()
 const initialSettingsState = useSettingsStore.getState()
@@ -15,8 +16,10 @@ const initialChatState = useChatStore.getState()
 const initialOrganizationState = useOrganizationStore.getState()
 
 describe('ProjectQueue mode switch', () => {
+  afterEach(() => vi.unstubAllGlobals())
   beforeEach(() => {
     vi.restoreAllMocks()
+    installLocalStorage()
     useProjectStore.setState(initialProjectState, true)
     useSettingsStore.setState(initialSettingsState, true)
     useUiStore.setState(initialUiState, true)

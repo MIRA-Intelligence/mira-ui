@@ -7,6 +7,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useUiStore } from '@/stores/uiStore'
 import { useChatStore } from '@/stores/chatStore'
 import { useOrganizationStore } from '@/stores/organizationStore'
+import { installLocalStorage } from '@/test/localStorage'
 
 const initialProjectState = useProjectStore.getState()
 const initialSettingsState = useSettingsStore.getState()
@@ -14,14 +15,11 @@ const initialUiState = useUiStore.getState()
 const initialChatState = useChatStore.getState()
 const initialOrganizationState = useOrganizationStore.getState()
 
-const collapseKey = 'mira:organization:collapsed:batch:chats'
-
 describe('ProjectQueue explicit selection', () => {
-  // Isolate persisted folder state between the Ctrl and Cmd regression cases.
-  afterEach(() => localStorage?.removeItem(collapseKey))
+  afterEach(() => vi.unstubAllGlobals())
   beforeEach(() => {
-    localStorage?.removeItem(collapseKey)
     vi.restoreAllMocks()
+    installLocalStorage()
     useProjectStore.setState(initialProjectState, true)
     useSettingsStore.setState(initialSettingsState, true)
     useUiStore.setState(initialUiState, true)
@@ -104,6 +102,42 @@ describe('ProjectQueue explicit selection', () => {
     for (const title of ['Batch B', 'Batch C']) {
       expect(screen.getByRole('button', { name: title })).toHaveAttribute('aria-pressed', 'true')
     }
+  })
+
+  it.each(['ctrlKey', 'metaKey'] as const)('does not reselect the active chat after %s deselects every row', (modifier) => {
+    seedBatchChats()
+    render(<ProjectQueue />)
+    fireEvent.click(screen.getByRole('button', { name: 'Batch B' }), { [modifier]: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Batch A' }), { [modifier]: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Batch B' }), { [modifier]: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Batch C' }), { [modifier]: true })
+    expect(screen.queryByLabelText('Conversation bulk actions')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Batch B' }), { [modifier]: true })
+    expect(screen.getByText('2 selected')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Batch A' })).toHaveAttribute('aria-pressed', 'false')
+    for (const title of ['Batch B', 'Batch C']) {
+      expect(screen.getByRole('button', { name: title })).toHaveAttribute('aria-pressed', 'true')
+    }
+    expect(useChatStore.getState().activeChatId).toBe('a')
+  })
+
+  it.each(['ctrlKey', 'metaKey'] as const)('keeps Clear selection empty until %s explicitly adds rows', (modifier) => {
+    seedBatchChats()
+    render(<ProjectQueue />)
+    fireEvent.click(screen.getByRole('button', { name: 'Batch B' }), { [modifier]: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Batch C' }), { [modifier]: true })
+    expect(screen.queryByLabelText('Conversation bulk actions')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Batch B' }), { [modifier]: true })
+    expect(screen.getByText('2 selected')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Batch A' })).toHaveAttribute('aria-pressed', 'false')
+
+    // Plain navigation starts a new range, with the newly opened chat as its seed.
+    fireEvent.click(screen.getByRole('button', { name: 'Batch A' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Batch C' }), { [modifier]: true })
+    expect(screen.getByText('2 selected')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Batch A' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Batch B' })).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('uses the last clicked row as the Shift anchor after deselection', () => {
