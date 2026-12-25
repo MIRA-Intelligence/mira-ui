@@ -70,17 +70,20 @@ export function ProjectQueue() {
   const [folderDraft, setFolderDraft] = useState('')
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set())
   const [createProjectOpen, setCreateProjectOpen] = useState(false)
-  const [selectedChats, setSelectedChats] = useState<Set<string>>(new Set())
+  // null means ordinary navigation; an empty Set means explicitly deselected.
+  const [explicitSelection, setSelectedChats] = useState<Set<string> | null>(null)
+  const selectedChats = explicitSelection ?? new Set<string>()
   const [pendingChatDelete, setPendingChatDelete] = useState<string[] | null>(null)
   const [bulkBusy, setBulkBusy] = useState(false)
   const bulkOperation = useRef(false)
   const selectionAnchor = useRef<string | null>(null)
   useEffect(() => {
-    setSelectedChats(new Set())
+    setSelectedChats(null)
     selectionAnchor.current = null
   }, [workspaceKey, tab, search, collapsedFolders])
   useEffect(() => {
-    setSelectedChats((current) => new Set([...current].filter((id) => chats.some((chat) => chat.id === id))))
+    setSelectedChats((current) => current === null ? null
+      : new Set([...current].filter((id) => chats.some((chat) => chat.id === id))))
   }, [chats])
   useEffect(() => {
     setTab(isChatActive ? 'chats' : 'projects')
@@ -203,18 +206,21 @@ export function ProjectQueue() {
       const from = visibleChatIds.indexOf(anchor)
       const to = visibleChatIds.indexOf(id)
       const range = from < 0 || to < 0 ? [id] : visibleChatIds.slice(Math.min(from, to), Math.max(from, to) + 1)
-      setSelectedChats((current) => new Set(event.metaKey || event.ctrlKey ? [...current, ...range] : range))
+      setSelectedChats((current) => new Set(event.metaKey || event.ctrlKey ? [...(current ?? []), ...range] : range))
       selectionAnchor.current = from < 0 ? id : anchor
     } else if (event.metaKey || event.ctrlKey) {
       setSelectedChats((current) => {
-        const next = new Set(current)
+        // Extend normal navigation on the first modifier-click, but never
+        // reselect explicitly deselected rows or a hidden active chat.
+        const next = new Set(current
+          ?? (activeChatId && visibleChatIds.includes(activeChatId) ? [activeChatId] : []))
         if (next.has(id)) next.delete(id)
         else next.add(id)
         return next
       })
       selectionAnchor.current = id
     } else {
-      setSelectedChats(new Set([id]))
+      setSelectedChats(null)
       selectionAnchor.current = id
       selectChat(id)
     }
@@ -259,8 +265,9 @@ export function ProjectQueue() {
       setBulkBusy(false)
     }
   }
+  const isBulkSelection = selectedChats.size > 1
   const chatProps = (id: string) => ({
-    bulkSelected: selectedChats.has(id), disabled: bulkBusy, onSelect: handleSelectChat,
+    bulkSelected: isBulkSelection && selectedChats.has(id), disabled: bulkBusy, onSelect: handleSelectChat,
     onDelete: () => confirmChatDelete(batchTargets(id)),
     onMove: (_id: string, folderId: string | null) => { void runChatBatch(batchTargets(id), 'move', folderId) },
   })
@@ -384,7 +391,7 @@ export function ProjectQueue() {
       {showChats && (
         <div className="border-b border-[var(--color-border)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
           <p>{lang === 'zh' ? 'Shift + 点击连选 · Ctrl / ⌘ + 点击多选' : 'Shift-click for range · Ctrl / ⌘-click to toggle'}</p>
-          {selectedChats.size > 0 && <div className="mt-2 flex flex-wrap items-center gap-2" aria-label={lang === 'zh' ? '会话批量操作' : 'Conversation bulk actions'}>
+          {isBulkSelection && <div className="mt-2 flex flex-wrap items-center gap-2" aria-label={lang === 'zh' ? '会话批量操作' : 'Conversation bulk actions'}>
             <span>{lang === 'zh' ? `已选 ${selectedChats.size} 个` : `${selectedChats.size} selected`}</span>
             <button type="button" disabled={bulkBusy} onClick={() => { setSelectedChats(new Set()); selectionAnchor.current = null }}>
               {lang === 'zh' ? '取消选择' : 'Clear selection'}
