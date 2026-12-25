@@ -485,6 +485,38 @@ describe('AgentPanel keyboard behavior', () => {
     expect(screen.getByRole('button', { name: '$pdf' })).toBeInTheDocument()
   })
 
+  it('controls the failed generation and restores a paused turn after reconnect', () => {
+    const session_id = 'chat-recovery'
+    const turn_id = 'writer'
+    useProjectStore.setState({ appMode: 'normal' })
+    useChatStore.setState({ activeChatId: session_id })
+    const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    const store = useAgentStore.getState()
+    store.handleWsMessage({ session_id, type: 'turn_started', content: '', metadata: { turn_id } })
+    render(<AgentPanel />)
+    act(() => store.handleWsMessage({
+      session_id, type: 'progress', content: '',
+      metadata: { turn_id, _activity_ping: true, _activity_phase: 'retry',
+        _model_recovery: { id: 'wait', paused: false, model: 'main', attempt: 2, limit: 5, seconds: 5 } },
+    }))
+    expect(screen.getByText(/Retry 2\/5 in/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry now' }))
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'model_recovery', session_id, turn_id, recovery_id: 'wait',
+    }))
+    act(() => store.syncActiveTurns(session_id, [{
+      turn_id, workflow_run_id: null, recovery: { id: 'paused', paused: true, model: 'main', models: ['backup'] },
+    }]))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Switch model and resume' }), { target: { value: 'backup' } })
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'model_recovery', session_id, turn_id, recovery_id: 'paused', model: 'backup',
+    }))
+    fireEvent.click(screen.getByRole('button', { name: 'Resume task' }))
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ recovery_id: 'paused', model: undefined }))
+    act(() => store.handleWsMessage({ session_id, type: 'turn_finished', content: '', metadata: { turn_id } }))
+    expect(screen.queryByText('Resume task')).toBeNull()
+  })
+
   it('shows real phases in one line and ages output independently of heartbeats', () => {
     vi.useFakeTimers()
     try {

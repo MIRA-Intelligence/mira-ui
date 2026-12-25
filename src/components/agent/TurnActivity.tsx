@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { t, type I18nKey } from '@/i18n'
+import type { ModelRecovery } from '@/types'
 import type { Language } from '@/stores/settingsStore'
 import type { TurnActivity } from '@/stores/agentStore'
 import { cn } from '@/lib/utils'
@@ -71,6 +72,46 @@ export function TurnActivityLine({ lang, activity, label, updatedAt, streamingTe
             {quiet ? t('activityLast', lang, { step: detail }) : detail}
           </span>
         )}
+      </div>
+    </div>
+  )
+}
+
+export function RecoveryControls({ recovery, at, lang, onResume, onStop }: {
+  recovery: ModelRecovery
+  at: number
+  lang: Language
+  onResume: (model?: string) => void
+  onStop: () => void
+}) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (recovery.paused) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [recovery.paused])
+  const seconds = Math.max(0, Math.ceil((recovery.seconds ?? 0) - (now - at) / 1000))
+  const attempt = recovery.limit ? [recovery.attempt, recovery.limit].join('/') : String(recovery.attempt)
+  const secondary = 'rounded-md border border-current px-2.5 py-1.5 hover:bg-[var(--color-bg-primary)]'
+  return (
+    <div className="mx-4 my-2 rounded-lg bg-[var(--color-bg-tertiary)] p-3 text-xs text-[var(--color-text-primary)]">
+      <div className="mb-1 break-all font-medium">{recovery.model}</div>
+      <p className="tabular-nums text-[var(--color-text-secondary)]" role="status">
+        {recovery.paused ? t('recoveryPaused', lang) : t('recoveryWaiting', lang, { attempt, seconds })}
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button type="button" className="rounded-md bg-[var(--color-accent)] px-2.5 py-1.5 text-white"
+          onClick={() => onResume()}>
+          {t(recovery.paused ? 'recoveryResume' : 'recoveryNow', lang)}
+        </button>
+        {recovery.paused && !!recovery.models?.length && (
+          <select className={cn(secondary, 'max-w-full bg-[var(--color-bg-secondary)]')}
+            aria-label={t('recoverySwitch', lang)} value="" onChange={e => onResume(e.target.value)}>
+            <option disabled value="">{t('recoverySwitch', lang)}</option>
+            {recovery.models.map(model => <option key={model} value={model}>{model}</option>)}
+          </select>
+        )}
+        <button type="button" className={secondary} onClick={onStop}>{t('recoveryStop', lang)}</button>
       </div>
     </div>
   )

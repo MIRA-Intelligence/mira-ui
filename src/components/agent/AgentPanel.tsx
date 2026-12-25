@@ -18,7 +18,7 @@ import { isAdmin } from '@/lib/teamServerProtocol'
 import { useTeamServerStore } from '@/stores/teamServerStore'
 import { saveProvidersConfig } from '@/services/runtimeConfig'
 import { LogEntry } from './LogEntry'
-import { toolLabel, TurnActivityLine } from './TurnActivity'
+import { RecoveryControls, toolLabel, TurnActivityLine } from './TurnActivity'
 import {
   extractSpeaker,
   isTeamAgentRole,
@@ -279,6 +279,7 @@ function ChatComposer({
   const zh = lang === 'zh'
   const taskActive = isStreaming || autoRunning
   const targetTurn = useAgentStore(s => turnSessionId ? s.activeTurnIdBySession[turnSessionId] : undefined)
+  const paused = useAgentStore(s => turnSessionId && s.activityBySession[turnSessionId]?.recovery?.paused)
   const primaryIntent = useRef<{ action: string; turn?: string } | null>(null)
   const [voiceBusy, setVoiceBusy] = useState(false)
   const primary = isStopping ? 'stopping' : taskActive && (!input.trim() || voiceBusy || enqueuing) ? 'stop' : 'send'
@@ -530,7 +531,7 @@ function ChatComposer({
   return (
     <div className="shrink-0 border-t border-[var(--color-border)] p-3">
       {(taskActive || isStopping) && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-secondary)]">
-        <span className="mr-auto flex items-center gap-1.5"><span className="text-[var(--color-accent)]">●</span>{isStopping ? t('stopping', lang) : autoRunning && !isStreaming ? zh ? '自动运行中' : 'Automatic run active' : zh ? '正在执行任务…' : 'Working…'}</span>
+        <span className="mr-auto flex items-center gap-1.5"><span className="text-[var(--color-accent)]">●</span>{isStopping ? t('stopping', lang) : paused ? (zh ? '任务已暂停' : 'Task paused') : autoRunning && !isStreaming ? zh ? '自动运行中' : 'Automatic run active' : zh ? '正在执行任务…' : 'Working…'}</span>
         {busyChat && <div role="group" aria-label={t('busyAction', lang)} data-testid="busy-actions" className="flex flex-wrap gap-0.5 rounded-lg bg-[var(--color-bg-tertiary)] p-0.5">
           {(['steer', 'queue', 'interrupt'] as const).map(action => <button key={action} type="button" data-busy-action={action}
             aria-pressed={(voiceBusy && voiceMode === 'hold' ? busyAction : effectiveAction) === action}
@@ -1197,6 +1198,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     logs.length,
     tailLength,
     showThinking,
+    activity?.recovery?.id,
     subagentWait,
     viewKey,
     pendingInteractionId,
@@ -1666,7 +1668,19 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
 
         {subagentWait && <SubagentWaitProgress wait={subagentWait} lang={lang} />}
 
-        {showThinking && !pendingInteractionId && (
+        {showThinking && !pendingInteractionId && activity?.recovery && sessionId && writerId ? (
+          <RecoveryControls
+            key={activity.recovery.id}
+            lang={lang}
+            recovery={activity.recovery}
+            at={activity.at}
+            onResume={model => wsClient.send({
+              type: 'model_recovery', content: '', session_id: sessionId,
+              turn_id: writerId, recovery_id: activity.recovery?.id, model,
+            })}
+            onStop={handleStop}
+          />
+        ) : showThinking && !pendingInteractionId && (
           <TurnActivityLine
             key={JSON.stringify([conversationId, writerId])}
             lang={lang}

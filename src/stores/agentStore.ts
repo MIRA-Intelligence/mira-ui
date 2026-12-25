@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { manualProfile, type ManualAgentProfile } from '@/types'
+import { parseModelRecovery, type ModelRecovery } from '@/types'
 import type { ActiveTurn, LogEntry, TeamSpeaker, TurnEnd, TurnStopReason, UserInteractionRequest, WsResponse } from '@/types'
 import { isChatSessionId, isProjectSessionId } from '@/lib/sessions'
 import { readDeliveries } from '@/services/deliveries'
@@ -35,6 +36,7 @@ export interface SubagentWait {
 const phases = ['selecting', 'model', 'receiving', 'retry', 'tool'] as const
 type ActivityPhase = typeof phases[number]
 export interface TurnActivity {
+  recovery?: ModelRecovery
   phase: ActivityPhase
   at: number
   step: number
@@ -563,6 +565,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       const count = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : 0
       noteActivity(logSessionId)
       set({ activityBySession: { ...state.activityBySession, [logSessionId]: {
+        ...(phase === 'retry' && { recovery: parseModelRecovery(meta._model_recovery) }),
         phase: phase as ActivityPhase, at: Date.now(), step: count(meta._activity_step),
         fragments: count(meta._activity_fragments), tool: readMetadataString(meta, '_activity_tool') ?? undefined,
       } } })
@@ -973,6 +976,15 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           writers = { ...writers, [key]: turn.turn_id }
           if (waits[key]?.turnId && waits[key].turnId !== turn.turn_id) waits = withoutSession(waits, key)
         }
+        if (turn.recovery && !stopping[key]) {
+          if (activity[key]?.recovery?.id !== turn.recovery.id) {
+            activity = { ...activity, [key]: {
+              phase: 'retry', at: Date.now(), step: 0, fragments: 0, recovery: turn.recovery,
+            } }
+          }
+        } else if (activity[key]?.recovery) {
+          activity = withoutSession(activity, key)
+        }
       }
       const now = Date.now()
       for (const key of Object.keys(streaming)) {
@@ -988,7 +1000,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         const cleared = clearStreamingFlags(logs[key])
         if (cleared && cleared !== logs[key]) logs = { ...logs, [key]: cleared }
       }
-      return streaming === state.streamingBySession && writers === state.activeTurnIdBySession ? state : {
+      return streaming === state.streamingBySession && writers === state.activeTurnIdBySession && activity === state.activityBySession ? state : {
         streamingBySession: streaming, activeTurnIdBySession: writers, subagentWaitBySession: waits,
         activityBySession: activity,
         stoppingBySession: stopping, activeSpeakerBySession: speakers, logsByProject: logs,

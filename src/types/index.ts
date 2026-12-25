@@ -553,7 +553,9 @@ export type BusyAction = 'steer' | 'queue' | 'interrupt'
 
 export interface WsMessage {
   include_privacy?: boolean
-  type: 'message' | 'command' | 'set_mode' | 'bind' | 'plan_answer' | 'plan_decision' | 'stop' | 'skill_fallback_response' | 'outbound_confirm_response'
+  recovery_id?: string
+  model?: string
+  type: 'model_recovery' | 'message' | 'command' | 'set_mode' | 'bind' | 'plan_answer' | 'plan_decision' | 'stop' | 'skill_fallback_response' | 'outbound_confirm_response'
   content: string
   session_id: string
   user_id?: string
@@ -700,8 +702,28 @@ export interface TurnEnd {
   stopReason: TurnStopReason
 }
 
+export interface ModelRecovery {
+  id: string
+  model: string
+  paused: boolean
+  attempt?: number
+  limit?: number | null
+  seconds?: number
+  models?: string[]
+}
+
+export function parseModelRecovery(value: unknown): ModelRecovery | undefined {
+  const r = value as Partial<ModelRecovery> | null
+  if (!r || typeof r.id !== 'string' || !r.id || typeof r.model !== 'string' || typeof r.paused !== 'boolean') return
+  if (!r.paused && (typeof r.seconds !== 'number' || !Number.isFinite(r.seconds)
+    || !Number.isSafeInteger(r.attempt) || (r.limit != null && !Number.isSafeInteger(r.limit)))) return
+  if (r.models !== undefined && (!Array.isArray(r.models) || !r.models.every(m => typeof m === 'string'))) return
+  return r as ModelRecovery
+}
+
 /** A turn the engine is still running (GET /sessions/{id}/turns). */
 export interface ActiveTurn {
+  recovery?: ModelRecovery
   turn_id: string
   workflow_run_id: string | null
 }
