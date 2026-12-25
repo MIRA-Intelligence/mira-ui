@@ -299,5 +299,7 @@ export async function testProvider(
 }
 
 export async function updateProjectsRoot(projectsRoot: string, apiUrl?: string): Promise<RuntimeConfigPayload> {
-  return postRuntimeConfig({ projects_root: projectsRoot }, apiUrl)
+  // Initializing an existing workspace may involve a cross-volume copy.
+  // A timeout leaves the result unknown. Never retry this write automatically.
+  return postRuntimeConfig({ projects_root: projectsRoot }, apiUrl, AbortSignal.timeout(120_000))
 }

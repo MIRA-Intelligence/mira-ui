@@ -138,6 +138,7 @@ interface SettingsState {
   // engine does not report uptime. Single source of truth for the top-bar timer.
   engineStartedAt: number | null
   connectionMessage: string | null
+  workspaceSwitching: boolean
   localEnginePhase: LocalEnginePhase
   localEngineOperation: LocalEngineOperation
   localEngineExecutablePath: string | null
@@ -618,6 +619,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   engineVersion: null,
   engineStartedAt: null,
   connectionMessage: null,
+  workspaceSwitching: false,
   localEnginePhase: 'idle',
   localEngineOperation: null,
   localEngineExecutablePath: null,

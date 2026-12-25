@@ -37,6 +37,7 @@ import {
   type RuntimeConfigPayload,
 } from '@/services/runtimeConfig'
 import { useAgentStore } from '@/stores/agentStore'
+import { useChatStore } from '@/stores/chatStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useRemoteSshStore } from '@/stores/remoteSshStore'
@@ -570,6 +571,59 @@ describe('SettingsModal remote runtime config', () => {
     })
     await waitFor(() => {
       expect(useSettingsStore.getState().workspacePath).toBe('/changed/workspace')
+    })
+  })
+
+  describe('switching workspaces on the connected local engine', () => {
+    const originalChats = useChatStore.getState()
+    const oldPath = 'C:\\Old'
+    const newPath = 'G:\\MIRA_data'
+
+    afterEach(() => useChatStore.setState(originalChats, true))
+
+    async function saveNewPath() {
+      vi.mocked(fetchRuntimeConfig).mockResolvedValue(runtimePayload(oldPath))
+      useSettingsStore.getState().setDeploymentMode('localBundle')
+      useSettingsStore.getState().setRuntimeConfig(runtimePayload(oldPath))
+      useSettingsStore.setState({ engineStatus: 'compatible', settingsOpen: true })
+      useChatStore.setState({ workspaceKey: oldPath, activeChatId: 'old-chat' })
+      render(<SettingsModal />)
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+      fireEvent.change(screen.getByDisplayValue(oldPath), { target: { value: newPath } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    }
+
+    it('pauses only for the write and leaves the project refresh to the reconnect', async () => {
+      let finish!: (payload: RuntimeConfigPayload) => void
+      vi.mocked(updateProjectsRoot).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      await saveNewPath()
+      await waitFor(() => expect(useSettingsStore.getState().workspaceSwitching).toBe(true))
+      expect(useChatStore.getState().activeChatId).toBe('old-chat')
+      expect(useAgentStore.getState().resetWorkspaceState).not.toHaveBeenCalled()
+      await act(async () => finish(runtimePayload(newPath)))
+      expect(useSettingsStore.getState()).toMatchObject({
+        workspacePath: newPath, workspaceSwitching: false, settingsOpen: false,
+      })
+      expect(useChatStore.getState()).toMatchObject({ workspaceKey: newPath, activeChatId: null })
+      expect(useProjectStore.getState().loadProjects).not.toHaveBeenCalled()
+      expect(probeEngineCompatibility).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      [new Error('access denied'), 'access denied'],
+      // Electron's AbortSignal.timeout rejects with a TimeoutError in the renderer realm.
+      [Object.assign(new Error('timeout'), { name: 'TimeoutError' }), /check the saved path/],
+    ] as const)('resumes with the old selection after %s', async (error, message) => {
+      vi.mocked(updateProjectsRoot).mockRejectedValueOnce(error)
+      await saveNewPath()
+      expect(await screen.findByText(message)).toBeInTheDocument()
+      expect(useSettingsStore.getState()).toMatchObject({
+        workspacePath: oldPath, workspaceSwitching: false, settingsOpen: true,
+      })
+      expect(useChatStore.getState().activeChatId).toBe('old-chat')
+      expect(useAgentStore.getState().resetWorkspaceState).not.toHaveBeenCalled()
+      expect(updateProjectsRoot).toHaveBeenCalledOnce()
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
     })
   })
 

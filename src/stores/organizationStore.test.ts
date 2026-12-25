@@ -42,6 +42,14 @@ describe('organizationStore', () => {
     expect(useOrganizationStore.getState().folders[0].name).toBe('Lung cancer')
   })
 
+  it('ignores an old workspace response that arrives after reset', async () => {
+    vi.mocked(fetchOrganization).mockResolvedValueOnce(snapshot)
+    const pending = useOrganizationStore.getState().load([], 'old')
+    useOrganizationStore.getState().reset()
+    expect(await pending).toBeNull()
+    expect(useOrganizationStore.getState()).toMatchObject({ folders: [], workspaceKey: '', loaded: false })
+  })
+
   it('creates a folder and moves an item optimistically', async () => {
     const folder = { id: 'folder-2', name: 'Glioma', kind: 'project' as const, created_at: '2026-01-01', updated_at: '2026-01-01' }
     vi.mocked(createOrganizationFolder).mockResolvedValue(folder)

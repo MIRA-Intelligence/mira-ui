@@ -17,6 +17,8 @@ import { useFeedbackStore } from '@/stores/feedbackStore'
 import { t } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { useAgentStore } from '@/stores/agentStore'
+import { useChatStore } from '@/stores/chatStore'
+import { useOrganizationStore } from '@/stores/organizationStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useUiStore } from '@/stores/uiStore'
 import { SettingsPanel, SettingsTabs, navigateTabs } from './SettingsTabs'
@@ -160,6 +162,33 @@ function applyRuntimePayload(
 function resetWorkspaceScopedState() {
   useAgentStore.getState().resetWorkspaceState()
   useProjectStore.getState().resetWorkspaceState()
+}
+
+async function switchActiveWorkspace(path: string, apiUrl: string) {
+  const current = useSettingsStore.getState()
+  useSettingsStore.setState({ workspaceSwitching: true })
+  try {
+    const payload = await updateProjectsRoot(path, apiUrl)
+    const active = useSettingsStore.getState()
+    if (active.activeEngineKey !== current.activeEngineKey || active.apiUrl !== apiUrl) return
+
+    // Clear the old selection before the socket opens, so AgentPanel cannot
+    // re-bind a chat from the previous workspace. The reconnect fetches the
+    // organization and projects once, outside the settings save.
+    resetWorkspaceScopedState()
+    useOrganizationStore.getState().reset()
+    useChatStore.getState().loadForWorkspace(runtimeWorkspacePath(payload).trim())
+    active.setRuntimeConfig(payload)
+    active.setRuntimeConfigLoaded(true)
+    active.setRuntimeConfigError(null)
+    if (active.engineStatus !== 'compatible') {
+      // An attached SSH tunnel can still be waiting for provider setup.
+      void useProjectStore.getState().loadProjects({ replaceMissing: true, refreshAll: true })
+    }
+    return payload
+  } finally {
+    useSettingsStore.setState({ workspaceSwitching: false })
+  }
 }
 
 // Runtime fields a background refresh would otherwise clobber. When the user
@@ -497,12 +526,20 @@ export function SettingsModal() {
     // dedicated Providers page now and persist to whichever engine is active,
     // so local and remote behave identically. Settings only reads the config
     // and (optionally) moves the workspace root.
-    let payload = await fetchRuntimeConfig(targetApiUrl)
+    let payload = workspaceEdited
+      ? await fetchRuntimeConfig(targetApiUrl, AbortSignal.timeout(30_000))
+      : await fetchRuntimeConfig(targetApiUrl)
     const engineCustomDirsAllowed = payload.project_location?.custom_dir_allowed ?? true
     const engineWorkspacePath = runtimeWorkspacePath(payload)
     const shouldUpdateWorkspace = engineCustomDirsAllowed
       && workspaceEdited
       && workspacePathChanged(engineWorkspacePath, nextWorkspacePath)
+    if (shouldUpdateWorkspace && !switchedEngine && store.engineStatus === 'compatible') {
+      const updated = await switchActiveWorkspace(nextWorkspacePath, targetApiUrl)
+      if (updated && local) setLocalPreview(updated)
+      setWorkspaceEdited(false)
+      return
+    }
     if (shouldUpdateWorkspace) {
       payload = await updateProjectsRoot(nextWorkspacePath, targetApiUrl)
     }
@@ -591,7 +628,9 @@ export function SettingsModal() {
     } catch (error) {
       store.setSettingsTab('connection')
       setFeedbackError(true)
-      setFeedback(error instanceof Error ? error.message : String(error))
+      setFeedback(workspaceEdited && error instanceof Error && error.name === 'TimeoutError'
+        ? t('workspaceSwitchTimeout', curLang)
+        : error instanceof Error ? error.message : String(error))
     } finally {
       setBusy(false)
     }
@@ -611,10 +650,7 @@ export function SettingsModal() {
       const connected = remoteSshStatus.phase === 'connected' && remoteSshStatus.host === host
       if (connected && workspaceEdited && customProjectDirsAllowed
         && workspacePathChanged(store.workspacePath, nextWorkspacePath)) {
-        const payload = await updateProjectsRoot(nextWorkspacePath, store.apiUrl)
-        resetWorkspaceScopedState()
-        store.setRuntimeConfig(payload)
-        await useProjectStore.getState().loadProjects({ replaceMissing: true, refreshAll: true })
+        await switchActiveWorkspace(nextWorkspacePath, store.apiUrl)
       }
       return
     }
@@ -637,10 +673,7 @@ export function SettingsModal() {
       const signedIn = useTeamServerStore.getState().phase === 'signedIn' && store.engineStatus === 'compatible'
       if (signedIn && workspaceEdited && customProjectDirsAllowed
         && workspacePathChanged(store.workspacePath, nextWorkspacePath)) {
-        const payload = await updateProjectsRoot(nextWorkspacePath, store.apiUrl)
-        resetWorkspaceScopedState()
-        store.setRuntimeConfig(payload)
-        await useProjectStore.getState().loadProjects({ replaceMissing: true, refreshAll: true })
+        await switchActiveWorkspace(nextWorkspacePath, store.apiUrl)
       }
       return
     }

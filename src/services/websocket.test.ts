@@ -14,7 +14,7 @@ class MockWebSocket {
   readyState = MockWebSocket.CONNECTING
   onopen: (() => void) | null = null
   onmessage: ((event: { data: string }) => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((event: CloseEvent) => void) | null = null
   onerror: (() => void) | null = null
 
   constructor(url: string) {
@@ -24,7 +24,7 @@ class MockWebSocket {
 
   close(): void {
     this.readyState = MockWebSocket.CLOSED
-    this.onclose?.()
+    this.onclose?.(new CloseEvent('close', { code: 1000 }))
   }
 
   send(): void {}
@@ -67,6 +67,30 @@ describe('wsClient', () => {
     expect(statuses).toEqual([true])
 
     unsubscribe()
+  })
+
+  it('ignores late close events from a retired socket but reports a real close on the new one', () => {
+    const status = vi.fn()
+    const unsub = wsClient.onStatus(status)
+    try {
+      wsClient.connect()
+      const old = MockWebSocket.instances[0]
+      old.emitOpen()
+      const lateClose = old.onclose!
+      wsClient.disconnect()
+      wsClient.connect()
+      const current = MockWebSocket.instances[1]
+      current.emitOpen()
+      status.mockClear()
+      lateClose(new CloseEvent('close', { code: 1000 }))
+      expect(status).not.toHaveBeenCalled()
+      expect(wsClient.connected).toBe(true)
+      current.close()
+      expect(status).toHaveBeenCalledWith(false, expect.stringContaining('1000'))
+    } finally {
+      unsub()
+      wsClient.disconnect()
+    }
   })
 
   it('does not create duplicate sockets while already connecting or connected', () => {

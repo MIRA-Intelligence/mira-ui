@@ -106,6 +106,7 @@ export function useWebSocket() {
   const sshHost = useSettingsStore((s) => s.sshHost)
   const sshMiraCommand = useSettingsStore((s) => s.sshMiraCommand)
   const engineStatus = useSettingsStore((s) => s.engineStatus)
+  const workspaceSwitching = useSettingsStore((s) => s.workspaceSwitching)
   // Bumped when a Remote-SSH connection comes back on the same tunnel port, so
   // the engine is probed again even though apiUrl did not change.
   const [sshEpoch, setSshEpoch] = useState(0)
@@ -393,7 +394,14 @@ export function useWebSocket() {
     }
   }, [apiUrl, deploymentMode, sshHost, sshMiraCommand, sshEpoch, serverUrl, teamServerEpoch, setConnected, setConnectionMessage, setEngineBootstrap, setLocalEngineBootstrap])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // The engine closes bound sockets during a root change, before it commits
+    // the new path. Retire our old socket and its retry timer first. Reattach
+    // on both success and failure, even if the URL did not change.
+    if (workspaceSwitching) {
+      setConnected(false)
+      return
+    }
     const localBundle = deploymentMode === 'localBundle'
     const safeWsUrl = localBundle ? localWsUrl() : wsUrl
 
@@ -441,9 +449,10 @@ export function useWebSocket() {
     wsClient.connect()
 
     return () => {
+      ++syncGeneration
       unsubMsg()
       unsubStatus()
       wsClient.disconnect()
     }
-  }, [deploymentMode, engineStatus, handleWsMessage, setConnected, setConnectionMessage, setEngineBootstrap, wsUrl])
+  }, [deploymentMode, engineStatus, handleWsMessage, setConnected, setConnectionMessage, setEngineBootstrap, wsUrl, workspaceSwitching])
 }
