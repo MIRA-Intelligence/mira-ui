@@ -54,6 +54,31 @@ describe('LocalEngineManager', () => {
     await rm(tempDir, { recursive: true, force: true })
   })
 
+  it('reports a stalled Windows child as running but unhealthy until it responds', async () => {
+    const manager = new LocalEngineManager()
+    vi.spyOn(manager, 'isUserBundle').mockReturnValue(true)
+    manager.desktop.instance = { id: 'qa', port: 41234, version: '0.7.2', pid: 42 }
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    const request = vi.spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce(Response.json({ status: 'ok', service: 'mira-gateway', running: true }))
+    expect((await manager.status()).payload).toMatchObject({ running: true, healthy: false, pid: 42 })
+    expect(timeout).toHaveBeenCalledWith(3_000)
+    expect(request).toHaveBeenCalledWith('http://127.0.0.1:41234/health', expect.objectContaining({ redirect: 'error' }))
+    expect((await manager.status()).payload).toMatchObject({ running: true, healthy: true, pid: 42 })
+  })
+
+  it('does not transfer a successful health check to a replacement Windows child', async () => {
+    const manager = new LocalEngineManager()
+    vi.spyOn(manager, 'isUserBundle').mockReturnValue(true)
+    manager.desktop.instance = { id: 'old', port: 41234, version: '0.7.2', pid: 42 }
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => {
+      manager.desktop.instance = { id: 'new', port: 41235, version: '0.7.2', pid: 43 }
+      return Response.json({ status: 'ok', service: 'mira-gateway', running: true })
+    })
+    expect((await manager.status()).payload).toMatchObject({ running: true, healthy: false, pid: 43 })
+  })
+
   it('skips the slow status command when the local engine is already healthy', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)

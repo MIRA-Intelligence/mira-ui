@@ -941,8 +941,23 @@ export class LocalEngineManager {
 
   async status(): Promise<{ result: EngineCommandResult; payload: EngineStatusPayload | null }> {
     if (this.isUserBundle() && !this.legacy) {
+      // A live child can have a blocked event loop. Probe the actual dynamic port
+      // without credentials and discard the result if the child was replaced.
+      const target = this.desktop.instance
+      let healthy = false
+      if (target) {
+        try {
+          const response = await fetch(`http://127.0.0.1:${target.port}/health`, {
+            signal: AbortSignal.timeout(3_000), redirect: 'error',
+          })
+          const health = response.ok && await response.json()
+          healthy = health?.service === 'mira-gateway' && health.status === 'ok' && health.running === true
+        } catch {
+          // A failed status check must never stop or restart the child.
+        }
+      }
       const live = this.desktop.instance
-      const payload = { installed: true, running: !!live, healthy: !!live, pid: live?.pid,
+      const payload = { installed: true, running: !!live, healthy: healthy && live === target, pid: live?.pid,
         port: live?.port, service_mode: 'windows-user', engine_executable: this.state.executablePath }
       return { result: { ok: true, code: 0, stdout: JSON.stringify(payload), stderr: '',
         executablePath: this.state.executablePath, command: ['status'] }, payload }
