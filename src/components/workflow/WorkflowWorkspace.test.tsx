@@ -9,6 +9,8 @@ vi.mock('@/services/api', () => ({
   commandWorkflowProject: vi.fn(),
   commandWorkflowRun: vi.fn(),
   createWorkflowRun: vi.fn(),
+  fetchPlan: vi.fn(),
+  fetchSessionHistory: vi.fn(),
   fetchWorkflowSnapshot: vi.fn(),
   importWorkflowArtifact: vi.fn(),
   validateDataPath: vi.fn(),
@@ -21,14 +23,14 @@ vi.mock('@/services/websocket', () => ({
   },
 }))
 
-import { createWorkflowRun, fetchWorkflowSnapshot, validateDataPath } from '@/services/api'
+import { createWorkflowRun, fetchPlan, fetchSessionHistory, fetchWorkflowSnapshot, validateDataPath } from '@/services/api'
 import { wsClient } from '@/services/websocket'
 import { useAgentStore } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUiStore } from '@/stores/uiStore'
 import { useWorkflowStore } from '@/stores/workflowStore'
-import type { ProjectTask, WorkflowSnapshot } from '@/types'
+import type { LogEntry, ProjectTask, WorkflowSnapshot } from '@/types'
 import { WorkflowWorkspace } from './WorkflowWorkspace'
 
 const task: ProjectTask = {
@@ -100,6 +102,137 @@ describe('WorkflowWorkspace module entry', () => {
     })
     vi.mocked(createWorkflowRun).mockResolvedValue({ run_id: 'run-1', project_sequence: 1 })
     vi.mocked(fetchWorkflowSnapshot).mockResolvedValue(snapshot)
+  })
+
+  it('shows the original conversation independently from a selected module', async () => {
+    useWorkflowStore.setState({
+      snapshots: { 'PRJ-1': { ...snapshot, has_project_history: true } },
+      selectedRunByProject: { 'PRJ-1': 'run-1' },
+    })
+    vi.mocked(fetchSessionHistory).mockResolvedValueOnce([
+      { id: 'old', type: 'response', timestamp: '2025', content: 'Original project reply' },
+      { id: 'trace', type: 'tool_call', timestamp: '2025', content: 'tool arguments' },
+    ])
+    render(<WorkflowWorkspace />)
+    expect(fetchSessionHistory).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'View original records' }))
+    expect(await screen.findByText('Original project reply')).toBeInTheDocument()
+    expect(screen.queryByText('tool arguments')).not.toBeInTheDocument()
+    expect(fetchSessionHistory).toHaveBeenCalledWith('PRJ-1')
+    expect(useWorkflowStore.getState().selectedRunByProject['PRJ-1']).toBe('run-1')
+    fireEvent.click(screen.getByRole('button', { name: 'Hide original records' }))
+    expect(screen.queryByText('Original project reply')).not.toBeInTheDocument()
+  })
+
+  function openOriginal(overrides: Partial<WorkflowSnapshot> = {}) {
+    useWorkflowStore.setState({ snapshots: { 'PRJ-1': { ...snapshot, runs: [], has_saved_plan: true, ...overrides } } })
+    render(<WorkflowWorkspace />)
+    fireEvent.click(screen.getByRole('button', { name: /Continue original research|继续原项目研究/ }))
+  }
+
+  it('continues a draft-only project in manual mode after explicit confirmation', async () => {
+    useSettingsStore.setState({ language: 'zh' })
+    vi.mocked(fetchPlan).mockResolvedValueOnce({
+      title: '旧方案', status: 'in_progress', experiments: [], plan: { draft: { summary: '原实验草稿' } },
+    })
+    openOriginal({ runs: [{ ...snapshot.runs[0], status: 'completed', module_type: 'planning',
+      module_data: { legacy_import: { stage: 'planning' } }, outputs: ['old-plan'] }] })
+    expect(await screen.findByLabelText('继续阶段')).toHaveValue('experiment')
+    expect(screen.getByText(/原实验草稿/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '自动' })).toBeNull()
+    expect(createWorkflowRun).not.toHaveBeenCalled()
+    expect(wsClient.send).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '确认并继续' }))
+    await waitFor(() => expect(wsClient.send).toHaveBeenCalledTimes(1))
+    expect(createWorkflowRun).toHaveBeenCalledWith(task.id, expect.objectContaining({
+      moduleType: 'experiment', inputs: [{ artifact_id: 'old-plan' }],
+      moduleData: expect.objectContaining({ legacy_continuation: true, experiment_execution_mode: 'manual',
+        confirmation_policy: { mode: 'required' } }),
+    }))
+    expect(wsClient.send).toHaveBeenCalledWith(expect.objectContaining({
+      session_id: task.id, workflow_run_id: 'run-1', content: expect.stringContaining('原实验草稿'),
+    }))
+  })
+
+  it('offers an editable research goal from recent project messages only', async () => {
+    const replies: LogEntry[] = Array.from({ length: 10 }, (_, i) => ({
+      type: 'response', id: String(i), timestamp: '', content: 'message-' + i, metadata: { _user: true },
+    }))
+    vi.mocked(fetchSessionHistory).mockResolvedValueOnce([
+      ...replies, { id: 'tool', type: 'tool_call', timestamp: '', content: 'private trace' },
+    ])
+    openOriginal({ has_saved_plan: false, has_project_history: true })
+    expect(await screen.findByLabelText('Continue at')).toHaveValue('initiation')
+    fireEvent.change(screen.getByLabelText('Goal for this run'), { target: { value: 'Custom goal' } })
+    fireEvent.change(screen.getByLabelText('Continue at'), { target: { value: 'experiment' } })
+    expect(screen.getByLabelText('Goal for this run')).toHaveValue('Custom goal')
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm and continue' }))
+    await waitFor(() => expect(wsClient.send).toHaveBeenCalledTimes(1))
+    const sent = JSON.stringify(vi.mocked(wsClient.send).mock.calls[0])
+    expect(sent).toContain('Custom goal')
+    expect(sent).toContain('message-9')
+    expect(sent).not.toContain('message-1')
+    expect(sent).not.toContain('private trace')
+    expect(JSON.stringify(vi.mocked(createWorkflowRun).mock.calls)).not.toContain('message-9')
+    expect(createWorkflowRun).toHaveBeenCalledWith(task.id, expect.objectContaining({
+      moduleType: 'experiment', moduleData: expect.objectContaining({ experiment_execution_mode: 'manual' }),
+    }))
+  })
+
+  it('keeps previous exports intact and inherits only imported outputs for delivery', async () => {
+    vi.mocked(fetchPlan).mockResolvedValueOnce({
+      title: 'Report', status: 'completed', experiments: [{ id: 'Exp001', title: 'Baseline', status: 'completed' }],
+    })
+    openOriginal({ runs: [
+      { ...snapshot.runs[0], module_type: 'experiment', status: 'completed', run_id: 'old',
+        module_data: { legacy_import: { stage: 'experiment' } }, outputs: ['old-evidence'] },
+      { ...snapshot.runs[0], outputs: ['another-branch'] },
+    ] })
+    expect(await screen.findByLabelText('Continue at')).toHaveValue('delivery')
+    expect(screen.getByRole('button', { name: 'Confirm and continue' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: /Experiment Report/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm and continue' }))
+    await waitFor(() => expect(wsClient.send).toHaveBeenCalledTimes(1))
+    const payload = vi.mocked(createWorkflowRun).mock.calls[0][1]
+    expect(payload.inputs).toEqual([{ artifact_id: 'old-evidence' }])
+    expect(payload.moduleData?.parent_run_id).toBe('old')
+    expect(payload.moduleData?.output_path).toMatch(/^result\/exports\/continued-.+\/experiment_report.md$/)
+    const sent = JSON.stringify(vi.mocked(wsClient.send).mock.calls[0])
+    expect(sent).toContain(payload.moduleData?.output_path)
+    expect(sent).not.toContain('result/exports/experiment_report.md')
+  })
+
+  it('does not create a run on a failed read or cancellation, and drops old context on normal start', async () => {
+    vi.mocked(fetchSessionHistory).mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { id: '1', type: 'response', content: 'legacy chat only', timestamp: '' },
+    ])
+    openOriginal({ has_saved_plan: false, has_project_history: true })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue original research' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(createWorkflowRun).not.toHaveBeenCalled()
+    expect(wsClient.send).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Experiment Start module' }))
+    expect(screen.getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByText(/legacy chat only/)).not.toBeInTheDocument()
+  })
+
+  it('returns to the active continuation instead of submitting the original records again', () => {
+    openOriginal({ runs: [{ ...snapshot.runs[0], status: 'waiting_input', module_data: { legacy_continuation: true } }] })
+    expect(useProjectStore.getState().activeStage).toBe('research')
+    expect(useWorkflowStore.getState().selectedRunByProject[task.id]).toBe('run-1')
+    expect(createWorkflowRun).not.toHaveBeenCalled()
+    expect(wsClient.send).not.toHaveBeenCalled()
+  })
+
+  it('discards late history after switching to a directory with the same project ID', async () => {
+    let finish!: (entries: LogEntry[]) => void
+    vi.mocked(fetchSessionHistory).mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    openOriginal({ has_saved_plan: false, has_project_history: true })
+    act(() => useProjectStore.setState({ tasks: [{ ...task, projectDir: 'G:/other' }] }))
+    await act(async () => finish([{ id: '1', type: 'response', content: 'stale', timestamp: '' }]))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(createWorkflowRun).not.toHaveBeenCalled()
   })
 
   it('collapses legacy status panels by default and allows repeated debug toggling', () => {

@@ -299,6 +299,8 @@ export interface ProjectWorkflow {
 export interface WorkflowSnapshot {
   workflow_contract_version: number
   project_id: string
+  has_project_history?: boolean
+  has_saved_plan?: boolean
   workflow: ProjectWorkflow
   runs: WorkflowRun[]
   project_sequence: number
