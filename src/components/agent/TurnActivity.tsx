@@ -2,9 +2,8 @@ import { useEffect, useState } from 'react'
 import { t, type I18nKey } from '@/i18n'
 import type { Language } from '@/stores/settingsStore'
 import type { TurnActivity } from '@/stores/agentStore'
-import { cn } from '@/lib/utils'
 
-const QUIET_SECONDS = 15
+export const JOB_FRESH_MS = 15_000
 const operations = new Map<string, I18nKey>([
   ['read_file', 'activityRead'], ['read', 'activityRead'], ['write_file', 'activityWrite'],
   ['edit_file', 'activityWrite'], ['exec', 'activityExec'], ['bg', 'activityExec'],
@@ -19,58 +18,74 @@ function phaseLabel(activity: TurnActivity, lang: Language) {
   switch (activity.phase) {
     case 'selecting': return t('activitySelecting', lang)
     case 'model': return t('activityModel', lang)
-    case 'receiving': return t('activityReceiving', lang, { count: activity.fragments })
+    case 'receiving': return t('activityReceiving', lang)
     case 'retry': return t('activityRetry', lang)
     case 'tool': return toolLabel(activity.tool, lang)
   }
 }
 
-export function TurnActivityLine({ lang, activity, label, updatedAt, streamingText }: {
+export function formatElapsed(seconds: number, lang: Language) {
+  const minutes = Math.floor(seconds / 60)
+  const rest = seconds % 60
+  if (lang === 'zh') return (minutes ? minutes + '分' : '') + rest + '秒'
+  return (minutes ? minutes + 'm ' : '') + rest + 's'
+}
+
+// Only the visible row and expanded command details need a clock, never the transcript.
+export function useActivityTime(enabled = true) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (!enabled) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [enabled])
+  return now
+}
+
+function currentAction(activity: TurnActivity, now: number, lang: Language) {
+  const job = activity.job
+  if (!job) return phaseLabel(activity, lang)
+  // Elapsed time alone doesn't confirm a process is still running.
+  if (now - activity.at >= JOB_FRESH_MS) return t('activityProcessing', lang)
+  if (job.installer) return t('activityInstalling', lang)
+  return t(job.foreground ? 'activityExec' : 'activityBackground', lang)
+}
+
+export function TurnActivityLine({ lang, activity, label, startedAt, streamingText, expanded, onToggle }: {
   lang: Language
   activity?: TurnActivity
   label: string
-  updatedAt?: number
+  startedAt?: number
   streamingText: boolean
+  expanded: boolean
+  onToggle: () => void
 }) {
-  // Keep the timer inside this row. A tick must not re-render the transcript.
   const [opened] = useState(Date.now)
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [])
-  const lastUpdate = activity?.at ?? (updatedAt || opened)
-  const seconds = Math.max(0, Math.floor((now - lastUpdate) / 1000))
-  const quiet = seconds >= QUIET_SECONDS
-  // Text already visible in the live bubble is its own activity indicator.
-  if (streamingText && !quiet) return null
-  const elapsed = t(seconds >= 60 ? 'subagentMinutesSeconds' : 'subagentSeconds', lang, {
-    seconds: seconds % 60, minutes: Math.floor(seconds / 60),
-  })
-  const detail = activity ? phaseLabel(activity, lang) : label
-  const step = activity && activity.step > 1 ? t('activityStep', lang, { step: activity.step }) : null
-
+  const now = useActivityTime()
+  const elapsed = Math.max(0, Math.floor((now - (startedAt ?? opened)) / 1000))
+  const action = activity ? currentAction(activity, now, lang)
+    : streamingText ? t('activityReceiving', lang) : label
   return (
-    <div className="px-4 py-2" role="status" aria-live="polite" data-testid="turn-activity">
-      <div className="inline-flex max-w-full min-w-0 items-center gap-2 overflow-hidden rounded-lg bg-[var(--color-bg-tertiary)] px-3 py-1.5 text-xs text-[var(--color-text-secondary)]">
-        <span className="flex shrink-0 items-center gap-1" aria-hidden="true">
-          {[0, 1, 2].map(i => (
-            <span key={i} style={{ animationDelay: String(i * 120) + 'ms' }}
-              className={cn('h-1.5 w-1.5 rounded-full', quiet
-                ? 'bg-[var(--color-text-muted)]' : 'motion-safe:animate-bounce bg-[var(--color-accent)]')} />
-          ))}
-        </span>
-        {quiet && (
-          <span className="shrink-0 whitespace-nowrap font-medium tabular-nums text-[var(--color-text-primary)]">
-            {t('activityQuiet', lang, { time: elapsed })}
-          </span>
-        )}
-        {step && !quiet && <span className="shrink-0">{step}</span>}
-        {(!quiet || (!streamingText && detail !== t('miraThinking', lang))) && (
-          <span className="min-w-0 truncate whitespace-nowrap">
-            {quiet ? t('activityLast', lang, { step: detail }) : detail}
-          </span>
-        )}
+    <div data-testid="turn-activity" className="mr-auto min-w-0 max-w-full">
+      <div data-testid={activity?.job ? 'background-activity' : undefined}
+        className="flex min-h-6 min-w-0 items-center gap-1.5 whitespace-nowrap">
+        <svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"
+          className="size-4 shrink-0 text-[var(--color-accent)] motion-safe:animate-pulse">
+          <path d="M8 0c1.1 5.7 2.3 6.9 8 8-5.7 1.1-6.9 2.3-8 8-1.1-5.7-2.3-6.9-8-8C5.7 6.9 6.9 5.7 8 0Z" />
+        </svg>
+        <span role="status" className="truncate whitespace-nowrap font-medium text-[var(--color-text-primary)]">{action}</span>
+        <span aria-live="off" className="shrink-0 tabular-nums">· {formatElapsed(elapsed, lang)}</span>
+        {activity?.job && <>
+          <span aria-hidden="true">·</span>
+          <button type="button" onClick={onToggle} aria-expanded={expanded}
+            className="inline-flex shrink-0 items-center gap-0.5 rounded py-1 text-[var(--color-accent)] hover:underline">
+            {t('activityDetails', lang)}
+            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none"
+              className={expanded ? 'rotate-180' : undefined}>
+              <path d="m3 4.5 3 3 3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        </>}
       </div>
     </div>
   )

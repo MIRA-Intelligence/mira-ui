@@ -155,14 +155,14 @@ describe('fetchActiveTurns', () => {
       session_id: 'PRJ-1',
       active: [
         { turn_id: 't1', workflow_run_id: 'run-1', started_at: 1 },
-        { turn_id: 't2', workflow_run_id: null },
+        { turn_id: 't2', workflow_run_id: null, started_at: 'invalid' },
         { workflow_run_id: 'no-id' },
       ],
     }))
     vi.stubGlobal('fetch', fetchMock)
 
     await expect(fetchActiveTurns('PRJ-1')).resolves.toEqual([
-      { turn_id: 't1', workflow_run_id: 'run-1' },
+      { turn_id: 't1', workflow_run_id: 'run-1', started_at: 1 },
       { turn_id: 't2', workflow_run_id: null },
     ])
     expect(fetchMock).toHaveBeenCalledWith('http://127.0.0.1:18790/api/sessions/PRJ-1/turns')

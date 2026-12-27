@@ -704,6 +704,8 @@ export interface TurnEnd {
 export interface ActiveTurn {
   turn_id: string
   workflow_run_id: string | null
+  /** Unix seconds, when available from the engine. */
+  started_at?: number
 }
 
 /** One entry of a conversation's send log (发送记录): an LLM request or an outbound tool decision. */

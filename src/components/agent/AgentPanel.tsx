@@ -1,7 +1,7 @@
 import { VoiceInput, type VoiceInputControls } from './VoiceInput'
 import type { VoiceMode } from '@/lib/voiceShortcut'
 import { ComposerHints } from './ComposerHints'
-import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, type ReactNode } from 'react'
 import { useAgentStore, writerTailIndex, type SubagentWait } from '@/stores/agentStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useWorkflowStore } from '@/stores/workflowStore'
@@ -19,6 +19,7 @@ import { useTeamServerStore } from '@/stores/teamServerStore'
 import { saveProvidersConfig } from '@/services/runtimeConfig'
 import { LogEntry } from './LogEntry'
 import { toolLabel, TurnActivityLine } from './TurnActivity'
+import { BackgroundActivity } from './BackgroundActivity'
 import {
   extractSpeaker,
   isTeamAgentRole,
@@ -109,10 +110,9 @@ function SubagentWaitProgress({ wait, lang }: { wait: SubagentWait; lang: Langua
     minutes, seconds: wait.elapsedSeconds % 60,
   })
   return (
-    <div className="px-4 py-2" role="status" aria-live="polite">
+    <div className="px-4 py-2" data-testid="subagent-wait" aria-live="polite">
       <div className="inline-flex max-w-full flex-col gap-1.5 rounded-lg bg-[var(--color-bg-tertiary)] px-3 py-2 text-[var(--color-text-secondary)]">
         <div className="flex items-center gap-2 text-sm tabular-nums">
-          <span aria-hidden="true" className="size-1.5 shrink-0 animate-pulse rounded-full bg-[var(--color-accent)]" />
           {t('subagentWait', lang, { waiting, total: wait.tasks.length, elapsed })}
         </div>
         <ul className="min-w-0 space-y-1 text-xs">
@@ -239,6 +239,7 @@ function ChatComposer({
   sessionId,
   draftKey,
   turnSessionId,
+  activityLine,
   autoRunning = false,
   isStreaming,
   isStopping,
@@ -255,6 +256,7 @@ function ChatComposer({
   sessionId: string | null
   draftKey: string | null
   turnSessionId: string | null
+  activityLine: ReactNode
   autoRunning?: boolean
   placeholder?: string
   knowledgeScope: 'project' | 'chat'
@@ -530,7 +532,12 @@ function ChatComposer({
   return (
     <div className="shrink-0 border-t border-[var(--color-border)] p-3">
       {(taskActive || isStopping) && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-secondary)]">
-        <span className="mr-auto flex items-center gap-1.5"><span className="text-[var(--color-accent)]">●</span>{isStopping ? t('stopping', lang) : autoRunning && !isStreaming ? zh ? '自动运行中' : 'Automatic run active' : zh ? '正在执行任务…' : 'Working…'}</span>
+        {isStopping || !isStreaming ? (
+          <span role="status" className="mr-auto flex items-center gap-1.5">
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-[var(--color-accent)]" />
+            {isStopping ? t('stopping', lang) : zh ? '自动运行中' : 'Automatic run active'}
+          </span>
+        ) : activityLine}
         {busyChat && <div role="group" aria-label={t('busyAction', lang)} data-testid="busy-actions" className="flex flex-wrap gap-0.5 rounded-lg bg-[var(--color-bg-tertiary)] p-0.5">
           {(['steer', 'queue', 'interrupt'] as const).map(action => <button key={action} type="button" data-busy-action={action}
             aria-pressed={(voiceBusy && voiceMode === 'hold' ? busyAction : effectiveAction) === action}
@@ -1086,8 +1093,12 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   const lastEntry = logs[writerTailIndex(logs)]
   const isStreamingEntryLive = lastEntry?.type === 'response' && lastEntry.metadata?._streaming === true
   const activity = useAgentStore(s => conversationId ? s.activityBySession[conversationId] : undefined)
+  const turnStartedAt = useAgentStore(s => conversationId ? s.turnStartedAtBySession[conversationId] : undefined)
+  const finishedJobs = useAgentStore(s => conversationId ? s.finishedJobsBySession[conversationId] : undefined)
   const writerId = useAgentStore(s => conversationId ? s.activeTurnIdBySession[conversationId] : undefined)
-  const showThinking = isStreaming && !subagentWait && !isStopping && !userInteractions.length
+  // A background process can span multiple model calls to bg(wait).
+  const [expandedOutput, setExpandedOutput] = useState<string>()
+  useEffect(() => setExpandedOutput(undefined), [viewKey])
   const activityLabel = useMemo(() => {
     if (isTeamProfile && isTeamAgentRole(activeSpeaker)) {
       return t(activeSpeaker === 'student' ? 'teamStudentWorking'
@@ -1097,7 +1108,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     const current = deriveActivityLabel(logs, lang)
     if (current) return current
     const summary = !isChat ? deriveWorkflowActivityLabel(workflowActivity) : null
-    return summary && !WAIT_TOOL.test(summary) ? summary : t('miraThinking', lang)
+    return summary && !WAIT_TOOL.test(summary) ? summary : t('activityModel', lang)
   }, [activeSpeaker, isChat, isTeamProfile, lang, logs, workflowActivity])
 
   const [collapsedProgressGroups, setCollapsedProgressGroups] = useState<Record<string, boolean>>({})
@@ -1178,6 +1189,15 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
     ? pendingInteraction.interaction_id ?? null
     : null
   const stickToBottom = useRef(true)
+  const commandCards = useRef<HTMLDivElement>(null)
+  const showActivity = isStreaming && !isStopping && !subagentWait && !pendingInteractionId && !userInteractions.length
+  const liveJob = showActivity ? activity?.job : undefined
+  const liveId = liveJob && (liveJob.output?.id ?? writerId + ':' + liveJob.pid)
+  const liveExpanded = !!liveId && expandedOutput === liveId
+  const jobs = liveJob && liveExpanded
+    ? [...(finishedJobs ?? []).filter(item => item.output?.id !== liveId), liveJob]
+    : finishedJobs
+  const showCommands = !pendingInteractionId && !!jobs?.length
   const scrollViewKey = useRef(viewKey)
   const handleScroll = () => {
     const el = scrollRef.current
@@ -1196,12 +1216,32 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   }, [
     logs.length,
     tailLength,
-    showThinking,
+    showActivity,
+    liveExpanded,
+    activity?.job?.pid,
+    activity?.job?.events.length,
+    finishedJobs,
     subagentWait,
     viewKey,
     pendingInteractionId,
   ])
 
+  // Keep details reachable when the composer leaves little room for the log.
+  // The two pipes can grow after the progress event that triggered a read.
+  useLayoutEffect(() => {
+    const cards = commandCards.current
+    const stream = scrollRef.current
+    if (!expandedOutput || !showCommands || !cards || !stream || typeof ResizeObserver === 'undefined') return
+    const fit = () => {
+      cards.style.setProperty('--command-view-height', stream.clientHeight + 'px')
+      if (stickToBottom.current) stream.scrollTop = stream.scrollHeight
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(cards)
+    observer.observe(stream)
+    return () => observer.disconnect()
+  }, [expandedOutput, showCommands])
   const interactionKey = userInteractions.map((item) => item.interaction_id).join('|')
   const previousInteractionKey = useRef('')
   useEffect(() => {
@@ -1666,18 +1706,23 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
 
         {subagentWait && <SubagentWaitProgress wait={subagentWait} lang={lang} />}
 
-        {showThinking && !pendingInteractionId && (
-          <TurnActivityLine
-            key={JSON.stringify([conversationId, writerId])}
-            lang={lang}
-            activity={activity}
-            label={activityLabel}
-            streamingText={isStreamingEntryLive}
-            updatedAt={lastEntry?.updatedAt ?? (lastEntry && Date.parse(lastEntry.timestamp))}
-          />
-        )}
+        {showCommands && <div ref={commandCards}>
+          {jobs.map(job => {
+            const id = job.output?.id ?? liveId
+            return (
+              <BackgroundActivity
+                key={id}
+                lang={lang}
+                job={job}
+                at={job === liveJob ? activity?.at : undefined}
+                open={expandedOutput === id}
+                onOpenChange={open => setExpandedOutput(prev => open ? id : prev === id ? undefined : prev)}
+              />
+            )
+          })}
+        </div>}
 
-        {logs.length === 0 && !showThinking && !subagentWait && !pendingInteractionId && (
+        {logs.length === 0 && !isStreaming && !subagentWait && !pendingInteractionId && !userInteractions.length && (
           <div className="flex flex-col items-center justify-center h-full text-[var(--color-text-muted)] gap-2">
             <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="opacity-30">
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -1731,6 +1776,21 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         key={composerSessionId ? viewKey : 'disabled'}
         draftKey={composerSessionId ? composerKey(scope, appMode, composerSessionId, selectedWorkflowRunId) : null}
         turnSessionId={conversationId}
+        activityLine={(
+          <TurnActivityLine
+            key={writerId}
+            lang={lang}
+            startedAt={turnStartedAt}
+            activity={showActivity ? activity : undefined}
+            label={subagentWait ? t('activityCollaborating', lang) : showActivity ? activityLabel : t('activityInput', lang)}
+            streamingText={showActivity && isStreamingEntryLive}
+            expanded={liveExpanded}
+            onToggle={() => {
+              if (!liveExpanded) stickToBottom.current = true
+              setExpandedOutput(liveExpanded ? undefined : liveId)
+            }}
+          />
+        )}
         autoRunning={selectedWorkflowRun?.status === 'running'}
         sessionId={composerSessionId}
         isStreaming={isStreaming}

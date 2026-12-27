@@ -244,7 +244,7 @@ describe('AgentPanel keyboard behavior', () => {
       ]),
     )
     expect((textarea as HTMLTextAreaElement).value).toBe('')
-    expect(screen.getByText('Waiting for a reply')).toBeInTheDocument()
+    expect(screen.getByText('Thinking')).toBeInTheDocument()
   })
 
   it('starts with three lines and exposes an upward resize handle', () => {
@@ -485,7 +485,7 @@ describe('AgentPanel keyboard behavior', () => {
     expect(screen.getByRole('button', { name: '$pdf' })).toBeInTheDocument()
   })
 
-  it('shows real phases in one line and ages output independently of heartbeats', () => {
+  it('uses one turn clock across actions, five minutes of silence, retries and streamed text', () => {
     vi.useFakeTimers()
     try {
       const session_id = 'chat-activity'
@@ -504,36 +504,268 @@ describe('AgentPanel keyboard behavior', () => {
       const status = screen.getByTestId('turn-activity')
       expect(status).toHaveTextContent('正在选择模式')
       ping('model')
-      expect(status).toHaveTextContent('等待模型响应')
-      expect(status).toHaveTextContent('第 2 步')
-      ping('receiving')
-      expect(status).toHaveTextContent('已收到 8 个片段')
+      expect(status).toHaveTextContent('正在思考· 0秒')
+      expect(screen.getByTestId('agent-message-stream')).not.toContainElement(status)
+      expect(screen.queryByText('正在执行任务…')).toBeNull()
+      expect(within(status).getByRole('status')).toHaveTextContent(/^正在思考$/)
       act(() => vi.advanceTimersByTime(10_000))
       ping()
       ping('tool', 'stale')
-      act(() => vi.advanceTimersByTime(5_000))
-      expect(status).toHaveTextContent('已 15 秒无新输出')
-      expect(status).not.toHaveTextContent('正在读取文件')
-      expect(status).not.toHaveTextContent('not for display')
+      act(() => vi.advanceTimersByTime(290_000))
+      expect(status).toHaveTextContent('正在思考· 5分0秒')
+      expect(status).not.toHaveTextContent(/无新输出|正在读取文件|not for display|上次更新|第 2 步/)
       expect(useAgentStore.getState().logsByProject[session_id] ?? []).toHaveLength(0)
       ping('tool')
-      expect(status).toHaveTextContent('正在读取文件')
-      expect(status).not.toHaveTextContent('无新输出')
+      expect(status).toHaveTextContent('正在读取文件· 5分0秒')
       ping('retry')
-      expect(status).toHaveTextContent('等待重试')
+      expect(status).toHaveTextContent('正在重试· 5分0秒')
+      ping('receiving')
+      expect(status).toHaveTextContent('正在生成回复· 5分0秒')
+      expect(status).not.toHaveTextContent('片段')
       act(() => send({ session_id, type: 'stream_delta', content: 'Hello' }))
-      expect(screen.queryByTestId('turn-activity')).toBeNull()
       act(() => vi.advanceTimersByTime(16_000))
-      expect(screen.getByTestId('turn-activity')).toHaveTextContent('无新输出')
+      expect(status).toHaveTextContent('正在生成回复· 5分16秒')
       act(() => {
         send({ session_id, type: 'stream_delta', content: '!' })
         useAgentStore.getState().flushStreamDeltas()
       })
-      expect(screen.queryByTestId('turn-activity')).toBeNull()
+      expect(screen.getByTestId('turn-activity')).toHaveTextContent('正在生成回复· 5分16秒')
       act(() => send({ session_id, type: 'turn_finished', content: '', metadata: { turn_id: 'active' } }))
       ping('model')
       expect(screen.queryByTestId('turn-activity')).toBeNull()
       expect(useAgentStore.getState().activityBySession).toEqual({})
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps separate turn times across chat switches and restores the current turn from the engine', () => {
+    vi.useFakeTimers()
+    try {
+      const agent = useAgentStore.getState()
+      const session_id = 'chat-a'
+      useProjectStore.setState({ appMode: 'normal' })
+      useChatStore.setState({ activeChatId: session_id })
+      agent.markSessionPending(session_id, 'first')
+      render(<AgentPanel />)
+      const row = () => screen.getByTestId('turn-activity')
+      act(() => vi.advanceTimersByTime(9000))
+      act(() => {
+        useChatStore.setState({ activeChatId: 'chat-b' })
+        agent.markSessionPending('chat-b', 'second')
+      })
+      expect(row()).toHaveTextContent('Thinking· 0s')
+      act(() => vi.advanceTimersByTime(8000))
+      act(() => useChatStore.setState({ activeChatId: session_id }))
+      expect(row()).toHaveTextContent('Thinking· 17s')
+      act(() => agent.setConnected(false))
+      expect(screen.queryByTestId('turn-activity')).toBeNull()
+      act(() => {
+        agent.setConnected(true)
+        agent.syncActiveTurns(session_id, [{ turn_id: 'first', workflow_run_id: null, started_at: (Date.now() - 239_000) / 1000 }])
+      })
+      expect(row()).toHaveTextContent('Thinking· 3m 59s')
+      act(() => agent.handleWsMessage({ session_id, type: 'turn_started', content: '', metadata: { turn_id: 'third' } }))
+      expect(row()).toHaveTextContent('Thinking· 0s')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows current installation events and keeps the job details open without adding log entries', () => {
+    const session_id = 'PRJ-0001'
+    const writer = { workflow_run_id: 'run', turn_id: 'owner' }
+    useSettingsStore.setState({ language: 'zh', showProgressMessages: false, showToolCallHistory: false })
+    useWorkflowStore.setState({ selectedRunByProject: { [session_id]: 'run' } })
+    const send = useAgentStore.getState().handleWsMessage
+    send({ session_id, type: 'turn_started', content: '', metadata: writer })
+    const job = {
+      pid: 458, installer: true, elapsed_s: 239, remaining_s: 20, quiet_s: 72,
+      stdout_bytes: 0, stderr_bytes: 706, cpu_s: 1.42, command: 'private command',
+      events: [{ kind: 'downloading', detail: 'numpy (13.2 MiB)' }, { kind: 'resolved', detail: '5' },
+        { kind: 'error', detail: 'https://example.com/private' }, { kind: 'unsafe', detail: 'private' }],
+    }
+    const ping = (value: unknown, extra = {}) => act(() => send({
+      session_id, type: 'progress', content: 'private',
+      metadata: { ...writer, _activity_ping: true, _activity_phase: 'tool', _activity_tool: 'bg', _activity_job: value, ...extra },
+    }))
+    render(<AgentPanel />)
+    ping(job, { workflow_run_id: 'another' })
+    ping(job, { turn_id: 'old' })
+    ping({ ...job, pid: -1 })
+    expect(screen.queryByTestId('background-activity')).toBeNull()
+    ping(job)
+    const card = screen.getByTestId('background-activity')
+    expect(card).toHaveTextContent('正在安装 Python 库')
+    expect(card).not.toHaveTextContent(/private|unsafe|正在执行命令|日志|停止按钮|numpy|PID/)
+    expect(screen.queryByTestId('command-details')).toBeNull()
+    const toggle = within(card).getByRole('button', { name: '详情' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    const details = screen.getByTestId('command-details')
+    expect(details).toHaveTextContent('命令用时 3分59秒')
+    expect(details).toHaveTextContent('下载中 numpy (13.2 MiB)')
+    expect(details).toHaveTextContent('PID 458 · CPU 1.42 s · stdout 0 B · stderr 706 B')
+    expect(details).toHaveTextContent('已解析 5 个包')
+    expect(details).not.toHaveTextContent(/private|unsafe|日志更新|停止按钮/)
+    ping({ ...job, events: [{ kind: 'retrying' }], quiet_s: 1, elapsed_s: 242 })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(details).toHaveTextContent('正在重试')
+    expect(details).toHaveTextContent('命令用时 4分2秒')
+    expect(useAgentStore.getState().logsByProject['PRJ-0001:run']).toBeUndefined()
+    expect(JSON.stringify(useAgentStore.getState().activityBySession)).not.toContain('private')
+    ping({ ...job, output_id: 'e'.repeat(32) }, { sensitivity: 'sensitive' })
+    expect(details).not.toHaveTextContent('numpy')
+    expect(JSON.stringify(useAgentStore.getState().activityBySession)).not.toContain('e'.repeat(32))
+    act(() => send({ session_id, type: 'turn_finished', content: '', metadata: writer }))
+    ping(job)
+    expect(screen.queryByTestId('background-activity')).toBeNull()
+  })
+
+  it('reads both live exec streams on demand and preserves the exit details for the current turn', async () => {
+    const session_id = 'PRJ-0001'
+    const writer = { workflow_run_id: 'delivery', turn_id: 'owner' }
+    const output_id = 'e'.repeat(32)
+    useSettingsStore.setState({ language: 'zh' })
+    useWorkflowStore.setState({ selectedRunByProject: { [session_id]: 'delivery' }, loadProject: vi.fn() })
+    const calls: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+      if (!String(url).includes('/command-output?')) return Response.json({})
+      calls.push(String(url))
+      return Response.json({ stdout: 'live <b>progress</b>', stderr: 'failure ' + calls.length })
+    })
+    const send = useAgentStore.getState().handleWsMessage
+    const ping = (extra = {}) => act(() => send({
+      type: 'progress', session_id, content: '', metadata: {
+        ...writer, _activity_ping: true, _activity_phase: 'tool', _activity_tool: 'exec',
+        _activity_job: { pid: 12, installer: true, elapsed_s: 3, remaining_s: 12,
+          stdout_bytes: 20, stderr_bytes: 8, output_id, ...extra },
+      },
+    }))
+    send({ session_id, type: 'turn_started', content: '', metadata: writer })
+    render(<AgentPanel />)
+    ping()
+    expect(calls).toHaveLength(0)
+    expect(screen.queryByText(/距离命令超时还有/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '详情' }))
+    expect(screen.getByTestId('command-details')).toHaveTextContent('距离命令超时还有')
+    expect(await screen.findByLabelText('stdout')).toHaveTextContent('live <b>progress</b>')
+    expect(screen.getByLabelText('stdout').querySelector('b')).toBeNull()
+    expect(screen.getByLabelText('stderr')).toHaveTextContent('failure 1')
+    expect(calls[0]).toContain('/sessions/PRJ-0001/command-output?output_id=' + output_id + '&turn_id=owner&workflow_run_id=delivery')
+    ping({ elapsed_s: 4 })
+    expect(calls).toHaveLength(1)
+    ping({ stderr_bytes: 18 })
+    await screen.findByText('failure 2')
+    ping({ stderr_bytes: 18, exit_code: 1 })
+    act(() => send({ session_id, type: 'turn_finished', content: '', metadata: writer }))
+    expect(screen.getByTestId('command-result')).toHaveTextContent('退出码 1')
+    await screen.findByText('failure 3')
+    expect(JSON.stringify(useAgentStore.getState())).not.toContain('failure 3')
+    act(() => send({ session_id, type: 'turn_started', content: '', metadata: { ...writer, turn_id: 'next' } }))
+    expect(screen.queryByTestId('command-result')).toBeNull()
+    expect(screen.queryByLabelText('stdout')).toBeNull()
+  })
+
+  it('keeps a background log expanded across successive waits and stops fetching on close', async () => {
+    const session_id = 'chat-bg-output'
+    useProjectStore.setState({ appMode: 'normal' })
+    useChatStore.setState({ activeChatId: session_id })
+    const send = useAgentStore.getState().handleWsMessage
+    let reads = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+      if (!String(url).includes('/command-output?')) return Response.json({})
+      return Response.json({ stderr: 'package ' + ++reads })
+    })
+    const pulse = (size: number) => act(() => send({
+      session_id, type: 'progress', content: '', metadata: {
+        turn_id: 'w', _activity_ping: true, _activity_phase: 'tool', _activity_tool: 'bg',
+        _activity_job: { pid: 22, elapsed_s: 9, remaining_s: 8, installer: true, output_id: 'a'.repeat(32),
+          stdout_bytes: 0, stderr_bytes: size },
+      },
+    }))
+    send({ session_id, type: 'turn_started', content: '', metadata: { turn_id: 'w' } })
+    render(<AgentPanel />)
+    pulse(11)
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    await screen.findByText('package 1')
+    act(() => send({session_id, type:'progress', content:'', metadata:{
+      turn_id: 'w', _activity_ping: true, _activity_phase: 'model',
+    }}))
+    expect(screen.queryByTestId('command-output')).toBeNull()
+    pulse(22)
+    await screen.findByText('package 2')
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    await waitFor(() => expect(screen.queryByTestId('command-output')).toBeNull())
+    pulse(33)
+    expect(reads).toBe(2)
+    act(() => useAgentStore.getState().setConnected(false))
+    expect(screen.queryByTestId('background-activity')).toBeNull()
+  })
+
+  it('keeps real timeouts and exit codes readable in the three latest results without fetching hidden logs', () => {
+    const session_id = 'chat-results'
+    useProjectStore.setState({ appMode: 'normal' })
+    useChatStore.setState({ activeChatId: session_id })
+    const send = useAgentStore.getState().handleWsMessage
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({}))
+    send({ session_id, type: 'turn_started', content: '', metadata: { turn_id: 'writer' } })
+    render(<AgentPanel />)
+    for (const [index, code] of [4, 0, 1, null].entries()) {
+      act(() => send({
+        session_id, type: 'progress', content: '', metadata: {
+          turn_id: 'writer', _activity_ping: true, _activity_phase: 'tool', _activity_tool: 'exec',
+          _activity_job: { pid: index + 1, elapsed_s: 120, remaining_s: 0, installer: false,
+            output_id: String(index).repeat(32), stderr_bytes: 10, exit_code: code, timed_out: code === null },
+        },
+      }))
+    }
+    const results = screen.getAllByTestId('command-result')
+    expect(results).toHaveLength(3)
+    expect(results[0]).toHaveTextContent('Exit code 0')
+    expect(results[1]).toHaveTextContent('Exit code 1')
+    expect(results[2]).toHaveTextContent('Timed out')
+    expect(screen.queryByTestId('command-output')).toBeNull()
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/command-output?'))).toBe(false)
+  })
+
+  it('falls back to a neutral action when job telemetry expires, keeping the same turn clock', () => {
+    vi.useFakeTimers()
+    try {
+      const session_id = 'chat-bg'
+      useChatStore.setState({ activeChatId: session_id })
+      useProjectStore.setState({ appMode: 'normal' })
+      const send = useAgentStore.getState().handleWsMessage
+      const job = { pid: 32, installer: false, elapsed_s: 200, remaining_s: 60, stdout_bytes: 0, stderr_bytes: 0 }
+      const ping = (extra: object) => act(() => send({
+        type: 'progress', session_id, content: '', metadata: { turn_id: 'a', _activity_ping: true, ...extra },
+      }))
+      const pulse = () => ping({ _activity_phase: 'tool', _activity_tool: 'bg', _activity_job: job })
+      send({ session_id, type: 'turn_started', content: '', metadata: { turn_id: 'a' } })
+      render(<AgentPanel />)
+      pulse()
+      const row = screen.getByTestId('background-activity')
+      expect(row).toHaveTextContent('Running a background command')
+      fireEvent.click(within(row).getByRole('button', { name: 'Details' }))
+      expect(screen.getByTestId('command-details')).toHaveTextContent('Command duration 3m 20s')
+      act(() => vi.advanceTimersByTime(10_000))
+      ping({})
+      act(() => vi.advanceTimersByTime(5_000))
+      expect(row).toHaveTextContent('Working· 15s')
+      expect(screen.getByTestId('command-details')).not.toHaveTextContent(/Next check|No status|no log output|Stop/)
+      act(() => vi.advanceTimersByTime(224_000))
+      pulse()
+      expect(row).toHaveTextContent('Running a background command· 3m 59s')
+      expect(screen.getByTestId('command-details')).toHaveTextContent('Next check')
+      ping({ _activity_phase: 'model' })
+      expect(screen.queryByTestId('background-activity')).toBeNull()
+      expect(screen.getByTestId('turn-activity')).toHaveTextContent('Thinking· 3m 59s')
+      pulse()
+      expect(screen.getByTestId('turn-activity')).toHaveTextContent('Running a background command· 3m 59s')
+      act(() => useAgentStore.getState().markSessionStopping(session_id))
+      expect(screen.queryByTestId('turn-activity')).toBeNull()
+      pulse()
+      expect(useAgentStore.getState().activityBySession[session_id]).toBeUndefined()
     } finally {
       vi.useRealTimers()
     }
@@ -580,7 +812,7 @@ describe('AgentPanel keyboard behavior', () => {
     expect(currentStep).toBeInTheDocument()
     expect(screen.getByRole('status')).not.toHaveTextContent('train.py')
     expect(currentStep).toHaveClass('truncate', 'whitespace-nowrap')
-    expect(screen.queryByText('Waiting for a reply')).toBeNull()
+    expect(screen.queryByText('Thinking')).toBeNull()
   })
 
   it('updates the live wait without tool history and does not revive a timed-out call', () => {
@@ -598,10 +830,10 @@ describe('AgentPanel keyboard behavior', () => {
     send({ type: 'turn_started', session_id, content: '', metadata: { turn_id: 't' } })
     send({ type: 'tool_call', session_id, content: 'wait_subagents({"timeout":60})' })
     render(<AgentPanel />)
-    expect(screen.getByRole('status')).toHaveTextContent('Waiting for a reply')
+    expect(screen.getByRole('status')).toHaveTextContent('Thinking')
 
     ping({ elapsed_s: 0, timeout_s: 60, tasks: [first, second] })
-    const status = screen.getByRole('status')
+    const status = screen.getByTestId('subagent-wait')
     expect(status).toHaveTextContent('Waiting for subagents · 2/2 left · 0s elapsed')
     expect(status).toHaveTextContent('Step 1 · Calling model')
     expect(status).toHaveTextContent('Step 2 · Running tool search')
@@ -619,7 +851,7 @@ describe('AgentPanel keyboard behavior', () => {
     act(() => useChatStore.setState({ activeChatId: 'chat-a' }))
     expect(screen.getByText('Review')).toBeInTheDocument()
     ping(null)
-    expect(screen.getByRole('status')).toHaveTextContent('Waiting for a reply')
+    expect(screen.getByRole('status')).toHaveTextContent('Thinking')
     expect(screen.queryByText(/wait_subagents|Review/)).toBeNull()
     act(() => send({ type: 'tool_call', session_id, content: 'save()' }))
     expect(screen.getByRole('status')).toHaveTextContent('Running a tool')
@@ -643,7 +875,7 @@ describe('AgentPanel keyboard behavior', () => {
         id: status, label: status, status, step: 1, phase: 'model', error: 'private error',
       })),
     ] })
-    const status = screen.getByRole('status')
+    const status = screen.getByTestId('subagent-wait')
     expect(status).toHaveTextContent('等待子代理 · 剩余 2/6 · 已等待 1 分 12 秒')
     expect(status).toHaveTextContent('启动中')
     expect(status).not.toHaveTextContent('第 0 步')
@@ -651,7 +883,7 @@ describe('AgentPanel keyboard behavior', () => {
     expect(status).toHaveTextContent(/失败.*已取消.*已停止.*状态未知/)
     expect(status).not.toHaveTextContent(/private|wait_subagents/)
     ping(null)
-    expect(screen.getByRole('status')).toHaveTextContent('等待回复')
+    expect(screen.getByRole('status')).toHaveTextContent('正在思考')
   })
 
   it('condenses and truncates a long current step to one line', () => {
@@ -722,7 +954,7 @@ describe('AgentPanel keyboard behavior', () => {
     render(<AgentPanel />)
 
     expect(screen.getByText('Running a command')).toBeInTheDocument()
-    expect(screen.queryByText('Waiting for a reply')).toBeNull()
+    expect(screen.queryByText('Thinking')).toBeNull()
   })
 
   it('shows the current ModuleRun activity in the project conversation bubble', () => {
@@ -785,7 +1017,7 @@ describe('AgentPanel keyboard behavior', () => {
     render(<AgentPanel />)
 
     expect(screen.getByText('write result/exports/presentation.pdf')).toBeInTheDocument()
-    expect(screen.queryByText('Waiting for a reply')).toBeNull()
+    expect(screen.queryByText('Thinking')).toBeNull()
   })
 
   it('sends a concrete profile if Auto is disabled after a session was created', () => {
@@ -920,7 +1152,7 @@ describe('AgentPanel keyboard behavior', () => {
         metadata: { _side_reply: true, turn_id: msg.turn_id, busy_action: action, parent_turn_id: 'writer' },
       }))
       expect(screen.getByText(`reply: ${action}`).closest('[data-side-reply]')).toHaveAttribute('data-side-reply', action)
-      expect(screen.getByRole('status')).toHaveTextContent('17s elapsed')
+      expect(screen.getByTestId('subagent-wait')).toHaveTextContent('17s elapsed')
       expect(useAgentStore.getState().activeTurnIdBySession[session_id]).toBe('writer')
     }
     expect(send.mock.calls.filter(([msg]) => msg.type === 'message')).toHaveLength(2)
@@ -1000,7 +1232,7 @@ describe('AgentPanel keyboard behavior', () => {
     })
     expect(screen.getByTestId('team-bubble-critic')).toHaveTextContent('Original reply')
     expect(screen.getByText('Queued.')).toBeVisible()
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('正在生成回复')
     expect(useAgentStore.getState().activeTurnIdBySession[session_id]).toBe('restored')
     act(() => {
       store.handleWsMessage({ type: 'turn_finished', session_id, content: '', metadata: { turn_id: 'restored' } })
