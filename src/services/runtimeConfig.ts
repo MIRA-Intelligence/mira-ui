@@ -93,6 +93,7 @@ export interface ProviderModelsResult {
 }
 
 export interface ProviderTestResult {
+  catalogue?: ProviderModelsResult
   ok: boolean
   message: string
   model_count?: number
@@ -277,7 +278,10 @@ export async function fetchProviderModels(
   if (!resp.ok) {
     throw new Error(await readRuntimeConfigError(resp, 'Failed to fetch provider models'))
   }
-  const data = await resp.json() as Partial<ProviderModelsResult>
+  return providerModels(provider, await resp.json())
+}
+
+function providerModels(provider: string, data: Partial<ProviderModelsResult>): ProviderModelsResult {
   return {
     provider: data.provider ?? provider,
     api_base: data.api_base ?? null,
@@ -289,7 +293,7 @@ export async function fetchProviderModels(
 
 export async function testProvider(
   provider: string,
-  credentials?: { api_key?: string; api_base?: string | null },
+  credentials?: { api_key?: string; api_base?: string | null; include_models?: boolean },
   apiUrl?: string,
   signal?: AbortSignal,
 ): Promise<ProviderTestResult> {
@@ -307,6 +311,9 @@ export async function testProvider(
     ok: Boolean(data.ok),
     message: typeof data.message === 'string' ? data.message : '',
     model_count: typeof data.model_count === 'number' ? data.model_count : undefined,
+    ...(data.ok && data.catalogue && Array.isArray(data.catalogue.models)
+      ? { catalogue: providerModels(provider, data.catalogue) }
+      : {}),
   }
 }
 

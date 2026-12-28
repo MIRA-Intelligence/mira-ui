@@ -356,6 +356,85 @@ describe('ProvidersPage', () => {
     await waitFor(() => expect(testProvider).toHaveBeenCalledWith('deepseek', expect.any(Object), expect.any(String), expect.any(AbortSignal)))
   })
 
+  it('reuses the tested draft once, discards it on close and ignores the saved catalogue', async () => {
+    const catalogue = { provider: 'deepseek', api_base: 'https://draft/v1', models: ['only-on-draft'], cached: false }
+    vi.mocked(testProvider).mockResolvedValue({ ok: true, message: 'ok', model_count: 1, catalogue })
+    useUiStore.getState().openProviders()
+    render(<ProvidersPage />)
+    fireEvent.change(await screen.findByPlaceholderText('Leave blank to keep the current key'), { target: { value: ' new-key ' } })
+    fireEvent.change(screen.getByPlaceholderText('Leave empty to use the provider default'), { target: { value: ' https://draft/v1 ' } })
+    fireEvent.click(screen.getByText('Test connection'))
+    await screen.findByText('Connection succeeded (1 models).')
+    expect(testProvider).toHaveBeenCalledWith('deepseek', {
+      api_key: 'new-key', api_base: 'https://draft/v1', include_models: true,
+    }, expect.any(String), expect.any(AbortSignal))
+    expect(screen.queryByText('only-on-draft')).toBeNull()
+    fireEvent.click(screen.getByText('Fetch from provider'))
+    const item = (await screen.findByText('only-on-draft')).closest('li')!
+    expect(testProvider).toHaveBeenCalledTimes(1)
+    fireEvent.click(within(item).getByText('Add'))
+    fireEvent.click(screen.getByText('Fetch from provider'))
+    await waitFor(() => expect(testProvider).toHaveBeenCalledTimes(2))
+    expect(fetchProviderModels).not.toHaveBeenCalled()
+    expect(fetchRuntimeConfig).toHaveBeenCalledTimes(1)
+    expect(saveProvidersConfig).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    act(() => useUiStore.getState().openProviders())
+    expect(await screen.findByPlaceholderText('Leave blank to keep the current key')).toHaveValue('')
+    expect(screen.getByPlaceholderText('Leave empty to use the provider default')).toHaveValue('')
+    expect(screen.queryByText('only-on-draft')).toBeNull()
+    fireEvent.click(screen.getByText('Fetch from provider'))
+    await screen.findByText('deepseek/deepseek-reasoner')
+    expect(fetchProviderModels).toHaveBeenCalledOnce()
+    expect(saveProvidersConfig).not.toHaveBeenCalled()
+  })
+
+  it('fetches with the latest draft even without a test and discards stale replies', async () => {
+    const old = { ok: true, message: 'ok', catalogue: { provider: 'deepseek', api_base: null, cached: false, models: ['old'] } }
+    let finish!: (value: typeof old) => void
+    vi.mocked(testProvider).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce({ ...old, catalogue: { ...old.catalogue, models: ['new-model'] } })
+    useUiStore.getState().openProviders()
+    render(<ProvidersPage />)
+    const key = await screen.findByPlaceholderText('Leave blank to keep the current key')
+    fireEvent.change(key, { target: { value: 'one' } })
+    fireEvent.click(screen.getByText('Fetch from provider'))
+    const signal = vi.mocked(testProvider).mock.calls[0][3]
+    fireEvent.change(key, { target: { value: 'two' } })
+    expect(signal?.aborted).toBe(true)
+    fireEvent.click(screen.getByText('Fetch from provider'))
+    await screen.findByText('new-model')
+    await act(async () => finish(old))
+    expect(screen.getByText('new-model')).toBeInTheDocument()
+    expect(screen.queryByText('old')).toBeNull()
+    expect(testProvider).toHaveBeenLastCalledWith('deepseek', {
+      api_key: 'two', api_base: null, include_models: true,
+    }, expect.any(String), expect.any(AbortSignal))
+    fireEvent.change(key, { target: { value: 'three' } })
+    expect(screen.queryByText('new-model')).toBeNull()
+    expect(fetchProviderModels).not.toHaveBeenCalled()
+  })
+
+  it('does not reuse test data after a route edit or fall back to saved credentials on an old Engine', async () => {
+    vi.mocked(testProvider).mockResolvedValueOnce({
+      ok: true, message: 'ok', model_count: 2,
+      catalogue: { provider: 'deepseek', api_base: null, models: ['old'], cached: false },
+    })
+    useUiStore.getState().openProviders()
+    render(<ProvidersPage />)
+    fireEvent.click(await screen.findByText('Test connection'))
+    await screen.findByText('Connection succeeded (2 models).')
+    fireEvent.change(screen.getByPlaceholderText('Leave empty to use the provider default'), { target: { value: 'https://new/v1' } })
+    fireEvent.click(screen.getByText('Fetch from provider'))
+    await screen.findByText(/Update Mira Engine/)
+    expect(testProvider).toHaveBeenLastCalledWith('deepseek', {
+      api_base: 'https://new/v1', include_models: true,
+    }, expect.any(String), expect.any(AbortSignal))
+    expect(fetchProviderModels).not.toHaveBeenCalled()
+    expect(saveProvidersConfig).not.toHaveBeenCalled()
+  })
+
   it('adds, sets-default, and removes a curated model, and binds a role provider', async () => {
     useUiStore.getState().openProviders()
     render(<ProvidersPage />)
@@ -549,18 +628,34 @@ describe('ProvidersPage', () => {
 
       const nameInput = await screen.findByRole('textbox', { name: 'Name' })
       expect(nameInput).toHaveValue('Custom 2')
-      // Unsaved providers cannot be tested yet.
-      expect(screen.getByText('Fetch from provider')).toBeDisabled()
+      expect(screen.getByText('Fetch from provider')).toBeEnabled()
+      expect(screen.getByText('Test connection')).toBeEnabled()
       fireEvent.change(nameInput, { target: { value: 'Team gateway' } })
       fireEvent.change(screen.getByPlaceholderText('Leave empty to use the provider default'), { target: { value: 'https://gw/v1' } })
       expect(railButton('Team gateway')).toBeInTheDocument()
+      fireEvent.change(screen.getByPlaceholderText('Paste API key'), { target: { value: 'temporary' } })
+      vi.mocked(testProvider).mockResolvedValueOnce({
+        ok: true, message: 'ok', model_count: 1,
+        catalogue: { provider: 'custom_new', api_base: 'https://gw/v1', models: ['gw-model'], cached: false },
+      })
+      fireEvent.click(screen.getByText('Test connection'))
+      await screen.findByText('Connection succeeded (1 models).')
+      fireEvent.click(screen.getByText('Fetch from provider'))
+      const row = (await screen.findByText('gw-model')).closest('li')!
+      fireEvent.click(within(row).getByText('Add'))
+      expect(testProvider).toHaveBeenCalledOnce()
+      expect(fetchProviderModels).not.toHaveBeenCalled()
+      expect(saveProvidersConfig).not.toHaveBeenCalled()
 
       fireEvent.click(screen.getByText('Save'))
       await waitFor(() => expect(saveProvidersConfig).toHaveBeenCalled())
       const providers = vi.mocked(saveProvidersConfig).mock.calls.at(-1)![0].providers!
       const [id, update] = Object.entries(providers).find(([name]) => name.startsWith('custom_') && name !== 'custom_lab')!
       expect(id).toMatch(/^custom_[a-z0-9]{1,32}$/)
-      expect(update).toEqual({ api_base: 'https://gw/v1', models: [], enabled: true, name: 'Team gateway' })
+      expect(testProvider).toHaveBeenCalledWith(id, {
+        api_key: 'temporary', api_base: 'https://gw/v1', include_models: true,
+      }, expect.any(String), expect.any(AbortSignal))
+      expect(update).toEqual({ api_key: 'temporary', api_base: 'https://gw/v1', models: ['gw-model'], enabled: true, name: 'Team gateway' })
     })
 
     it('adds a custom provider of the user\'s own when the team manages "custom"', async () => {
