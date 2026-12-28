@@ -183,9 +183,9 @@ function parseExperiment(raw: any, fallbackIdx: number): Experiment {
 
 function parseResearch(raw: any): ResearchData {
   if (!raw) return { references: [], notes: [] }
-  const refs = Array.isArray(raw.references) ? raw.references.map((r: any) => ({
+  const refs = Array.isArray(raw.references) ? raw.references.filter(Boolean).map((r: any) => ({
     id: r.id ?? '',
-    title: r.title ?? '',
+    title: typeof r === 'string' ? r : r.title ?? '',
     authors: r.authors,
     year: r.year,
     venue: r.venue,
@@ -220,7 +220,7 @@ function parseRevisions(raw: any): PlanRevision[] | undefined {
 
 function parseResult(raw: any): ResultData {
   if (!raw) return {}
-  const sections = Array.isArray(raw.sections) ? raw.sections.map((s: any) => ({
+  const sections = Array.isArray(raw.sections) ? raw.sections.filter(Boolean).map((s: any) => ({
     title: s.title ?? '', content: s.content ?? '',
   })) : undefined
   return {
@@ -273,7 +273,9 @@ function parsePlan(raw: any): PlanData | undefined {
     }
   }
   let draft: PlanDraft | undefined
-  if (raw.draft && typeof raw.draft === 'object') {
+  if (typeof raw.draft === 'string' && raw.draft.trim()) {
+    draft = { summary: raw.draft, experiments: [] }
+  } else if (raw.draft && typeof raw.draft === 'object') {
     const experiments: PlanDraftExperiment[] = Array.isArray(raw.draft.experiments)
       ? raw.draft.experiments
           .map((e: any): PlanDraftExperiment => ({

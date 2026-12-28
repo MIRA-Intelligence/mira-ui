@@ -64,7 +64,9 @@ export const useOrganizationStore = create<OrganizationState>((set, get) => ({
     set({ loading: true, error: null, workspaceKey })
     try {
       if (cachedChats.length > 0) await importOrganizationChats(cachedChats)
+      if (get().workspaceKey !== workspaceKey) return null
       const snapshot = await fetchOrganization()
+      if (get().workspaceKey !== workspaceKey) return null
       set({
         folders: snapshot.folders,
         assignments: snapshot.assignments,
@@ -74,6 +76,7 @@ export const useOrganizationStore = create<OrganizationState>((set, get) => ({
       writeCache(workspaceKey, snapshot.folders, snapshot.assignments)
       return snapshot
     } catch (error) {
+      if (get().workspaceKey !== workspaceKey) return null
       const cached = readCache(workspaceKey)
       set({
         ...(cached ?? {}),

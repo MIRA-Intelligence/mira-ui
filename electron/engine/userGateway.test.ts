@@ -18,11 +18,23 @@ function launch() {
   const instance = vi.mocked(spawn).mock.calls.at(-1)?.[2]?.env?.MIRA_DESKTOP_SESSION
   const report = (event: string, pid = 42) => child.stdout.write(
     'MIRA_DESKTOP ' + JSON.stringify({ instance, event, pid, port: 40125 }) + '\n')
-  return { child, startup, gateway, report }
+  return { child, startup, gateway, report, instance }
 }
 
 describe('private gateway', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers() })
+
+  it.each([[17, 'WinError 17'], [null, 'initialize the workspace']])(
+    'reports a workspace bootstrap error without disclosing paths (%s)', async (winerror, expected) => {
+      const { child, startup, instance } = launch()
+      child.stdout.write('MIRA_DESKTOP ' + JSON.stringify({
+        instance, event: 'workspace-error', pid: child.pid, winerror, path: 'private-file',
+      }) + '\n')
+      child.emit('close', 1)
+      await expect(startup).rejects.toThrow(String(expected))
+      await expect(startup).rejects.not.toThrow('private-file')
+    },
+  )
 
   it('waits for both events from its own process and checks identity before authentication', async () => {
     const fetch = vi.fn().mockResolvedValueOnce(Response.json({ engine_sha256_at_boot: 'different' }))

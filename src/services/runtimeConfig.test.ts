@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { localApiUrl } from '@/lib/localEndpoint'
 
 import {
   fetchProviderModels,
@@ -29,6 +30,7 @@ describe('runtimeConfig service', () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
 
@@ -42,6 +44,33 @@ describe('runtimeConfig service', () => {
   it('fetchRuntimeConfig throws the response text on failure', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse('boom', false, 500))
     await expect(fetchRuntimeConfig(API)).rejects.toThrow('boom')
+  })
+
+  it('times out a stalled local config body and allows retry on the same engine', async () => {
+    const deadline = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal)
+    const engine = new AbortController()
+    fetchMock.mockImplementationOnce(async (_, { signal }) => ({
+      ok: true,
+      json: () => new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason))
+        deadline.abort()
+      }),
+    }))
+    await expect(fetchRuntimeConfig(localApiUrl(), engine.signal)).rejects.toThrow(/15/)
+    expect(timeout).toHaveBeenCalledWith(15_000)
+    expect(engine.signal.aborted).toBe(false)
+    fetchMock.mockResolvedValueOnce(jsonResponse({ providers: {} }))
+    await expect(fetchRuntimeConfig(localApiUrl(), engine.signal)).resolves.toEqual({ providers: {} })
+  })
+
+  it('preserves caller cancellation when switching engines', async () => {
+    const engine = new AbortController()
+    fetchMock.mockImplementationOnce(async (_, { signal }) => {
+      engine.abort()
+      signal.throwIfAborted()
+    })
+    await expect(fetchRuntimeConfig(localApiUrl(), engine.signal)).rejects.toMatchObject({ name: 'AbortError' })
   })
 
   it('saveRuntimeConfig POSTs the runtime payload', async () => {
