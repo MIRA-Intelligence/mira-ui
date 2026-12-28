@@ -152,10 +152,12 @@ describe('fetchActiveTurns', () => {
 
   it('restores recovery controls and the original clock for the same workflow turn', async () => {
     const recovery = { id: 'pause', model: 'primary', paused: true, models: ['backup'] }
+    const waiting = { id: 'slow', model: 'primary', paused: false, waiting: true }
     const fetchMock = vi.fn().mockResolvedValue(Response.json({
       session_id: 'PRJ-1',
       active: [
         { turn_id: 't1', workflow_run_id: 'run-1', started_at: 1, recovery },
+        { turn_id: 'slow', workflow_run_id: null, started_at: 2, recovery: waiting },
         { turn_id: 't2', workflow_run_id: null, started_at: 'invalid', recovery: { paused: true } },
         { workflow_run_id: 'no-id' },
       ],
@@ -164,6 +166,7 @@ describe('fetchActiveTurns', () => {
 
     await expect(fetchActiveTurns('PRJ-1')).resolves.toEqual([
       { turn_id: 't1', workflow_run_id: 'run-1', started_at: 1, recovery },
+      { turn_id: 'slow', workflow_run_id: null, started_at: 2, recovery: waiting },
       { turn_id: 't2', workflow_run_id: null },
     ])
     expect(fetchMock).toHaveBeenCalledWith('http://127.0.0.1:18790/api/sessions/PRJ-1/turns')

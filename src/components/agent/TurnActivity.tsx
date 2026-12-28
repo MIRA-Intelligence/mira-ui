@@ -45,6 +45,7 @@ export function useActivityTime(enabled = true) {
 
 function currentAction(activity: TurnActivity, now: number, lang: Language) {
   const recovery = activity.recovery
+  if (recovery?.waiting) return t('recoverySlow', lang)
   if (recovery?.paused) return t('activityPaused', lang)
   if (recovery) {
     const waited = Math.max(0, now - activity.at) / 1000

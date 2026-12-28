@@ -599,7 +599,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       set({ activityBySession: { ...state.activityBySession, [logSessionId]: {
         phase: phase as ActivityPhase, at: Date.now(), tool: readMetadataString(meta, '_activity_tool') ?? undefined,
         ...(job && { job }),
-        ...(phase === 'retry' && { recovery: parseModelRecovery(meta._model_recovery) }),
+        ...((phase === 'retry' || phase === 'model') && { recovery: parseModelRecovery(meta._model_recovery) }),
       } } })
       return
     }
@@ -1016,7 +1016,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         if (turn.recovery && !stopping[key]) {
           if (activity[key]?.recovery?.id !== turn.recovery.id) {
             activity = { ...activity, [key]: {
-              phase: 'retry', at: Date.now(), recovery: turn.recovery,
+              phase: turn.recovery.waiting ? 'model' : 'retry', at: Date.now(), recovery: turn.recovery,
             } }
           }
         } else if (activity[key]?.recovery) {

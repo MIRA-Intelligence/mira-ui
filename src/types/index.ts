@@ -708,6 +708,7 @@ export interface ModelRecovery {
   id: string
   model: string
   paused: boolean
+  waiting?: boolean
   attempt?: number
   limit?: number | null
   seconds?: number
@@ -717,7 +718,9 @@ export interface ModelRecovery {
 export function parseModelRecovery(value: unknown): ModelRecovery | undefined {
   const r = value as Partial<ModelRecovery> | null
   if (!r || typeof r.id !== 'string' || !r.id || typeof r.model !== 'string' || typeof r.paused !== 'boolean') return
-  if (!r.paused && (typeof r.seconds !== 'number' || !Number.isFinite(r.seconds)
+  if (r.waiting !== undefined && typeof r.waiting !== 'boolean') return
+  if (r.waiting && (r.paused || r.attempt !== undefined || r.models !== undefined)) return
+  if (!r.paused && !r.waiting && (typeof r.seconds !== 'number' || !Number.isFinite(r.seconds)
     || !Number.isSafeInteger(r.attempt) || (r.limit != null && !Number.isSafeInteger(r.limit)))) return
   if (r.models !== undefined && (!Array.isArray(r.models) || !r.models.every(m => typeof m === 'string'))) return
   return r as ModelRecovery
