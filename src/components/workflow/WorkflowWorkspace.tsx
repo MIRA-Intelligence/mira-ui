@@ -15,11 +15,13 @@ import type {
   AutomationGoalLogic,
   AutomationGoalOperator,
   LiteratureSource,
+  StartableModuleType,
   WorkflowModuleType,
   WorkflowRun,
   WorkflowRunStatus,
 } from '@/types'
 import { cn } from '@/lib/utils'
+import { createUuid } from '@/lib/uuid'
 import {
   buildExportMessage,
   getExportConfig,
@@ -34,6 +36,8 @@ import {
   type WorkflowCandidateItem,
 } from '@/lib/workflowCandidates'
 import { PipelineOverview } from './PipelineOverview'
+import { ProjectRecords } from './ProjectRecords'
+import { continuationGoal, continuationMessage, type OriginalProjectContext } from './legacyContinuation'
 import { sendWorkflowTurn } from './sendWorkflowTurn'
 import { ExperimentExecutionMode } from './ExperimentExecutionMode'
 import { ExperimentContractMode } from './ExperimentContractMode'
@@ -270,8 +274,9 @@ function RunActivityBanner({ runId }: { runId: string }) {
 
 export function WorkflowWorkspace() {
   const projectId = useProjectStore((state) => state.selectedTaskId)
+  const directory = useProjectStore((state) => state.tasks.find((item) => item.id === projectId)?.projectDir)
   // A handoff draft contains project-specific paths, candidates and intent.
-  return projectId ? <ProjectWorkflow key={projectId} projectId={projectId} /> : null
+  return projectId ? <ProjectWorkflow key={JSON.stringify([directory, projectId])} projectId={projectId} /> : null
 }
 
 function ProjectWorkflow({ projectId }: { projectId: string }) {
@@ -293,6 +298,10 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
   const [creating, setCreating] = useState<WorkflowModuleType | null>(null)
   const [policyPending, setPolicyPending] = useState(false)
   const [startingModule, setStartingModule] = useState<WorkflowModuleType | null>(null)
+  const [original, setOriginal] = useState<(OriginalProjectContext & { exportId: string }) | null>(null)
+  const activeContinuation = snapshot?.runs.find((run) =>
+    run.module_data.legacy_continuation === true &&
+    ['queued', 'running', 'waiting_input', 'paused'].includes(run.status))
   const [continuationSource, setContinuationSource] = useState<{
     parentRunId: string
     inputArtifactIds: string[]
@@ -359,6 +368,7 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
     sourceRun?: WorkflowRun,
     sourceCandidate?: WorkflowCandidateItem,
   ) => {
+    setOriginal(null)
     setStartingModule(moduleType)
     setExperimentMode('auto')
     setExperimentContractVersion(1)
@@ -390,6 +400,20 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
     setDeliveryFormat(null)
     setStartError(null)
     setContextAttachmentPath(null)
+  }
+
+  const beginOriginal = (context: OriginalProjectContext) => {
+    beginModule(context.suggested)
+    setOriginal({ ...context, exportId: createUuid().slice(0, 12) })
+    setRunIntent(continuationGoal(context.suggested, lang === 'zh'))
+    setExperimentMode('manual')
+    setLiteratureResearchEnabled(false)
+  }
+
+  const closeDialog = () => {
+    setStartingModule(null)
+    setContinuationSource(null)
+    setOriginal(null)
   }
 
   const startExistingRun = async (run: WorkflowRun) => {
@@ -425,7 +449,7 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
   }
 
   const startModuleRun = async () => {
-    if (!startingModule) return
+    if (!startingModule || creating || snapshot?.workflow.status === 'archived') return
     const intent = runIntent.trim()
     if (!intent) {
       setStartError(lang === 'zh' ? '请先填写本次运行的目标。' : 'Describe the goal for this run.')
@@ -435,6 +459,21 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
     const moduleData: Record<string, unknown> = {
       agent_profile: profileForRequest(agentProfile, 'research'),
       confirmation_policy: { mode: 'required' },
+    }
+    if (original) {
+      moduleData.legacy_continuation = true
+      // Just like the original import, this branch takes the whole project's
+      // evidence, not the currently selected experiment in another branch.
+      const parent = startingModule === 'experiment' ? original.researchId
+        : startingModule === 'delivery' ? original.experimentId : undefined
+      if (parent) {
+        moduleData.parent_run_id = parent
+        moduleData.upstream_selection = {
+          module_type: startingModule === 'experiment' ? 'initiation' : 'experiment',
+          run_id: parent,
+          label: task?.label,
+        }
+      }
     }
     if (contextAttachmentPath) moduleData.context_attachment_paths = [contextAttachmentPath]
     if (continuationSource) {
@@ -465,7 +504,7 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
     }
     if (startingModule === 'experiment') {
       if (!inputPathsValid) return
-      moduleData.experiment_execution_mode = experimentMode
+      moduleData.experiment_execution_mode = original ? 'manual' : experimentMode
       moduleData.experiment_contract_version = experimentContractVersion
       const paths = [...new Set(inputPaths.map((p) => p.trim()).filter(Boolean))]
       if (paths.length) moduleData.external_read_paths = paths
@@ -518,7 +557,7 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
         )
         return
       }
-      const config = getExportConfig(deliveryFormat)
+      const config = getExportConfig(deliveryFormat, original?.exportId)
       moduleData.delivery_format = deliveryFormat
       if (deliveryFormat === 'paper_article') Object.assign(moduleData, journalSelection(targetJournal))
       moduleData.output_path = config.outputPath
@@ -540,7 +579,7 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
       const runId = await createRun(projectId, moduleType, intent, {
         enqueue: true,
         moduleData,
-        inputArtifactIds: continuationSource?.inputArtifactIds,
+        inputArtifactIds: original?.artifacts ?? continuationSource?.inputArtifactIds,
         parentRunId: continuationSource?.parentRunId,
       })
       const promptLanguage = detectPromptLanguage(
@@ -548,15 +587,15 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
         lang,
       )
       const startPrompt = moduleType === 'delivery' && deliveryFormat && task
-        ? `${intent}\n\n${buildExportMessage(task, deliveryFormat, { workflow: true, targetJournal: targetJournal?.id })}`
+        ? `${intent}\n\n${buildExportMessage(task, deliveryFormat, { workflow: true, targetJournal: targetJournal?.id, continuationId: original?.exportId })}`
         : buildModuleStartPrompt(moduleType, intent, moduleData, promptLanguage)
-      sendWorkflowTurn({ projectId, runId, moduleType, mode, agentProfile, content: startPrompt })
+      const content = original ? [startPrompt, continuationMessage(original, lang === 'zh')].join('\n\n') : startPrompt
+      sendWorkflowTurn({ projectId, runId, moduleType, mode, agentProfile, content })
       if (useProjectStore.getState().selectedTaskId === projectId) {
         setAgentPanelCollapsed(false)
         setActiveStage(MODULE_STAGE[moduleType])
       }
-      setStartingModule(null)
-      setContinuationSource(null)
+      closeDialog()
       setDeliveryFormat(null)
       setRunIntent('')
     } catch (reason) {
@@ -569,7 +608,25 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
   return (
     <div className="h-full overflow-y-auto bg-[var(--color-bg-primary)]">
       <div className="mx-auto flex min-h-full max-w-6xl flex-col gap-6 p-6 xl:h-full xl:min-h-0">
-        <div className="flex justify-end">
+        <div className="flex items-start justify-end gap-3">
+          {loading && !snapshot && (
+            <span role="status" className="mr-auto text-sm text-[var(--color-text-secondary)]">
+              {lang === 'zh' ? '正在读取项目…' : 'Loading project…'}
+            </span>
+          )}
+          {task && (snapshot?.has_project_history || snapshot?.has_saved_plan) && (
+            <ProjectRecords
+              key={startingModule ? 'dialog' : 'overview'}
+              task={task}
+              snapshot={snapshot}
+              onContinue={beginOriginal}
+              onReopen={activeContinuation ? () => {
+                selectRun(projectId, activeContinuation.run_id)
+                setActiveStage(MODULE_STAGE[activeContinuation.module_type])
+                setAgentPanelCollapsed(false)
+              } : undefined}
+            />
+          )}
           {snapshot && (
             <label className="flex items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-2 text-xs text-[var(--color-text-secondary)]">
               <span>{lang === 'zh' ? '模块完成后' : 'After completion'}</span>
@@ -617,8 +674,7 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
             aria-labelledby="module-start-title"
             onMouseDown={(event) => {
               if (event.target === event.currentTarget && creating === null) {
-                setStartingModule(null)
-                setContinuationSource(null)
+                closeDialog()
               }
             }}
           >
@@ -627,12 +683,15 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
                 <div className="text-2xl">{moduleMeta(startingModule).icon}</div>
                 <div className="min-w-0 flex-1">
                   <h3 id="module-start-title" className="text-base font-semibold text-[var(--color-text-primary)]">
-                    {lang === 'zh'
+                    {original ? (lang === 'zh' ? '继续原项目研究' : 'Continue original research') : lang === 'zh'
                       ? `启动${moduleMeta(startingModule).zh}`
                       : `Start ${moduleMeta(startingModule).en}`}
                   </h3>
                   <p className="mt-1 text-xs leading-relaxed text-[var(--color-text-muted)]">
-                    {lang === 'zh'
+                    {original ? (lang === 'zh'
+                      ? '确认后会在本项目新建一个模块，并将所列资料带入新对话。原记录保留。'
+                      : 'Confirm to start a new module in this project with the materials below. Original records are preserved.')
+                      : lang === 'zh'
                       ? '说明这次运行希望 Mira 完成什么。确认后会立即创建 ModuleRun、进入模块工作页并开始执行。'
                       : 'Describe what Mira should accomplish. Confirming creates the ModuleRun, opens its workspace, and starts execution immediately.'}
                   </p>
@@ -641,15 +700,55 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
                   type="button"
                   aria-label={lang === 'zh' ? '关闭' : 'Close'}
                   disabled={creating !== null}
-                  onClick={() => {
-                    setStartingModule(null)
-                    setContinuationSource(null)
-                  }}
+                  onClick={closeDialog}
                   className="rounded-md px-2 py-1 text-sm text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
                 >
                   ×
                 </button>
               </div>
+
+              {original && (
+                <div className="mt-4 space-y-3 text-xs">
+                  <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-secondary)] p-3 leading-relaxed">
+                    <div className="mb-1 font-medium">{task?.label}</div>
+                    {lang === 'zh'
+                      ? `${original.experiments} 项实验，${original.unfinished} 项待完成 · ${original.artifacts.length} 份原项目成果 · 最近 ${original.included}/${original.messages} 条对话`
+                      : `${original.experiments} experiments, ${original.unfinished} unfinished · ${original.artifacts.length} imported outputs · Latest ${original.included} of ${original.messages} messages`}
+                    {snapshot?.has_project_history && !original.messages && (
+                      <p className="text-amber-600">{lang === 'zh' ? '未读到原对话，本次仅使用项目资料。' : 'No conversation loaded. Only project materials will be used.'}</p>
+                    )}
+                    {snapshot?.has_saved_plan && !original.loadedPlan && (
+                      <p className="text-amber-600">{lang === 'zh' ? '未读到原计划，以下只列出已加载的资料。' : 'The original plan could not be loaded. Only available materials are included.'}</p>
+                    )}
+                    {original.text && <details className="mt-1">
+                      <summary className="cursor-pointer text-[var(--color-accent)]">{lang === 'zh' ? '预览将发送的记录节选' : 'Preview excerpts to send'}</summary>
+                      <div className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-words">{original.text}</div>
+                    </details>}
+                  </div>
+                  <label className="flex items-center gap-3">
+                    {lang === 'zh' ? '继续阶段' : 'Continue at'}
+                    <select
+                      aria-label={lang === 'zh' ? '继续阶段' : 'Continue at'}
+                      className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-primary)] p-2"
+                      value={startingModule}
+                      disabled={creating !== null}
+                      onChange={(e) => {
+                        const next = e.target.value as StartableModuleType
+                        if (runIntent === continuationGoal(startingModule as StartableModuleType, lang === 'zh')) {
+                          setRunIntent(continuationGoal(next, lang === 'zh'))
+                        }
+                        setStartingModule(next)
+                        setStartError(null)
+                      }}
+                    >
+                      {MODULES.map((item) => <option key={item.type} value={item.type}>
+                        {lang === 'zh' ? item.zh : item.en}
+                        {original.suggested === item.type ? (lang === 'zh' ? '（建议）' : ' (suggested)') : ''}
+                      </option>)}
+                    </select>
+                  </label>
+                </div>
+              )}
 
               <label className="mt-5 block text-xs font-medium text-[var(--color-text-secondary)]" htmlFor="module-run-intent">
                 {lang === 'zh' ? '本次运行目标' : 'Goal for this run'}
@@ -748,7 +847,11 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
               {startingModule === 'experiment' && (
                 <div className="mt-4 space-y-4">
                   <div className="mt-4 grid grid-cols-2 gap-4">
-                    <ExperimentExecutionMode value={experimentMode} onChange={setExperimentMode} disabled={creating !== null} />
+                    {original
+                      ? <p className="text-xs leading-relaxed text-[var(--color-text-secondary)]">{lang === 'zh'
+                        ? '手动执行。Mira 会先核对原计划和进度，实验方案经你确认后才会执行。'
+                        : 'Manual execution. Mira reviews the original plan and progress and waits for your approval before running experiments.'}</p>
+                      : <ExperimentExecutionMode value={experimentMode} onChange={setExperimentMode} disabled={creating !== null} />}
                     <ExperimentContractMode value={experimentContractVersion} onChange={setExperimentContractVersion} disabled={creating !== null} />
                   </div>
                   <ExperimentInputPaths paths={inputPaths} onChange={setInputPaths} onValidChange={setInputPathsValid} disabled={creating !== null} />
@@ -874,7 +977,7 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
                   </legend>
                   <div className="mt-2 grid grid-cols-2 gap-2">
                     {DELIVERY_FORMAT_OPTIONS.map((option) => {
-                      const config = getExportConfig(option.format)
+                      const config = getExportConfig(option.format, original?.exportId)
                       const active = deliveryFormat === option.format
                       return (
                         <button
@@ -917,10 +1020,7 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
                 <button
                   type="button"
                   disabled={creating !== null}
-                  onClick={() => {
-                    setStartingModule(null)
-                    setContinuationSource(null)
-                  }}
+                  onClick={closeDialog}
                   className="rounded-lg border border-[var(--color-border)] px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
                 >
                   {lang === 'zh' ? '取消' : 'Cancel'}
@@ -929,6 +1029,7 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
                   type="button"
                   disabled={
                     creating !== null
+                    || snapshot?.workflow.status === 'archived'
                     || editingSource
                     || runIntent.trim().length === 0
                     || (startingModule === 'experiment' && !inputPathsValid)
@@ -939,7 +1040,8 @@ function ProjectWorkflow({ projectId }: { projectId: string }) {
                 >
                   {creating === startingModule
                     ? (lang === 'zh' ? '正在启动…' : 'Starting…')
-                    : (lang === 'zh' ? '启动并进入模块' : 'Start and open module')}
+                    : original ? (lang === 'zh' ? '确认并继续' : 'Confirm and continue')
+                      : (lang === 'zh' ? '启动并进入模块' : 'Start and open module')}
                 </button>
               </div>
             </div>

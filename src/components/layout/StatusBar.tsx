@@ -27,6 +27,7 @@ export function StatusBar() {
   const engineMessage = useSettingsStore((s) => s.engineMessage)
   const engineVersion = useSettingsStore((s) => s.engineVersion)
   const connectionMessage = useSettingsStore((s) => s.connectionMessage)
+  const switching = useSettingsStore((s) => s.workspaceSwitching)
   const engineAuthRejected = useSettingsStore((s) => s.engineAuthRejected)
   const openSettings = useSettingsStore((s) => s.openSettings)
   const localEnginePhase = useSettingsStore((s) => s.localEnginePhase)
@@ -154,7 +155,7 @@ export function StatusBar() {
           )}
           <WsChip
             connected={connected}
-            label={t(connected ? 'wsConnectedShort' : 'wsDisconnectedShort', lang)}
+            label={t(switching ? 'workspaceSwitching' : connected ? 'wsConnectedShort' : 'wsDisconnectedShort', lang)}
             detail={connectionMessage || (!connected ? engineMessage : null)}
           />
         </div>

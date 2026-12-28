@@ -205,6 +205,8 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   const lang = useSettingsStore((s) => s.language)
   const setRuntimeConfig = useSettingsStore((s) => s.setRuntimeConfig)
   const deploymentMode = useSettingsStore((s) => s.deploymentMode)
+  const engineStatus = useSettingsStore((s) => s.engineStatus)
+  const localOperation = useSettingsStore((s) => s.localEngineOperation)
   // The engine's primary provider as the rest of the app knows it.
   const storeProvider = useSettingsStore((s) => s.runtimeConfig?.runtime.provider ?? null)
   const accountPhase = useAccountStore((s) => s.phase)
@@ -219,7 +221,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   const [active, setActive] = useState<ActiveDraft | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const [search, setSearch] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [fetchingModels, setFetchingModels] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -297,6 +299,18 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
     })()
     return () => { activeRequest = false }
   }, [engine, reloadKey])
+
+  // The same local URL can become available after a failed initial fetch.
+  // Never reload over a populated editor, which may contain unsaved changes.
+  useEffect(() => {
+    if (!engine || payload) return
+    return useSettingsStore.subscribe((state, previous) => {
+      if (!engine.signal.aborted && state.engineStatus !== previous.engineStatus &&
+          (state.engineStatus === 'compatible' || state.engineStatus === 'setup_required')) {
+        setReloadKey((key) => key + 1)
+      }
+    })
+  }, [engine, payload])
 
   useEffect(() => {
     if (engine) void useAccountStore.getState().refresh({ force: true })
@@ -809,6 +823,8 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
       : drafts[provider]?.models ?? payload?.providers[provider]?.models ?? []
   const selectedModels = selected ? modelOptionsFor(selected) : []
   const miraEntry = providerEntries.find(([name]) => name === MIRA_AI_PROVIDER)
+  const starting = deploymentMode === 'localBundle' && Boolean(localOperation)
+  const disconnected = !engine || engineStatus === 'unreachable'
 
   return (
     <FullScreenPage className="z-[100] bg-[var(--color-bg-primary)]">
@@ -864,6 +880,24 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
         </div>
       </div>
 
+      {!payload ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center text-sm">
+          <p role="status" className="max-w-md text-[var(--color-text-secondary)]">
+            {starting ? t('engineStatusBooting', lang)
+              : engine && loading ? t('loading', lang)
+              : t(disconnected ? 'providersDisconnected' : 'providersLoadFailed', lang)}
+          </p>
+          {engine && !loading && (
+            <button
+              type="button"
+              onClick={() => setReloadKey((key) => key + 1)}
+              className="rounded-lg bg-[var(--color-accent)] px-4 py-2 font-medium text-white"
+            >
+              {t('providersReload', lang)}
+            </button>
+          )}
+        </div>
+      ) : (
       <div className="flex-1 flex overflow-hidden">
         {/* Left rail: searchable, grouped provider list */}
         <div className="w-72 shrink-0 border-r border-[var(--color-border)] bg-[var(--color-bg-secondary)] flex flex-col">
@@ -1405,6 +1439,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
           )}
         </div>
       </div>
+      )}
     </FullScreenPage>
   )
 }

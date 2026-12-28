@@ -111,6 +111,14 @@ describe('StatusBar', () => {
     expect(screen.getByText('WS disconnected')).toBeInTheDocument()
   })
 
+  it('shows the planned workspace change while the socket is paused', () => {
+    useSettingsStore.setState({ workspaceSwitching: true })
+    useAgentStore.setState({ connected: false })
+    render(<StatusBar />)
+    expect(screen.getByText('Switching workspace…')).toBeInTheDocument()
+    expect(screen.queryByText('WS disconnected')).toBeNull()
+  })
+
   it('shows the websocket error message in the status bar banner', () => {
     useAgentStore.setState({ connected: false })
     useSettingsStore.setState({

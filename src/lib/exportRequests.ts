@@ -124,12 +124,21 @@ const EXPORT_CONFIG: Record<ExportFormat, ExportConfig> = {
   },
 }
 
-export function getExportConfig(format: ExportFormat): Readonly<ExportConfig> {
-  return EXPORT_CONFIG[format]
+export function getExportConfig(format: ExportFormat, continuationId?: string): Readonly<ExportConfig> {
+  const config = EXPORT_CONFIG[format]
+  if (!continuationId) return config
+  // Continued projects may already have exports with the standard names.
+  const separate = (text: string) => text.replace(/result\/exports\//g, `result/exports/continued-${continuationId}/`)
+  return {
+    ...config,
+    outputPath: separate(config.outputPath),
+    requirements: config.requirements.map(separate),
+    verification: config.verification.map(separate),
+  }
 }
 
-export function buildExportMessage(task: ProjectTask, format: ExportFormat, options?: { workflow?: boolean; targetJournal?: string }): string {
-  const cfg = EXPORT_CONFIG[format]
+export function buildExportMessage(task: ProjectTask, format: ExportFormat, options?: { workflow?: boolean; targetJournal?: string; continuationId?: string }): string {
+  const cfg = getExportConfig(format, options?.continuationId)
   const journalSpecific = format === 'paper_article' && !!options?.targetJournal
   const lines = [
     `Manual export request for ${task.id}.`,

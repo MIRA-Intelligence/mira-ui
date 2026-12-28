@@ -1,4 +1,4 @@
-import { localApiUrl } from '@/lib/localEndpoint'
+import { localApiUrl, localReadDeadline } from '@/lib/localEndpoint'
 import compatibility from '../../compatibility.json'
 import type { RuntimeConfigPayload, RuntimeSetupCode } from './runtimeConfig'
 import { t } from '@/i18n'
@@ -131,13 +131,14 @@ export async function probeEngineCompatibility(apiUrl: string): Promise<EnginePr
   const teamServer = teamOrigin !== null && base === teamOrigin
   // Mira Server proxies only /api/*; the engine serves health and version there too.
   const probeBase = teamServer ? `${base}/api` : base
+  const signal = teamServer ? undefined : localReadDeadline(apiUrl)
   try {
     // One round-trip instead of three: /version answers the health question
     // as well, and the runtime config is fetched alongside it. The config
     // response is only consulted once the version/contract checks pass.
     const [versionResp, configResp] = await Promise.all([
-      fetch(`${probeBase}/version`),
-      fetch(`${base}/api/config`),
+      fetch(`${probeBase}/version`, { signal }),
+      fetch(`${base}/api/config`, { signal }),
     ])
     if (!versionResp.ok) {
       const teamMessage = teamServer ? teamServerHealthMessage(versionResp.status, teamOrigin) : null
@@ -231,7 +232,7 @@ export async function probeEngineCompatibility(apiUrl: string): Promise<EnginePr
   } catch {
     return {
       status: 'unreachable',
-      message: t('engineUnreachable', lang),
+      message: t(signal?.aborted ? 'engineLocalReadTimeout' : 'engineUnreachable', lang),
       version: null,
       uptimeSeconds: null,
     }

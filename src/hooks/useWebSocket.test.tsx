@@ -100,6 +100,26 @@ describe('useWebSocket', () => {
     })
   })
 
+  it('retires the old socket and reconnects once when the same engine finishes switching workspace', async () => {
+    vi.mocked(probeEngineCompatibility).mockResolvedValue({
+      status: 'compatible', message: '', version: '0.7.2', uptimeSeconds: 30,
+    })
+    const view = render(<HookHarness />)
+    await waitFor(() => expect(websocketMock.connect).toHaveBeenCalledOnce())
+    websocketMock.disconnect.mockClear()
+    act(() => {
+      useAgentStore.getState().setConnected(true)
+      useSettingsStore.setState({ workspaceSwitching: true })
+    })
+    expect(websocketMock.disconnect).toHaveBeenCalledOnce()
+    expect(useAgentStore.getState().connected).toBe(false)
+    expect(websocketMock.connect).toHaveBeenCalledOnce()
+    act(() => useSettingsStore.setState({ workspaceSwitching: false }))
+    expect(websocketMock.connect).toHaveBeenCalledTimes(2)
+    expect(useSettingsStore.getState().connectionMessage).toBeNull()
+    view.unmount()
+  })
+
   it('reads a prewarmed update immediately without waiting for the first timer', async () => {
     vi.mocked(bootstrapLocalEngine).mockReturnValueOnce(new Promise(() => {}))
     vi.mocked(getBootstrapState).mockResolvedValueOnce({

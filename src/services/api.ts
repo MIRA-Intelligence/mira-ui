@@ -29,7 +29,8 @@ function getApiUrl(): string {
 
 export async function fetchPlan(sessionId?: string): Promise<TaskPlan | null> {
   try {
-    const qs = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''
+    // Project selection and background polling only need the saved plan.
+    const qs = sessionId ? `?session_id=${encodeURIComponent(sessionId)}&view=saved` : ''
     const resp = await fetch(`${getApiUrl()}/plan${qs}`)
     if (!resp.ok) return null
     const data = await resp.json()

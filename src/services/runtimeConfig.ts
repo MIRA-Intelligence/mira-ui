@@ -1,4 +1,6 @@
 import { useSettingsStore } from '@/stores/settingsStore'
+import { localReadDeadline } from '@/lib/localEndpoint'
+import { t } from '@/i18n'
 
 export type RuntimeProviderName = string
 // Model catalogues can introduce effort values without an Engine or UI release.
@@ -191,11 +193,21 @@ async function postRuntimeConfig(body: unknown, apiUrl?: string, signal?: AbortS
 }
 
 export async function fetchRuntimeConfig(apiUrl?: string, signal?: AbortSignal): Promise<RuntimeConfigPayload> {
-  const resp = await fetch(`${resolveApiUrl(apiUrl)}/config`, { signal })
-  if (!resp.ok) {
-    throw new Error(await resp.text() || 'Failed to fetch runtime config')
+  const url = resolveApiUrl(apiUrl)
+  const deadline = localReadDeadline(url)
+  const requestSignal = signal && deadline ? AbortSignal.any([signal, deadline]) : signal ?? deadline
+  try {
+    const resp = await fetch(`${url}/config`, { signal: requestSignal })
+    if (!resp.ok) {
+      throw new Error(await resp.text() || 'Failed to fetch runtime config')
+    }
+    return await resp.json() as RuntimeConfigPayload
+  } catch (error) {
+    if (deadline?.aborted && !signal?.aborted) {
+      throw new Error(t('engineLocalReadTimeout', useSettingsStore.getState().language))
+    }
+    throw error
   }
-  return await resp.json() as RuntimeConfigPayload
 }
 
 export async function saveRuntimeConfig(payload: {
@@ -299,5 +311,7 @@ export async function testProvider(
 }
 
 export async function updateProjectsRoot(projectsRoot: string, apiUrl?: string): Promise<RuntimeConfigPayload> {
-  return postRuntimeConfig({ projects_root: projectsRoot }, apiUrl)
+  // Initializing an existing workspace may involve a cross-volume copy.
+  // A timeout leaves the result unknown. Never retry this write automatically.
+  return postRuntimeConfig({ projects_root: projectsRoot }, apiUrl, AbortSignal.timeout(120_000))
 }

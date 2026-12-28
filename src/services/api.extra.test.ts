@@ -74,7 +74,7 @@ describe('api service', () => {
     it('returns the plan on success', async () => {
       fetchMock.mockResolvedValueOnce(ok({ steps: [] }))
       expect(await fetchPlan('PRJ-1')).toEqual({ steps: [] })
-      expect(lastUrl()).toContain('/plan?session_id=PRJ-1')
+      expect(lastUrl()).toContain('/plan?session_id=PRJ-1&view=saved')
     })
     it('returns null on non-ok, error payload, or throw', async () => {
       fetchMock.mockResolvedValueOnce(fail('nope'))
