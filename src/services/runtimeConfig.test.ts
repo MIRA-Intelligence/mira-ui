@@ -151,6 +151,17 @@ describe('runtimeConfig service', () => {
     expect(out).toEqual({ ok: true, message: 'good', model_count: 3 })
   })
 
+  it('can request a model preview in the test body without putting credentials in the URL', async () => {
+    const catalogue = { models: ['x'], model_details: [{ id: 'x', config_model: 'x' }] }
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true, model_count: 1, catalogue }))
+    const input = { api_key: 'temp', api_base: 'https://draft/v1', include_models: true }
+    const out = await testProvider('custom_lab', input, API)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe(`${API}/providers/custom_lab/test`)
+    expect(JSON.parse(init.body)).toEqual(input)
+    expect(out.catalogue).toEqual({ ...catalogue, provider: 'custom_lab', api_base: null, cached: false })
+  })
+
   it('testProvider returns ok:false bodies without throwing', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ ok: false, message: 'unauthorized' }))
     const out = await testProvider('deepseek', {}, API)

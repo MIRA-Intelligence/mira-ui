@@ -1,5 +1,5 @@
 import { useConnectedEngine, type ConnectedEngine } from '@/hooks/useConnectedEngine'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useUiStore } from '@/stores/uiStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import {
@@ -11,6 +11,7 @@ import {
   TEAM_ROLES,
   type ModelParamRule,
   type ModelParamValue,
+  type ProviderModelsResult,
   type ProviderUpdate,
   type RuntimeConfigPayload,
   type RuntimeProviderSettings,
@@ -149,6 +150,12 @@ const ROLE_DESC_KEYS: Record<TeamRole, I18nKey> = {
   critic: 'roleCriticDesc',
 }
 
+// Omitting a blank key keeps the saved one. A cleared base explicitly restores the default.
+function connectionFields(draft: ProviderDraft) {
+  const api_key = draft.apiKey.trim()
+  return { ...(api_key ? { api_key } : {}), api_base: draft.apiBase.trim() || null }
+}
+
 function buildDrafts(payload: RuntimeConfigPayload): Record<string, ProviderDraft> {
   const drafts: Record<string, ProviderDraft> = {}
   for (const [name, settings] of Object.entries(payload.providers)) {
@@ -223,8 +230,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [fetchingModels, setFetchingModels] = useState(false)
-  const [testing, setTesting] = useState(false)
+  const [modelRequest, setModelRequest] = useState<'test' | 'fetch' | null>(null)
   const [feedback, setFeedback] = useState<{ text: string; error: boolean } | null>(null)
   const [newModel, setNewModel] = useState('')
   // Models returned by the most recent "Fetch from provider", shown in a side
@@ -245,7 +251,9 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   // marked for deletion on the next save.
   const [newProviders, setNewProviders] = useState<Record<string, RuntimeProviderSettings>>({})
   const [deletedProviders, setDeletedProviders] = useState<string[]>([])
-  const selectionVersion = useRef(0)
+  const requestController = useRef<AbortController | null>(null)
+  // Only the next fetch can consume the test result. Never put draft data in a shared store.
+  const testedModels = useRef<ProviderModelsResult | undefined>(undefined)
   // Bumped to read the config again while open, keeping the selection.
   const [reloadKey, setReloadKey] = useState(0)
   const reloadingRef = useRef(false)
@@ -414,26 +422,28 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [providerEntries, search, drafts, payload])
 
-  useEffect(() => {
-    ++selectionVersion.current
-    setFetchingModels(false)
+  const resetConnection = useCallback(() => {
+    requestController.current?.abort()
+    testedModels.current = undefined
+    setModelRequest(null)
     setFetchedModels([])
     setFetchedLockedModels(new Set())
-  }, [engine, accountPhase, accountMe?.user.id])
+    setFeedback(null)
+  }, [])
 
-  // Switching provider resets the fetched-models panel and any open role menu.
-  // Done here rather than in an effect on ``selected``: an effect flushed late
-  // could close a role menu the user opened right after the switch.
+  useEffect(() => {
+    resetConnection()
+    return () => requestController.current?.abort()
+  }, [engine, accountPhase, accountMe?.user.id, reloadKey, resetConnection])
+
   const selectProvider = (name: string | null) => {
-    ++selectionVersion.current
-    setFetchingModels(false)
+    resetConnection()
     setSelected(name)
-    setFetchedModels([])
-    setFetchedLockedModels(new Set())
     setRoleMenu(null)
   }
 
   const updateDraft = (name: string, patch: Partial<ProviderDraft>) => {
+    if ('apiKey' in patch || 'apiBase' in patch) resetConnection()
     setDrafts((current) => ({ ...current, [name]: { ...current[name], ...patch } }))
   }
 
@@ -528,21 +538,46 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
     })
   }
 
-  const handleFetchModels = async (name: string) => {
-    if (!engine || engine.signal.aborted) return
-    const version = selectionVersion.current
-    const currentSelection = () => !engine.signal.aborted && version === selectionVersion.current
-    setFetchingModels(true)
+  const handleModels = async (name: string, action: 'test' | 'fetch') => {
+    if (!engine || engine.signal.aborted || modelRequest || saving) return
+    const settings = allSettings[name]
+    const editable = !settings.is_account && !settings.is_oauth && settings.managed_by !== 'team'
+    const connection = connectionFields(drafts[name])
+    const connectionChanged = editable && Boolean(
+      newProviders[name] || connection.api_key || connection.api_base !== (settings.api_base ?? null),
+    )
+    const controller = new AbortController()
+    requestController.current = controller
+    const signal = AbortSignal.any([engine.signal, controller.signal])
+    setModelRequest(action)
     setFeedback(null)
+    let preview = testedModels.current
+    testedModels.current = undefined
     try {
+      if (action === 'test' || (connectionChanged && !preview)) {
+        const probe = await testProvider(
+          name, editable ? { ...connection, include_models: true } : {}, engine.apiUrl, signal,
+        )
+        if (signal.aborted) return
+        if (!probe.ok) throw new Error(probe.message)
+        if (action === 'test') {
+          if (editable) testedModels.current = probe.catalogue
+          setFeedback({ text: t('providersTestSuccess', lang, { count: probe.model_count ?? 0 }), error: false })
+          return
+        }
+        // Old Engines only return a count. Never silently retry with the saved credentials.
+        if (!probe.catalogue) throw new Error(t('providersDraftUnsupported', lang))
+        preview = probe.catalogue
+      }
+
       // An event may have started or ended since this panel was opened.
       if (name === MIRA_AI_PROVIDER) {
         await useAccountStore.getState().refresh({ force: true })
-        if (!currentSelection()) return
+        if (signal.aborted) return
       }
       const scope = useAccountStore.getState().account?.me?.event_model_ids
-      const result = await fetchProviderModels(name, { refresh: true, ...engine })
-      if (!currentSelection()) return
+      const result = preview ?? await fetchProviderModels(name, { refresh: true, apiUrl: engine.apiUrl, signal })
+      if (signal.aborted) return
       const locked = new Set<string>()
       for (const detail of result.model_details ?? []) {
         if (detail.allowed === false && detail.config_model) locked.add(detail.config_model)
@@ -563,10 +598,12 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
       setFetchedModels(visible)
       setFetchedLockedModels(locked)
       setFeedback({ text: t('providersFetchSuccess', lang, { count: visible.length }), error: false })
+      // Only a saved-route fetch refreshes the Engine's shared reasoning catalogue.
+      if (preview) return
       const beforeRefresh = useSettingsStore.getState().runtimeConfig
       try {
-        const refreshed = await fetchRuntimeConfig(engine.apiUrl, engine.signal)
-        if (!currentSelection()) return
+        const refreshed = await fetchRuntimeConfig(engine.apiUrl, signal)
+        if (signal.aborted) return
         const withLevels = (current: RuntimeConfigPayload | null) => mergeReasoning(current, refreshed)
         setPayload(current => current === payload ? withLevels(current) : current)
         if (useSettingsStore.getState().runtimeConfig === beforeRefresh) {
@@ -574,40 +611,12 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
           if (updated !== beforeRefresh) setRuntimeConfig(updated)
         }
       } catch {
-        if (currentSelection()) setFeedback({ text: t('providersEffortRefreshFailed', lang), error: true })
+        if (!signal.aborted) setFeedback({ text: t('providersEffortRefreshFailed', lang), error: true })
       }
     } catch (error) {
-      if (currentSelection()) setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
+      if (!signal.aborted) setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
     } finally {
-      if (currentSelection()) setFetchingModels(false)
-    }
-  }
-
-  const handleTest = async (name: string) => {
-    if (!engine || engine.signal.aborted) return
-    const draft = drafts[name]
-    setTesting(true)
-    setFeedback(null)
-    try {
-      const result = await testProvider(
-        name,
-        {
-          ...(draft?.apiKey.trim() ? { api_key: draft.apiKey.trim() } : {}),
-          api_base: draft?.apiBase.trim() || null,
-        },
-        engine.apiUrl, engine.signal,
-      )
-      if (engine.signal.aborted) return
-      setFeedback({
-        text: result.ok
-          ? t('providersTestSuccess', lang, { count: result.model_count ?? 0 })
-          : result.message,
-        error: !result.ok,
-      })
-    } catch (error) {
-      setFeedback({ text: error instanceof Error ? error.message : String(error), error: true })
-    } finally {
-      setTesting(false)
+      if (!signal.aborted) setModelRequest(null)
     }
   }
 
@@ -705,8 +714,8 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
         const isNew = Boolean(newProviders[name])
         const original = isNew ? undefined : payload.providers[name]
         if (original?.managed_by === 'team') continue
-        const apiKey = draft.apiKey.trim()
-        const apiBase = draft.apiBase.trim() ? draft.apiBase.trim() : null
+        const connection = connectionFields(draft)
+        const { api_key: apiKey, api_base: apiBase } = connection
         const modelsChanged = JSON.stringify(draft.models) !== JSON.stringify(original?.models ?? [])
         const apiBaseChanged = apiBase !== (original?.api_base ?? null)
         const enabledChanged = isNew || draft.enabled !== Boolean(original?.enabled)
@@ -725,8 +734,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
         const levelsChanged = Object.keys(levels).length > 0
         if (!apiKey && !modelsChanged && !apiBaseChanged && !enabledChanged && !nameChanged && !levelsChanged) continue
         providerUpdates[name] = {
-          ...(apiKey ? { api_key: apiKey } : {}),
-          api_base: apiBase,
+          ...connection,
           models: draft.models,
           ...(levelsChanged ? { reasoning_levels: levels } : {}),
           ...(enabledChanged ? { enabled: draft.enabled } : {}),
@@ -776,6 +784,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
         engine.apiUrl, engine.signal,
       )
       if (engine.signal.aborted) return
+      resetConnection()
       setRuntimeConfig(result)
       setPayload(result)
       setDrafts(buildDrafts(result))
@@ -808,7 +817,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
   // Mira AI: the gateway decides the models (by plan); nothing to add or remove.
   const accountManaged = selectedSettings?.is_account === true
   const selectedIsCustom = selected ? isCustomProvider(selected, selectedSettings) : false
-  // The engine only knows a custom provider once it is saved.
+  // Per-model reasoning settings still require a saved route.
   const selectedUnsaved = selected ? Boolean(newProviders[selected]) : false
   // Additional custom providers use the plain "custom" catalog entry.
   const catalogKey = selectedIsCustom ? 'custom' : selected ?? ''
@@ -1139,6 +1148,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                       }
                       className={inputClass}
                     />
+                    <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">{t('providersDraftHint', lang)}</p>
                   </div>
                 </>
               )}
@@ -1149,13 +1159,13 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                   <FieldLabel text={t('providersModels', lang)} className="mb-0" />
                   <div className="flex items-center gap-2">
                     {!selectedSettings.is_oauth && (
-                      <SmallButton disabled={testing || selectedUnsaved} title={selectedUnsaved ? t('providersSaveFirst', lang) : undefined} onClick={() => void handleTest(selected)}>
-                        {testing ? t('providersTesting', lang) : t('providersTest', lang)}
+                      <SmallButton disabled={!!modelRequest || saving} onClick={() => void handleModels(selected, 'test')}>
+                        {modelRequest === 'test' ? t('providersTesting', lang) : t('providersTest', lang)}
                       </SmallButton>
                     )}
                     {!teamManaged && selected !== 'openai_codex' && (
-                      <SmallButton disabled={fetchingModels || selectedUnsaved} title={selectedUnsaved ? t('providersSaveFirst', lang) : undefined} onClick={() => void handleFetchModels(selected)}>
-                        {fetchingModels ? t('providersFetching', lang) : t('providersFetchModels', lang)}
+                      <SmallButton disabled={!!modelRequest || saving} onClick={() => void handleModels(selected, 'fetch')}>
+                        {modelRequest === 'fetch' ? t('providersFetching', lang) : t('providersFetchModels', lang)}
                       </SmallButton>
                     )}
                   </div>
@@ -1397,7 +1407,7 @@ function ProviderEditor({ engine }: { engine: ConnectedEngine | null }) {
                       setFetchedModels([])
                       setFetchedLockedModels(new Set())
                     }}
-                    aria-label={t('cancel', lang)}
+                    aria-label={t('providersCloseList', lang)}
                     className="text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors text-base leading-none"
                   >
                     ✕
