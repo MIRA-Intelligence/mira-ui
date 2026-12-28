@@ -40,6 +40,7 @@ export async function syncTurns(sessionIds: string[] = sessionsToSync()): Promis
     for (const key of keys) {
       if (key !== sessionId && !key.startsWith(`${sessionId}:run:`)) continue
       if (before.activeTurnIdBySession[key] !== current.activeTurnIdBySession[key]
+        || before.activityBySession[key]?.recovery !== current.activityBySession[key]?.recovery
         || before.lastTurnEndBySession[key] !== current.lastTurnEndBySession[key]) return
     }
     current.syncActiveTurns(sessionId, active)

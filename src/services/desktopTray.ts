@@ -83,6 +83,7 @@ export function connectDesktopTray() {
     const agent = useAgentStore.getState()
     const waiting = new Set(useOutboundConfirmStore.getState().queue.map(item => item.sessionId))
     for (const [id, requests] of Object.entries(agent.userInteractionsBySession)) if (requests.length) waiting.add(id)
+    for (const [id, activity] of Object.entries(agent.activityBySession)) if (activity.recovery?.paused) waiting.add(id)
     const running = new Set(Object.keys(agent.streamingBySession).filter(id => agent.streamingBySession[id]))
     for (const snapshot of Object.values(useWorkflowStore.getState().snapshots)) {
       for (const run of snapshot?.runs ?? []) {
@@ -213,6 +214,7 @@ export function connectDesktopTray() {
         for (const id of results.keys()) if (state.streamingBySession[id] && !before.streamingBySession[id]) results.delete(id)
       }
       if (state.lastTurnEndBySession !== before.lastTurnEndBySession || state.streamingBySession !== before.streamingBySession
+        || state.activityBySession !== before.activityBySession
         || state.userInteractionsBySession !== before.userInteractionsBySession || state.connected !== before.connected) publish()
     }),
     ...[useSettingsStore, useChatStore, useProjectStore, useAccountStore, useTeamServerStore, usePrivacyStore,

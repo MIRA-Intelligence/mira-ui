@@ -747,6 +747,52 @@ describe('agentStore turn lifecycle', () => {
     expect(state.lastTurnEndBySession['PRJ-1']).toEqual({ turnId: 't1', stopReason: 'max_iterations' })
   })
 
+  it('times the pending message once, including model restarts and sync, until the writer changes', () => {
+    vi.useFakeTimers()
+    const started = Date.now()
+    const agent = useAgentStore.getState()
+    const starts = () => useAgentStore.getState().turnStartedAtBySession
+    agent.markSessionPending('PRJ-1', 'first')
+    vi.advanceTimersByTime(1_000)
+    send('turn_started', { turn_id: 'first' })
+    send('stream_delta', {}, 'partial')
+    send('stream_reset')
+    send('stream_delta', {}, 'retry')
+    send('stream_end')
+    vi.advanceTimersByTime(30_000)
+    agent.syncActiveTurns('PRJ-1', [{ turn_id: 'first', workflow_run_id: null, started_at: (started + 1000) / 1000 }])
+    expect(starts()).toEqual({ 'PRJ-1': started })
+    send('turn_started', { turn_id: 'next' })
+    send('turn_finished', { turn_id: 'first' })
+    expect(starts()).toEqual({ 'PRJ-1': started + 31_000 })
+    agent.markSessionStopping('PRJ-1')
+    send('stop_ack', { turn_id: 'next' })
+    expect(starts()).toEqual({})
+  })
+
+  it('restores separate run clocks on reconnect and retires missing and replaced turns', () => {
+    vi.useFakeTimers()
+    const agent = useAgentStore.getState()
+    const starts = () => useAgentStore.getState().turnStartedAtBySession
+    agent.setConnected(true)
+    agent.markSessionPending('chat-other', 'c')
+    agent.setConnected(false)
+    expect(starts()).toEqual({})
+    agent.setConnected(true)
+    const now = Date.now()
+    const turn = { turn_id: 'a', workflow_run_id: 'r1', started_at: (now - 300_000) / 1000 }
+    agent.syncActiveTurns('PRJ-1', [turn,
+      { turn_id: 'b', workflow_run_id: 'r2' },
+      { turn_id: 'c', workflow_run_id: 'r3', started_at: (now + 300_000) / 1000 },
+    ])
+    expect(starts()).toEqual({ 'PRJ-1:run:r1': now - 300_000, 'PRJ-1:run:r2': now, 'PRJ-1:run:r3': now })
+    vi.advanceTimersByTime(30_000)
+    agent.syncActiveTurns('PRJ-1', [turn, { turn_id: 'replacement', workflow_run_id: 'r2' }])
+    expect(starts()).toEqual({ 'PRJ-1:run:r1': now - 300_000, 'PRJ-1:run:r2': now + 30_000 })
+    agent.clearLogs('PRJ-1')
+    expect(starts()).toEqual({})
+  })
+
   it('re-reads the Skill list when a turn finishes, since the turn may have installed one', () => {
     const refresh = vi.fn(async () => {})
     const original = useSkillPluginsStore.getState().refresh
