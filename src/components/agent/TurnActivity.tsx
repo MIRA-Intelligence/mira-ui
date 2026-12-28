@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { t, type I18nKey } from '@/i18n'
+import type { ModelRecovery } from '@/types'
 import type { Language } from '@/stores/settingsStore'
 import type { TurnActivity } from '@/stores/agentStore'
 
@@ -43,6 +44,14 @@ export function useActivityTime(enabled = true) {
 }
 
 function currentAction(activity: TurnActivity, now: number, lang: Language) {
+  const recovery = activity.recovery
+  if (recovery?.paused) return t('activityPaused', lang)
+  if (recovery) {
+    const waited = Math.max(0, now - activity.at) / 1000
+    const seconds = Math.max(0, Math.ceil((recovery.seconds ?? 0) - waited))
+    const attempt = recovery.limit ? [recovery.attempt, recovery.limit].join('/') : String(recovery.attempt)
+    return t('recoveryWaiting', lang, { attempt, seconds })
+  }
   const job = activity.job
   if (!job) return phaseLabel(activity, lang)
   // Elapsed time alone doesn't confirm a process is still running.
@@ -51,7 +60,7 @@ function currentAction(activity: TurnActivity, now: number, lang: Language) {
   return t(job.foreground ? 'activityExec' : 'activityBackground', lang)
 }
 
-export function TurnActivityLine({ lang, activity, label, startedAt, streamingText, expanded, onToggle }: {
+export function TurnActivityLine({ lang, activity, label, startedAt, streamingText, expanded, onToggle, onRetryNow }: {
   lang: Language
   activity?: TurnActivity
   label: string
@@ -59,6 +68,7 @@ export function TurnActivityLine({ lang, activity, label, startedAt, streamingTe
   streamingText: boolean
   expanded: boolean
   onToggle: () => void
+  onRetryNow?: () => void
 }) {
   const [opened] = useState(Date.now)
   const now = useActivityTime()
@@ -75,6 +85,12 @@ export function TurnActivityLine({ lang, activity, label, startedAt, streamingTe
         </svg>
         <span role="status" className="truncate whitespace-nowrap font-medium text-[var(--color-text-primary)]">{action}</span>
         <span aria-live="off" className="shrink-0 tabular-nums">· {formatElapsed(elapsed, lang)}</span>
+        {activity?.recovery && !activity.recovery.paused && onRetryNow && (
+          <button type="button" onClick={() => onRetryNow()} title={activity.recovery.model}
+            className="shrink-0 rounded py-1 text-[var(--color-accent)] hover:underline">
+            {t('recoveryNow', lang)}
+          </button>
+        )}
         {activity?.job && <>
           <span aria-hidden="true">·</span>
           <button type="button" onClick={onToggle} aria-expanded={expanded}
@@ -86,6 +102,37 @@ export function TurnActivityLine({ lang, activity, label, startedAt, streamingTe
             </svg>
           </button>
         </>}
+      </div>
+    </div>
+  )
+}
+
+export function PausedModelControls({ recovery, lang, onResume, onStop }: {
+  recovery: ModelRecovery
+  lang: Language
+  onResume: (model?: string) => void
+  onStop: () => void
+}) {
+  const secondary = 'rounded-md border border-current px-2.5 py-1.5 hover:bg-[var(--color-bg-primary)]'
+  return (
+    <div className="mx-4 my-2 shrink-0 rounded-lg bg-[var(--color-bg-tertiary)] p-3 text-xs text-[var(--color-text-primary)]">
+      <div className="mb-1 break-all font-medium">{recovery.model}</div>
+      <p className="text-[var(--color-text-secondary)]" role="status">
+        {t('recoveryPaused', lang)}
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button type="button" className="rounded-md bg-[var(--color-accent)] px-2.5 py-1.5 text-white"
+          onClick={() => onResume()}>
+          {t('recoveryResume', lang)}
+        </button>
+        {!!recovery.models?.length && (
+          <select className={secondary + ' max-w-full bg-[var(--color-bg-secondary)]'}
+            aria-label={t('recoverySwitch', lang)} value="" onChange={e => onResume(e.target.value)}>
+            <option disabled value="">{t('recoverySwitch', lang)}</option>
+            {recovery.models.map(model => <option key={model} value={model}>{model}</option>)}
+          </select>
+        )}
+        <button type="button" className={secondary} onClick={onStop}>{t('recoveryStop', lang)}</button>
       </div>
     </div>
   )

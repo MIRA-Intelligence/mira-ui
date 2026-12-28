@@ -485,6 +485,130 @@ describe('AgentPanel keyboard behavior', () => {
     expect(screen.getByRole('button', { name: '$pdf' })).toBeInTheDocument()
   })
 
+  it('retries the failed generation inline and switches model only when paused', () => {
+    const session_id = 'chat-recovery'
+    const turn_id = 'writer'
+    useProjectStore.setState({ appMode: 'normal' })
+    useChatStore.setState({ activeChatId: session_id })
+    const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+    const store = useAgentStore.getState()
+    store.handleWsMessage({ session_id, type: 'turn_started', content: '', metadata: { turn_id } })
+    render(<AgentPanel />)
+    act(() => store.handleWsMessage({
+      session_id, type: 'progress', content: '',
+      metadata: { turn_id, _activity_ping: true, _activity_phase: 'retry',
+        _model_recovery: { id: 'wait', paused: false, model: 'main', attempt: 2, limit: 5, seconds: 5 } },
+    }))
+    const row = screen.getByTestId('turn-activity')
+    expect(row).toHaveTextContent(/Retry 2\/5 in/)
+    expect(within(row).getByRole('button', { name: 'Retry now' })).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Switch model and resume' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry now' }))
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'model_recovery', session_id, turn_id, recovery_id: 'wait',
+    }))
+    act(() => store.syncActiveTurns(session_id, [{
+      turn_id, workflow_run_id: null, recovery: { id: 'paused', paused: true, model: 'main', models: ['backup'] },
+    }]))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Switch model and resume' }), { target: { value: 'backup' } })
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'model_recovery', session_id, turn_id, recovery_id: 'paused', model: 'backup',
+    }))
+    fireEvent.click(screen.getByRole('button', { name: 'Resume task' }))
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ recovery_id: 'paused', model: undefined }))
+    act(() => store.handleWsMessage({ session_id, type: 'turn_finished', content: '', metadata: { turn_id } }))
+    expect(screen.queryByText('Resume task')).toBeNull()
+  })
+
+  it('keeps the turn clock, scroll position and command result while retrying a partial reply', () => {
+    vi.useFakeTimers()
+    try {
+      const session_id = 'chat-retry'
+      const turn_id = 'owner'
+      useProjectStore.setState({ appMode: 'normal' })
+      useChatStore.setState({ activeChatId: session_id })
+      useSettingsStore.setState({ language: 'zh' })
+      const store = useAgentStore.getState()
+      const send = store.handleWsMessage
+      const frame = (data: Record<string, unknown>) => act(() => send({
+        session_id, type: 'progress', content: '', metadata: { turn_id, _activity_ping: true, ...data },
+      }))
+      send({ session_id, type: 'turn_started', content: '', metadata: { turn_id } })
+      send({ session_id, type: 'response', content: '上一步已完成', metadata: { turn_id } })
+      render(<AgentPanel />)
+      const row = screen.getByTestId('turn-activity')
+      const stream = screen.getByTestId('agent-message-stream')
+      Object.defineProperty(stream, 'scrollHeight', { configurable: true, value: 2000 })
+      Object.defineProperty(stream, 'clientHeight', { configurable: true, value: 320 })
+      stream.scrollTop = 550
+      fireEvent.scroll(stream)
+      act(() => vi.advanceTimersByTime(239_000))
+      const job = { pid: 42, installer: true, elapsed_s: 12, remaining_s: 10,
+        stdout_bytes: 32, stderr_bytes: 12, output_id: 'e'.repeat(32) }
+      frame({ _activity_phase: 'tool', _activity_tool: 'exec', _activity_job: job })
+      expect(row).toHaveTextContent('正在安装 Python 库· 3分59秒')
+      expect(within(row).getByText('详情')).toBeInTheDocument()
+      frame({ _activity_phase: 'tool', _activity_tool: 'exec', _activity_job: { ...job, exit_code: 1 } })
+      act(() => {
+        send({ session_id, type: 'stream_delta', content: '半段回复', metadata: { turn_id } })
+        store.flushStreamDeltas()
+      })
+      const contents = () => useAgentStore.getState().logsByProject[session_id].map(e => e.content)
+      expect(contents()).toContain('半段回复')
+      frame({ _activity_phase: 'retry', _model_recovery: {
+        id: 'wait', model: 'primary', paused: false, attempt: 2, limit: 5, seconds: 5,
+      } })
+      expect(within(row).getByText('立即重试')).toBeInTheDocument()
+      expect(row).toHaveTextContent('3分59秒')
+      act(() => vi.advanceTimersByTime(2000))
+      expect(row).toHaveTextContent('3 秒后重新连接')
+      expect(row).toHaveTextContent('4分1秒')
+      act(() => send({ session_id, type: 'stream_reset', content: '', metadata: { turn_id } }))
+      expect(contents()).toEqual(['上一步已完成'])
+      frame({ _activity_phase: 'retry', _model_recovery: { id: 'paused', model: 'primary', paused: true } })
+      expect(screen.getAllByTestId('turn-activity')).toHaveLength(1)
+      expect(row).toHaveTextContent('任务已暂停· 4分1秒')
+      expect(screen.getByTestId('command-result')).toHaveTextContent('退出码 1')
+      expect(stream.scrollTop).toBe(550)
+      expect(stream).not.toHaveTextContent(/无新输出|上次更新|正在执行任务|恢复任务|立即重试/)
+      expect(screen.getByRole('button', { name: '恢复任务' })).toBeInTheDocument()
+      frame({ _activity_phase: 'model' })
+      expect(row).toHaveTextContent('正在思考· 4分1秒')
+      expect(screen.queryByRole('button', { name: '恢复任务' })).toBeNull()
+      expect(screen.getByTestId('command-result')).toHaveTextContent('退出码 1')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('restores the paused writer and its original time together after reconnect', () => {
+    vi.useFakeTimers()
+    try {
+      const session_id = 'chat-reconnected'
+      const turn = { turn_id: 'active', workflow_run_id: null, started_at: (Date.now() - 239_000) / 1000 }
+      const recovery = { id: 'wait', paused: true, model: 'primary', models: ['backup'] }
+      useProjectStore.setState({ appMode: 'normal' })
+      useChatStore.setState({ activeChatId: session_id })
+      const store = useAgentStore.getState()
+      store.markSessionPending(session_id, turn.turn_id)
+      render(<AgentPanel />)
+      act(() => store.setConnected(false))
+      expect(screen.queryByTestId('turn-activity')).toBeNull()
+      act(() => {
+        store.setConnected(true)
+        store.syncActiveTurns(session_id, [{ ...turn, recovery }])
+      })
+      const row = screen.getByTestId('turn-activity')
+      expect(row).toHaveTextContent('Task paused· 3m 59s')
+      expect(screen.getByRole('button', { name: 'Resume task' })).toBeInTheDocument()
+      act(() => store.syncActiveTurns(session_id, [turn]))
+      expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
+      expect(row).toHaveTextContent('Thinking· 3m 59s')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('uses one turn clock across actions, five minutes of silence, retries and streamed text', () => {
     vi.useFakeTimers()
     try {

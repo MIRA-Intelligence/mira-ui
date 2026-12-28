@@ -67,6 +67,25 @@ it('sends one new chat without voice, preserves selection and opens only the mat
   expect(fake.reveal).toHaveBeenCalledOnce()
 })
 
+it('marks a paused model request as waiting and switches back on resume', () => {
+  action({ type: 'send', text: 'process' })
+  const { session_id, turn_id } = fake.send.mock.calls[0][0]
+  const receive = useAgentStore.getState().handleWsMessage
+  receive({ type: 'turn_started', session_id, content: '', metadata: { turn_id } })
+  const pause: WsResponse = { type: 'progress', session_id, content: '', metadata: {
+    turn_id, _activity_ping: true, _activity_phase: 'retry',
+    _model_recovery: { paused: true, id: 'wait', model: 'primary' },
+  } }
+  receive(pause)
+  fake.message(pause)
+  expect(snapshot.tasks[0].status).toBe('waiting')
+  expect(fake.reveal).toHaveBeenCalledOnce()
+  receive({ type: 'progress', session_id, content: '', metadata: {
+    turn_id, _activity_ping: true, _activity_phase: 'model',
+  } })
+  expect(snapshot.tasks[0].status).toBe('running')
+})
+
 it('keeps quiet results unread and masks private and hidden titles before IPC', () => {
   action({ type: 'quiet' })
   action({ type: 'send', text: 'sensitive title' })

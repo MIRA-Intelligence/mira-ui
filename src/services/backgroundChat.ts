@@ -36,6 +36,7 @@ export function sendBackgroundChat(id: string, text: string) {
 export function backgroundEvent(message: WsResponse, turnId: string) {
   const turn = message.metadata?.turn_id
   if (typeof turn === 'string' && turn !== turnId) return
+  if (message.type === 'progress' && (message.metadata?._model_recovery as { paused?: boolean } | undefined)?.paused) return 'waiting'
   if (['user_interaction', 'outbound_confirm_request', 'skill_fallback_required'].includes(message.type)) return 'waiting'
   const legacyEnd = !useAgentStore.getState().turnEventsSupported && message.type === 'response'
     && !message.metadata?._streaming && !message.metadata?._side_reply

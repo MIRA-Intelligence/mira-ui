@@ -18,7 +18,7 @@ import { isAdmin } from '@/lib/teamServerProtocol'
 import { useTeamServerStore } from '@/stores/teamServerStore'
 import { saveProvidersConfig } from '@/services/runtimeConfig'
 import { LogEntry } from './LogEntry'
-import { toolLabel, TurnActivityLine } from './TurnActivity'
+import { PausedModelControls, toolLabel, TurnActivityLine } from './TurnActivity'
 import { BackgroundActivity } from './BackgroundActivity'
 import {
   extractSpeaker,
@@ -1191,6 +1191,13 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
   const stickToBottom = useRef(true)
   const commandCards = useRef<HTMLDivElement>(null)
   const showActivity = isStreaming && !isStopping && !subagentWait && !pendingInteractionId && !userInteractions.length
+  const recovery = showActivity ? activity?.recovery : undefined
+  const resumeModel = recovery && sessionId && writerId
+    ? (model?: string) => wsClient.send({
+      type: 'model_recovery', content: '', session_id: sessionId,
+      turn_id: writerId, recovery_id: recovery.id, model,
+    })
+    : undefined
   const liveJob = showActivity ? activity?.job : undefined
   const liveId = liveJob && (liveJob.output?.id ?? writerId + ':' + liveJob.pid)
   const liveExpanded = !!liveId && expandedOutput === liveId
@@ -1772,6 +1779,15 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
         />
       )}
 
+      {recovery?.paused && resumeModel && (
+        <PausedModelControls
+          key={recovery.id}
+          lang={lang}
+          recovery={recovery}
+          onResume={resumeModel}
+          onStop={handleStop}
+        />
+      )}
       <ChatComposer
         key={composerSessionId ? viewKey : 'disabled'}
         draftKey={composerSessionId ? composerKey(scope, appMode, composerSessionId, selectedWorkflowRunId) : null}
@@ -1781,6 +1797,7 @@ export function AgentPanel({ showHeader = true }: { showHeader?: boolean }) {
             key={writerId}
             lang={lang}
             startedAt={turnStartedAt}
+            onRetryNow={resumeModel}
             activity={showActivity ? activity : undefined}
             label={subagentWait ? t('activityCollaborating', lang) : showActivity ? activityLabel : t('activityInput', lang)}
             streamingText={showActivity && isStreamingEntryLive}

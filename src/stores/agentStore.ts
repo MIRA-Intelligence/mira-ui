@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { manualProfile, type ManualAgentProfile } from '@/types'
+import { manualProfile, parseModelRecovery, type ManualAgentProfile, type ModelRecovery } from '@/types'
 import type { ActiveTurn, LogEntry, TeamSpeaker, TurnEnd, TurnStopReason, UserInteractionRequest, WsResponse } from '@/types'
 import { isChatSessionId, isProjectSessionId } from '@/lib/sessions'
 import { readJobActivity, type JobActivity } from '@/lib/jobActivity'
@@ -36,6 +36,7 @@ export interface SubagentWait {
 const phases = ['selecting', 'model', 'receiving', 'retry', 'tool'] as const
 type ActivityPhase = typeof phases[number]
 export interface TurnActivity {
+  recovery?: ModelRecovery
   phase: ActivityPhase
   at: number
   tool?: string
@@ -598,6 +599,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       set({ activityBySession: { ...state.activityBySession, [logSessionId]: {
         phase: phase as ActivityPhase, at: Date.now(), tool: readMetadataString(meta, '_activity_tool') ?? undefined,
         ...(job && { job }),
+        ...(phase === 'retry' && { recovery: parseModelRecovery(meta._model_recovery) }),
       } } })
       return
     }
@@ -1011,6 +1013,15 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           writers = { ...writers, [key]: turn.turn_id }
           if (waits[key]?.turnId && waits[key].turnId !== turn.turn_id) waits = withoutSession(waits, key)
         }
+        if (turn.recovery && !stopping[key]) {
+          if (activity[key]?.recovery?.id !== turn.recovery.id) {
+            activity = { ...activity, [key]: {
+              phase: 'retry', at: Date.now(), recovery: turn.recovery,
+            } }
+          }
+        } else if (activity[key]?.recovery) {
+          activity = withoutSession(activity, key)
+        }
       }
       for (const key of Object.keys(streaming.streamingBySession)) {
         if (!streaming.streamingBySession[key] || activeKeys.has(key)) continue
@@ -1027,6 +1038,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       }
       return streaming.streamingBySession === state.streamingBySession
         && streaming.turnStartedAtBySession === state.turnStartedAtBySession
+        && activity === state.activityBySession
         && writers === state.activeTurnIdBySession ? state : {
         ...streaming, activeTurnIdBySession: writers, subagentWaitBySession: waits,
         activityBySession: activity, finishedJobsBySession: results,

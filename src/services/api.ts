@@ -1,7 +1,7 @@
 import { useSettingsStore } from '@/stores/settingsStore'
 import { createUuid } from '@/lib/uuid'
 import { withEngineAuth } from './engineAuth'
-import { isValidAgentProfile } from '@/types'
+import { isValidAgentProfile, parseModelRecovery } from '@/types'
 import type { CommandOutputRef } from '@/lib/jobActivity'
 import type {
   ActiveTurn,
@@ -409,7 +409,9 @@ export async function fetchActiveTurns(sessionId: string): Promise<ActiveTurn[] 
       if (!row || typeof row.turn_id !== 'string') return []
       const runId = typeof row.workflow_run_id === 'string' && row.workflow_run_id ? row.workflow_run_id : null
       const started = row.started_at
+      const recovery = parseModelRecovery(row.recovery)
       return [{
+        ...(recovery && { recovery }),
         turn_id: row.turn_id, workflow_run_id: runId,
         ...(typeof started === 'number' && Number.isFinite(started) && started > 0 && { started_at: started }),
       }]
