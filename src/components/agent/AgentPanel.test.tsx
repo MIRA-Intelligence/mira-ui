@@ -485,6 +485,54 @@ describe('AgentPanel keyboard behavior', () => {
     expect(screen.getByRole('button', { name: '$pdf' })).toBeInTheDocument()
   })
 
+  it('keeps the original turn running during a soft timeout and offers an explicit retry', () => {
+    vi.useFakeTimers()
+    try {
+      const session_id = 'chat-slow'
+      const turn_id = 'slow'
+      const recovery = { id: 'alive', paused: false, waiting: true, model: 'main' }
+      useProjectStore.setState({ appMode: 'normal' })
+      useChatStore.setState({ activeChatId: session_id })
+      useSettingsStore.setState({ language: 'zh' })
+      const send = vi.spyOn(wsClient, 'send').mockImplementation(() => {})
+      const store = useAgentStore.getState()
+      const start = Date.now()
+      store.handleWsMessage({ session_id, type: 'turn_started', content: '', metadata: { turn_id } })
+      render(<AgentPanel />)
+      act(() => vi.advanceTimersByTime(135_000))
+      act(() => store.handleWsMessage({
+        session_id, type: 'progress', content: '',
+        metadata: { turn_id, _activity_ping: true, _activity_phase: 'model', _model_recovery: recovery },
+      }))
+      const row = screen.getByTestId('turn-activity')
+      expect(row).toHaveTextContent('正在等待模型响应· 2分15秒')
+      expect(row).not.toHaveTextContent(/重新连接|无新输出|已暂停|NaN/)
+      expect(screen.getByTestId('agent-stop')).toBeEnabled()
+      expect(screen.queryByText('恢复任务')).toBeNull()
+      expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'model_recovery' }))
+      act(() => store.setConnected(false))
+      act(() => {
+        store.setConnected(true)
+        store.syncActiveTurns(session_id, [{ turn_id, started_at: start / 1000, workflow_run_id: null, recovery }])
+      })
+      const restored = screen.getByTestId('turn-activity')
+      expect(restored).toHaveTextContent('正在等待模型响应· 2分15秒')
+      fireEvent.click(within(restored).getByRole('button', { name: '立即重试' }))
+      expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+        type: 'model_recovery', session_id, turn_id, recovery_id: 'alive',
+      }))
+      act(() => store.handleWsMessage({
+        session_id, type: 'progress', content: '',
+        metadata: { turn_id, _activity_ping: true, _activity_phase: 'receiving', _activity_fragments: 2 },
+      }))
+      expect(screen.queryByText('立即重试')).toBeNull()
+      expect(screen.queryByText('正在等待模型响应')).toBeNull()
+      expect(restored).toHaveTextContent('2分15秒')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('retries the failed generation inline and switches model only when paused', () => {
     const session_id = 'chat-recovery'
     const turn_id = 'writer'
