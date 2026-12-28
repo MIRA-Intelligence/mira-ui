@@ -1,7 +1,8 @@
 import { useSettingsStore } from '@/stores/settingsStore'
 import { createUuid } from '@/lib/uuid'
 import { withEngineAuth } from './engineAuth'
-import { isValidAgentProfile } from '@/types'
+import { isValidAgentProfile, parseModelRecovery } from '@/types'
+import type { CommandOutputRef } from '@/lib/jobActivity'
 import type {
   ActiveTurn,
   AgentProfile,
@@ -383,6 +384,20 @@ export async function fetchSessionHistory(
   }
 }
 
+export async function fetchCommandOutput(ref: CommandOutputRef, signal: AbortSignal) {
+  const query = new URLSearchParams({ output_id: ref.id, turn_id: ref.turnId })
+  if (ref.workflowRunId) query.set('workflow_run_id', ref.workflowRunId)
+  const path = '/sessions/' + encodeURIComponent(ref.sessionId) + '/command-output?' + query
+  const resp = await fetch(getApiUrl() + path, { signal, cache: 'no-store' })
+  if (resp.status === 404) return null
+  if (!resp.ok) throw new Error('Command output unavailable')
+  const data = await resp.json()
+  return {
+    stdout: typeof data?.stdout === 'string' ? data.stdout.slice(-4096) : '',
+    stderr: typeof data?.stderr === 'string' ? data.stderr.slice(-4096) : '',
+  }
+}
+
 /** Turns still running for a session, or null when the engine cannot say (older engine, offline). */
 export async function fetchActiveTurns(sessionId: string): Promise<ActiveTurn[] | null> {
   try {
@@ -394,7 +409,13 @@ export async function fetchActiveTurns(sessionId: string): Promise<ActiveTurn[] 
       const row = raw as Record<string, unknown> | null
       if (!row || typeof row.turn_id !== 'string') return []
       const runId = typeof row.workflow_run_id === 'string' && row.workflow_run_id ? row.workflow_run_id : null
-      return [{ turn_id: row.turn_id, workflow_run_id: runId }]
+      const started = row.started_at
+      const recovery = parseModelRecovery(row.recovery)
+      return [{
+        ...(recovery && { recovery }),
+        turn_id: row.turn_id, workflow_run_id: runId,
+        ...(typeof started === 'number' && Number.isFinite(started) && started > 0 && { started_at: started }),
+      }]
     })
   } catch {
     return null
